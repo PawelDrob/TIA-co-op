@@ -1,9 +1,10 @@
 """The diff cache: the HTML fragment of each object diff_object drew, in SQLite, by a key of everything it was drawn
 from (key()). A key also holds RENDERER, a hash of the code that draws: an edit of the report, the HMI preview or this
-worker makes every key new, and the old entries go as the least used.
+worker makes every key new, and the old entries go as the least recently used.
 
 The file is diff-cache.sqlite in %LOCALAPPDATA%\\tia-co-op (default_dir), or in the folder given; several workers, one
-per VS Code window, may share it. It holds at most MAX_ENTRIES fragments: a put beyond takes the least used out.
+per VS Code window, may share it. It holds at most MAX_ENTRIES fragments: a put beyond takes the least recently used
+out.
 """
 import hashlib
 import json

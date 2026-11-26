@@ -21,8 +21,10 @@ otherFiles: the changed files nothing of the report reads (otherfiles.py), as th
 [{path, reason}] the files the report does not compare (skipped, outside the export folders, unreadable).
 
 diff_object draws one object of a manifest as the report draws it when that object alone changed: a block through
-compare_snapshots on the two sides restricted to its files, a table or an HMI object from the manifest's comparison of
-all of them (a tag moved between tables is told so). The fragment (page.render(fragment=True)) is in TIA's own colours,
+compare_snapshots on the two sides restricted to its files and those of the manifest's blocks of its name, so that a
+program block and its library type are linked as on the page (one change shown once, the type's version, "differs from
+library type"); a table or an HMI object from the manifest's comparison of all of them (a tag moved between tables is
+told so). The fragment (page.render(fragment=True)) is in TIA's own colours,
 --theme tia: the extension lays the block of a theme after it, so the cache holds no theme. An HMI fragment holds the
 documents of the object and of what it is drawn with (templates, text and graphic lists, graphics), not those of the
 other objects of the repo.
@@ -32,8 +34,9 @@ kind, the paths and blob ids of its own files on both sides, and, per side, a ha
 is drawn with (a block: every .s7dcl, .s7res, .libinfo and .xml but the HMI's, where the calls' interfaces come from,
 Callees; a table:
 every .xml under plc/; an HMI object: hmi/ and project/graphics/), and cache.RENDERER. A cached fragment is answered from
-memory and the cache, with no git. Before drawing one of WORKTREE the worker hashes its files again: changed since the
-manifest is STALE_MANIFEST.
+memory and the cache, with no git. Before drawing one of WORKTREE the worker hashes the working tree again: a file the
+object is drawn with that changed since the manifest is STALE_MANIFEST, so no fragment is stored under a key of another
+state.
 """
 import collections
 import copy
@@ -50,8 +53,8 @@ from TiaChangeReports.otherfiles import other_files
 from TiaChangeReports.page import _folders, across_names, render
 from TiaChangeReports.source import GIT_CONTEXT, LOADED, git_snapshots, not_compared, pair_blocks, skipped, stem
 
-from . import cache as caches
-from .objects import DRAWN_WITH, TIA
+from .cache import key as cache_key
+from .objects import DRAWN_WITH, TIA, one_object
 from .server import STALE_MANIFEST, UNKNOWN_MANIFEST, RequestError
 
 WORKTREE, STAGED = 'WORKTREE', 'STAGED'
@@ -138,7 +141,7 @@ def work_ids(top, paths=None):
     return dict(zip(paths, ids.decode().split()))
 
 
-def _context(kind, path):
+def _drawn_with(kind, path):
     """Is a file one that an object of kind is drawn with."""
     if kind == 'block':
         return path.endswith(LOADED) and not path.startswith(HMI_ROOTS)
@@ -147,19 +150,29 @@ def _context(kind, path):
     return path.startswith(HMI_ROOTS)
 
 
-class Manifest:
-    def __init__(self, top, rev1, rev2, lang):
-        self.top, self.rev1, self.rev2, self.lang = top, rev1, rev2, lang
-        self.id = uuid.uuid4().hex
-        self.objects = {}            # id -> (what the answer holds, what drawing it takes)
-        self._context = {}
+def drawn_with_hash(kind, ids):
+    """The hash of the blob ids of the files of a side (ids) that an object of kind is drawn with."""
+    return hashlib.sha256(json.dumps(sorted((p, i) for p, i in ids.items() if _drawn_with(kind, p))).encode()).hexdigest()
 
-    def context(self, kind):
-        """Per side, the hash of the blob ids of the files an object of kind is drawn with."""
-        if kind not in self._context:
-            self._context[kind] = [hashlib.sha256(json.dumps(sorted((p, i) for p, i in ids.items() if _context(kind, p)))
-                                                  .encode()).hexdigest() for ids in (self.ids_b, self.ids_a)]
-        return self._context[kind]
+
+class Manifest:
+    """What diff_object draws from: the two sides as the report reads them (before, after: source.GitSnapshot), the
+    blob ids of their files (ids_b, ids_a), the blocks as paired, the HMI part's comparison (hmi_changes, None
+    without), the files not compared, and the objects: {id: (what the answer holds, what drawing it takes)}."""
+
+    def __init__(self, top, rev2, lang, before, after, ids_b, ids_a, blocks, hmi_changes, files_not_compared):
+        self.id = uuid.uuid4().hex
+        self.top, self.rev2, self.lang = top, rev2, lang
+        self.before, self.after, self.ids_b, self.ids_a = before, after, ids_b, ids_a
+        self.blocks, self.hmi_changes, self.not_compared = blocks, hmi_changes, files_not_compared
+        self.objects = {}
+        self._hashes = {}
+
+    def drawn_with(self, kind):
+        """Per side, drawn_with_hash of kind."""
+        if kind not in self._hashes:
+            self._hashes[kind] = [drawn_with_hash(kind, ids) for ids in (self.ids_b, self.ids_a)]
+        return self._hashes[kind]
 
 
 class Changes:
@@ -183,7 +196,6 @@ class Changes:
         top = toplevel(repo)
         c1, c2 = commit_of(top, rev1), None if rev2 == WORKTREE else commit_of(top, rev2)
         s7dcl.LANG = lang
-        m = Manifest(top, rev1, rev2, lang)
         r1 = c1 if rev1 == STAGED else rev1              # as given otherwise: the page names the sides by them
         r2 = None if rev2 == WORKTREE else c2 if rev2 == STAGED else rev2
         before, after = git_snapshots(top, r1, r2)
@@ -193,17 +205,16 @@ class Changes:
                 snap.label = '%s (staged)' % os.path.basename(top)
                 if side:
                     side.label = snap.label
-        m.before, m.after, m.ids_b, m.ids_a = before, after, self._ids(top, c1), self._ids(top, c2)
         blocks = pair_blocks(before, after)
         tables = plctags.compare(before, after)
-        res = hmi.compare([pair])[0] if pair else None
-        m.hmi = res
-        all_skipped = skipped((before, after)) + (res.skipped if res else [])
-        m.not_compared = not_compared(before, after) + (res.skipped if res else [])
+        hmi_changes = hmi.compare([pair])[0] if pair else None
+        hmi_skipped = hmi_changes.skipped if hmi_changes else []
+        m = Manifest(top, rev2, lang, before, after, self._ids(top, c1), self._ids(top, c2), blocks, hmi_changes,
+                     not_compared(before, after) + hmi_skipped)
         named = {path for path, _ in m.not_compared}
         others = other_files(before, after, hmi.read_paths([pair], 'tia', 'tia') if pair else set(),
-                             {path for path, _ in all_skipped}, lambda p: not hmi.beside_exports(p),
-                             [(pb, pa) for pb, pa in blocks if pb and pa and pb != pa])
+                             {path for path, _ in skipped((before, after)) + hmi_skipped},
+                             lambda p: not hmi.beside_exports(p), [(pb, pa) for pb, pa in blocks if pb and pa and pb != pa])
         for pb, pa in blocks:
             self._add(m, 'block', stem(pa or pb).rsplit('/', 1)[-1],
                       'new' if pb is None else 'deleted' if pa is None else 'changed', _folders(pa or pb)[0],
@@ -211,7 +222,7 @@ class Changes:
         for d in tables:
             self._add(m, 'plcTags', d.name, d.state, _folders(d.path_a or d.path_b)[0],
                       [d.path_b] if d.path_b else None, [d.path_a] if d.path_a else None, d)
-        for o in (res.objects if res else ()):
+        for o in (hmi_changes.objects if hmi_changes else ()):
             pb, pa = o['path']['before'], o['path']['after']
             if o['state'] == 'same' and pb == pa and m.ids_b.get(pb) == m.ids_a.get(pa):
                 continue
@@ -238,19 +249,18 @@ class Changes:
         if object not in m.objects:
             raise ValueError('no object %s in manifest %s' % (object, manifest))
         shown, source = m.objects[object]
-        own = [[(p, ids.get(p)) for p in (side or {}).get('files', ())]
-               for side, ids in ((shown['before'], m.ids_b), (shown['after'], m.ids_a))]
-        k = caches.key([m.lang, m.before.label, m.after.label, shown['kind'], own, m.context(shown['kind'])])
+        kind = shown['kind']
+        own_files = [[(p, ids.get(p)) for p in (side or {}).get('files', ())]
+                     for side, ids in ((shown['before'], m.ids_b), (shown['after'], m.ids_a))]
+        k = cache_key([m.lang, m.before.label, m.after.label, kind, own_files, m.drawn_with(kind)])
         html = self.cache.get(k)
         if html is not None:
             return {'html': html, 'cached': True}
-        if m.rev2 == WORKTREE:
-            paths = [p for p, _ in own[1]]
-            if work_ids(m.top, paths) != {p: i for p, i in own[1] if i}:
-                raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest '
-                                                   'again' % manifest)
+        if m.rev2 == WORKTREE and drawn_with_hash(kind, work_ids(m.top)) != m.drawn_with(kind)[1]:
+            raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest again'
+                               % manifest)
         s7dcl.LANG = m.lang
-        html = getattr(self, '_draw_' + shown['kind'])(m, source)
+        html = getattr(self, '_draw_' + kind)(m, source)
         self.cache.put(k, html)
         return {'html': html, 'cached': False}
 
@@ -259,8 +269,12 @@ class Changes:
                       plc_tags=parts.pop('plc_tags', plctags.PlcTagPart([])), theme=TIA, **parts)
 
     def _draw_block(self, m, paths):
+        """The block with the blocks of its name in the manifest: a program block and its library type, which the
+        report links (compare.link_library_types), showing one change once."""
+        names = {stem(p).rsplit('/', 1)[-1].lower() for p in paths if p}
         before, after = copy.copy(m.before), copy.copy(m.after)
-        before.only = after.only = {stem(p) for p in paths if p}
+        before.only = after.only = {stem(p) for pair in m.blocks for p in pair
+                                    if p and stem(p).rsplit('/', 1)[-1].lower() in names}
         across = []
         diffs = compare_snapshots(before, after, across=across)
         return self._render(m, diffs, not_compared=not_compared(before, after), across=across_names(across))
@@ -270,12 +284,11 @@ class Changes:
                             not_compared=[x for x in m.not_compared if x[0] in (d.path_b, d.path_a)])
 
     def _draw_hmi(self, m, o):
-        res = m.hmi
-        kept = [x for x in res.objects if x is o or x['kind'] in DRAWN_WITH + ('graphic',)]
+        every = m.hmi_changes
+        kept = [x for x in every.objects if x is o or x['kind'] in DRAWN_WITH + ('graphic',)]
         docs = {x.get(side) for x in kept for side in ('bdoc', 'adoc')}
-        part = hmi.HmiPart([replace(res, objects=kept, docs={k: v for k, v in res.docs.items() if k in docs})])
-        mine = [(it, i) for it, i in zip(part.items, part.index) if it.o['path'] == o['path']]
-        part.items, part.index = [it for it, _ in mine], [i for _, i in mine]
+        part = hmi.HmiPart([replace(every, objects=kept, docs={k: v for k, v in every.docs.items() if k in docs})])
+        part = one_object(part, lambda x: x['path'] == o['path'])
         paths = set(o['path'].values())
         return self._render(m, hmi=part if part.items else None,
                             not_compared=[x for x in m.not_compared if x[0] in paths])

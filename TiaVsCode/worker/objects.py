@@ -130,19 +130,26 @@ def _drawn_with(path):
             or sides.is_hmi_list(path))
 
 
+def one_object(part, test):
+    """An hmi.HmiPart with the sections of the objects test(object) takes alone; the rest stays in its data, which the
+    HMI part's script draws them with."""
+    kept = [(it, i) for it, i in zip(part.items, part.index) if test(it.o)]
+    part.items, part.index = [it for it, _ in kept], [i for _, i in kept]
+    return part
+
+
 def _hmi(root, rel, lang):
     side = _ViewSide(root, rel)
     try:
-        res = hmi.compare([(side, side)])[0]
-    except ValueError as ex:
-        return _raw(str(ex))
-    if any(path == rel for path, _ in res.skipped):
-        return _raw('cannot be drawn: %s' % next(why for path, why in res.skipped if path == rel))
-    part = hmi.HmiPart([replace(res, before='', after='')], all_=True)
-    only = [(it, i) for it, i in zip(part.items, part.index) if it.o['path']['after'] == rel]
-    if not only:
+        changes = hmi.compare([(side, side)])[0]
+    except Exception as ex:                              # noqa: BLE001 - any error of the files: the text, with why
+        return _raw('cannot be drawn: %s' % view.why_unreadable(ex, rel))
+    if any(path == rel for path, _ in changes.skipped):
+        return _raw('cannot be drawn: %s' % next(why for path, why in changes.skipped if path == rel))
+    part = one_object(hmi.HmiPart([replace(changes, before='', after='')], all_=True),
+                      lambda o: o['path']['after'] == rel)
+    if not part.items:
         return _raw(NOT_DRAWN)
-    part.items, part.index = [only[0][0]], [only[0][1]]
     it = part.items[0]
     return {'kind': 'hmi', 'title': '%s %s' % (it.name, it.kind_text()),
             'html': fragment(part.sections_html() + part.data_html(lang), JS + hmi.js(),

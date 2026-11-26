@@ -3,10 +3,12 @@ index and the working tree; a fragment the same as the report's for that object 
 draw again."""
 import contextlib
 import io
+import json
 import os
 import re
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -19,18 +21,23 @@ from TiaChangeReports.tests.test_hmi_part import hmi_data, rect, screen
 from TiaChangeReports.tests.test_plc_tags import table, tag
 from TiaChangeReports.tests.test_tia_look import CALLEE, CALLER, CALLER_RES
 from TiaVsCode.worker import cache
-from TiaVsCode.worker.tests.test_protocol import ask, worker
+from TiaVsCode.worker.tests.test_protocol import CLONE, ask, worker
 
 A, B = 'plc/blocks/Units/A.s7dcl', 'plc/blocks/B.s7dcl'
 TAGS = 'plc/tags/Plant.xml'
 FILLER, DOOR = 'hmi/screens/Filler.xml', 'hmi/screens/Door.xml'
 CALLER_PATH, DRIVE = 'plc/blocks/Calls/Caller.s7dcl', 'plc/blocks/Drives/Drive.s7dcl'
 CHANGED_A = SRC.replace('I_Contact( #b )', 'I_Contact( #a )')
+BLOCK, LIB = 'plc/blocks/T.s7dcl', 'library/types/T/T.s7dcl'
 FIRST = {A: SRC, A[:-6] + '.s7res': RES, B: SRC.replace('"T"', '"B"'), TAGS: table('Plant', tag('run', '%M1.0')),
          FILLER: screen('Filler', 10, rect('lamp'), template='Main'), DOOR: screen('Door', 11, rect('door')),
          'hmi/templates/Main.xml': screen('Main', 0, rect('logo'), kind='ScreenTemplate'),
          CALLER_PATH: CALLER, CALLER_PATH[:-6] + '.s7res': CALLER_RES, DRIVE: CALLEE,
          'library/README.txt': 'no types yet\n'}
+
+
+def libinfo(version):
+    return 'LibraryVersion:\n  VersionNumber: %s\n  Author: someone\n  InWork: false\n' % version
 
 
 def commit(repo, files, message='change'):
@@ -155,6 +162,23 @@ class AsTheReport(Repo):
         self.assertIn(NOT_SHOWN, html)
         self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD'), html)
 
+    def test_a_program_block_and_its_library_type_with_the_same_change(self):
+        commit(self.repo, {BLOCK: SRC, LIB: SRC, LIB[:-6] + '.libinfo': libinfo('1.0.0')})
+        commit(self.repo, {BLOCK: CHANGED_A, LIB: CHANGED_A, LIB[:-6] + '.libinfo': libinfo('1.0.1')})
+        cli = cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD')
+        self.assertIn('1.0.1', cli)
+        m = self.manifest('HEAD~1', 'HEAD')
+        self.assertEqual(cli, self.diff(m, BLOCK)['html'])
+        self.assertEqual(cli, self.diff(m, LIB)['html'])
+
+    def test_a_program_block_that_differs_from_its_library_type(self):
+        commit(self.repo, {BLOCK: SRC, LIB: SRC, LIB[:-6] + '.libinfo': libinfo('1.0.0')})
+        commit(self.repo, {BLOCK: CHANGED_A, LIB: SRC.replace('Contact( #a )', 'Contact( #b )'),
+                           LIB[:-6] + '.libinfo': libinfo('1.0.1')})
+        cli = cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD')
+        self.assertIn('differs from', cli)
+        self.assertEqual(cli, self.diff(self.manifest('HEAD~1', 'HEAD'), BLOCK)['html'])
+
     def test_a_plc_tag_table(self):
         commit(self.repo, {TAGS: table('Plant', tag('run', '%M1.1'), tag('stop', '%M1.2'))})
         self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD'),
@@ -210,6 +234,15 @@ class Cache(Repo):
         self.assertFalse(second['cached'])
         self.assertNotEqual(first['html'], second['html'])
 
+    def test_a_called_block_changed_since_the_manifest(self):
+        _put(self.repo, {CALLER_PATH: CALLER.replace('END_FUNCTION_BLOCK', '// two\nEND_FUNCTION_BLOCK')})
+        m = self.manifest()
+        _put(self.repo, {DRIVE: CALLEE.replace('VAR_INPUT', 'VAR_INPUT\n        added : Bool;', 1)})
+        oid = next(o['id'] for o in m['objects'] if o['name'] == 'Caller')
+        got = ask(self.w, 'diff_object', {'manifest': m['manifest'], 'object': oid})
+        self.assertEqual(-32002, got['error']['code'])
+        self.assertEqual(0, len(self.w.cache))
+
     def test_a_change_no_block_is_drawn_with_leaves_a_blocks_fragment_cached(self):
         _put(self.repo, {A: CHANGED_A})
         self.diff(self.manifest(), A)
@@ -244,6 +277,33 @@ class Cache(Repo):
             c.put(k, k)
             time.sleep(0.01)
         self.assertEqual((2, None, 'c'), (len(c), c.get('a'), c.get('c')))
+
+
+class TheProcess(Repo):
+    """Cached diff_object calls through the worker's own stdin and stdout, as the extension makes them."""
+
+    def test_a_cached_call_answers_in_under_20_ms(self):
+        _put(self.repo, {A: CHANGED_A})
+        p = subprocess.Popen([sys.executable, '-X', 'utf8', '-m', 'TiaVsCode.worker', '--cache-dir', self.tmp],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                             encoding='utf-8', cwd=CLONE, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        self.addCleanup(p.wait, 60)
+        self.addCleanup(p.stdin.close)
+        calls = iter(range(1, 100))
+
+        def call(method, params):
+            p.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': next(calls), 'method': method, 'params': params}) + '\n')
+            p.stdin.flush()
+            return json.loads(p.stdout.readline())['result']
+        m = call('diff_manifest', {'repo': self.repo, 'rev1': 'HEAD'})
+        oid = next(o['id'] for o in m['objects'] if o['name'] == 'A')
+        self.assertFalse(call('diff_object', {'manifest': m['manifest'], 'object': oid})['cached'])
+        times = []
+        for _ in range(7):
+            t = time.perf_counter()
+            self.assertTrue(call('diff_object', {'manifest': m['manifest'], 'object': oid})['cached'])
+            times.append(time.perf_counter() - t)
+        self.assertLess(statistics.median(times), 0.020, times)
 
 
 class Manifests(Repo):
