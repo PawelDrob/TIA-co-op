@@ -4,7 +4,7 @@ title: TIA agent status
 description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T14:28:19-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T14:48:16-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -81,9 +81,10 @@ The next report, yours or an agent's, starts from that commit.
 - **It waits, and says why,** while a bridge is connected to that TIA or that repo, or another program is attached to that
   TIA (two programs on one TIA have hung it), while another report run or a job of the VS Code extension goes on, and
   while the repo has files not committed (the report would hold them). An agent's bridge in turn does not connect to that
-  TIA or repo while the run goes on. A file of the repo you save or make while TIA asks whether to allow access stays as
-  you saved it: the run stops before the export and names it, or, when the connect fails, names it in its last line. The
-  one exception is `tiabridge.json`: the connect writes it anew, so an edit you make to it then goes back.
+  TIA or repo while the run goes on. A file of the repo you save, make or remove while the run connects, as while TIA
+  asks whether to allow access, stays as you left it: the run stops before the export and names it, or, when the connect
+  fails, names it in its last line. The one exception is `tiabridge.json`: the connect writes it anew, so what you do to it
+  while TIA asks goes back.
 - **A job of the VS Code extension** on the project shows on its part by name while it runs, as `VS Code job:` on the
   bridge's line. The line under the button still says how the last report run ended.
 - The run goes on when you close the dashboard, and the page shows it again when you open it. Its record and the bridge's

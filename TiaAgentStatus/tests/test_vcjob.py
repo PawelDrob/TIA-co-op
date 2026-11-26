@@ -7,6 +7,7 @@ import datetime
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -115,7 +116,7 @@ class Jobs(unittest.TestCase):
         before = self.head()
         r = self.run_job(vcjob.Snapshot(), connect=connect)
         self.assertEqual(r['outcome'], 'refused')
-        self.assertEqual(r['text'], 'Not run: the repo has files changed or made while connect waited on TIA: '
+        self.assertEqual(r['text'], 'Not run: files in the repo were changed, made or removed while connecting to TIA: '
                                     'plc/blocks/Main.s7dcl. They are left as they are: commit them or undo them, then run the job again.')
         self.assertEqual(self.names(), ['tia_status', 'connect'])
         self.assertEqual(self.head(), before)
@@ -130,20 +131,20 @@ class Jobs(unittest.TestCase):
         before = self.head()
         r = self.run_job(vcjob.Snapshot(), connect=connect)
         self.assertEqual(r['outcome'], 'refused')
-        self.assertIn('while connect waited on TIA: plc/blocks/Pump.s7dcl. They are left as they are', r['text'])
+        self.assertIn('while connecting to TIA: plc/blocks/Pump.s7dcl. They are left as they are', r['text'])
         self.assertEqual(self.names(), ['tia_status', 'connect'])
         self.assertEqual(self.head(), before)
         self.assertEqual(rr.uncommitted(self.repo), ['plc/blocks/Pump.s7dcl'])
 
     def test_snapshot_report_puts_back_the_docs_connect_makes_when_missing_and_commits_the_export_only(self):
         def connect():      # Initialize-ProjectDocs: each of docs\project.md, index.md and log.md that is missing
-            for doc in ('docs/project.md', 'docs/index.md', 'docs/log.md'):
+            for doc in rr.DOCS:
                 put(self.repo, doc, stub(doc))
             return {'ok': True}
         r = self.run_job(vcjob.Snapshot(), connect=connect, ignore_logs=True)
         self.assertEqual(r['outcome'], 'done', r['text'])
         self.assertEqual(git(self.repo, 'show', '--format=', '--name-only', 'HEAD').split('\n'), ['.gitignore', 'plc/blocks/Main.s7dcl'])
-        self.assertEqual([d for d in rr.DOCS if os.path.exists(os.path.join(self.repo, *d.split('/')))], [])
+        self.assertEqual([d for d in rr.DOCS if os.path.exists(rr.in_repo(self.repo, d))], [])
         self.assertEqual(rr.uncommitted(self.repo), [])
 
     def test_snapshot_report_stops_before_the_export_at_an_edit_to_the_gitignore_or_a_doc_the_user_makes_while_connect_waits(self):
@@ -162,7 +163,7 @@ class Jobs(unittest.TestCase):
                 before = self.head()
                 r = self.run_job(vcjob.Snapshot(), connect=connect, ignore_logs=True)
                 self.assertEqual(r['outcome'], 'refused')
-                self.assertIn(f'while connect waited on TIA: {named}. They are left as they are', r['text'])
+                self.assertIn(f'while connecting to TIA: {named}. They are left as they are', r['text'])
                 self.assertEqual(self.names(), ['tia_status', 'connect'])
                 self.assertEqual(self.head(), before)
                 self.assertEqual(rr.uncommitted(self.repo), sorted({'.gitignore', named}))     # connect's line kept too
@@ -176,7 +177,7 @@ class Jobs(unittest.TestCase):
             json.dump({'projectPath': PROJECT}, f)
         put(repo, 'docs/notes.md', 'mine')
         def connect():      # Initialize-ProjectRepo with no commit yet
-            for doc in ('docs/project.md', 'docs/index.md', 'docs/log.md'):
+            for doc in rr.DOCS:
                 put(repo, doc, stub(doc))
             git(repo, 'add', '-A')
             git(repo, 'commit', '-q', '-m', 'TiaBridge: repo for TIA project zzLine')
@@ -369,6 +370,128 @@ class Jobs(unittest.TestCase):
                          {'part': 'blocks', 'n': 2, 'of': 3, 'name': 'Pump', 'skipped': 1, 'failed': 1})
         self.assertEqual([m['step'] for m in self.stream if m['type'] == 'step'], ['checks', 'tia_status', 'connect', 'full_export'])
         self.assertEqual(json.loads(json.dumps(self.stream)), self.stream)
+
+
+class ConnectAsItWrites(VcFakeBridge):
+    """connect as Initialize-ProjectRepo writes a repo with a commit, after TIA's "allow access": tiabridge.json anew from
+    what it reads there, each doc of DOCS that is missing as its stub, and the lines of IGNORES a .gitignore lacks. The
+    person's act comes between the checks and connect (gap: at tia_status) or while connect waits (wait)."""
+
+    def __init__(self, repo, on_progress, act, when, fails, **more):
+        super().__init__(repo, on_progress, **more)
+        self.act, self.when, self.fails = act, when, fails
+
+    def call(self, name, args):
+        if name == 'tia_status' and self.when == 'gap':
+            self.act()
+        if name != 'connect':
+            return super().call(name, args)
+        self.calls.append((name, args))
+        if self.when == 'wait':
+            self.act()
+        own = rr.in_repo(self.repo, rr.OWN)
+        cfg = json.loads(rr.read_bytes(own) or b'{}')
+        cfg.update(projectPath=PROJECT, lastConnect='2026-11-26T12:00:00')
+        with open(own, 'w', newline='\n') as f:
+            json.dump(cfg, f)
+        for doc in rr.DOCS:
+            if not os.path.exists(rr.in_repo(self.repo, doc)):
+                put(self.repo, doc, stub(doc))
+        gitignore = rr.in_repo(self.repo, '.gitignore')
+        if os.path.exists(gitignore):
+            with open(gitignore, 'r+', newline='\n') as f:
+                have = [line.strip().lstrip('/') for line in f.read().split('\n')]
+                f.write(''.join(f'\n{line}\n' for line in rr.IGNORES if line not in have))
+        return {'ok': False, 'error': {'message': 'TIA refused the attach.'}} if self.fails else {'ok': True}
+
+
+class WhatConnectLeaves(unittest.TestCase):
+    """Each file connect writes, judged by what it was at the checks, over a table: a person edits, makes or removes it
+    before the checks (a dirty run only: a clean one refuses there), between the checks and connect, or while connect
+    waits on TIA's "allow access"; in a clean run (the report run), a dirty one (full-export) and one whose connect fails
+    (the report run). The person's act stays, and a clean run names it, before the export or in a failed connect's last
+    line. The one a run cannot tell from connect's write is an edit to tiabridge.json while connect waits, or its
+    removal then: connect writes that file anew, and it goes back as it was before connect, unnamed."""
+
+    def rows(self):
+        """(run, file, act, when); a row without a file is a run nobody touches the repo in."""
+        for run in ('clean', 'dirty', 'fails'):
+            yield run, None, None, None
+            for when in ('before', 'gap', 'wait') if run == 'dirty' else ('gap', 'wait'):
+                for file in (rr.OWN, *rr.DOCS, '.gitignore'):
+                    for act in ('edited', 'made', 'removed'):
+                        # a repo without tiabridge.json records no project: the run refuses it before the checks
+                        if file != rr.OWN or (act, when) not in (('made', 'before'), ('made', 'gap'), ('made', 'wait'),
+                                                                 ('removed', 'before')):
+                            yield run, file, act, when
+
+    def repo(self, missing):
+        """A repo as connect leaves one, its docs committed as their stubs; missing: a file left out, for a person to make.
+        A copy of one made once for each missing."""
+        if missing not in self.made:
+            repo = self.made[missing] = make_repo(tempdir(self))
+            for doc in rr.DOCS:
+                put(repo, doc, stub(doc))
+            if missing:
+                os.remove(rr.in_repo(repo, missing))
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-q', '-m', 'docs')
+        return shutil.copytree(self.made[missing], os.path.join(tempdir(self), 'zzLine'))
+
+    def test_a_persons_edit_new_file_or_removal_stays_and_a_clean_run_names_it_but_tiabridge_json_while_connect_waits(self):
+        procs = FakeProcesses().add(RUNNER, 1, 'python.exe').add(BRIDGE, RUNNER, 'powershell.exe').add(TIA, 1, 'Siemens.Automation.Portal.exe')
+        self.made = {}
+        for run, file, act, when in self.rows():
+            with self.subTest(run=run, file=file, act=act, when=when):
+                repo = self.repo(file if act == 'made' else None)
+                path = rr.in_repo(repo, file or rr.OWN)
+                committed, left = rr.read_bytes(path), []
+
+                def person():
+                    if act == 'removed':
+                        os.remove(path)
+                    elif file == rr.OWN:
+                        with open(path, 'w', newline='\n') as f:
+                            json.dump({'projectPath': PROJECT, 'mine': 'saved'}, f)
+                    else:
+                        with open(path, 'a', newline='\n') as f:      # appends to an edited file, makes a new one
+                            f.write('mine/\n')
+                    left.append(rr.read_bytes(path))
+                if run == 'dirty':
+                    put(repo, 'docs/notes.md', 'mine')
+                if when == 'before':
+                    person()
+                before = git(repo, 'rev-parse', 'HEAD')
+                root = os.path.dirname(repo)
+                rr.run(repo, root, lambda on: ConnectAsItWrites(repo, on, person if act and when != 'before' else (lambda: None),
+                                                               when, run == 'fails', export=(lambda: {'ok': True}) if run == 'dirty' else None),
+                       procs, pid=RUNNER, job=vcjob.FullExport() if run == 'dirty' else rr.REPORT_RUN)
+                r, now = rr.read_record(root, 'zzLine'), rr.read_bytes(path)
+                told = file is not None and (file, when) != (rr.OWN, 'wait')
+                if not told:
+                    self.assertEqual(now, committed)
+                elif act == 'removed':
+                    self.assertIsNone(now)
+                elif file == '.gitignore':      # and connect's lines after the person's
+                    self.assertEqual(now[:len(left[0])], left[0])
+                    self.assertEqual({line for line in now[len(left[0]):].decode().split('\n') if line} - set(rr.IGNORES), set())
+                else:
+                    self.assertEqual(now, left[0])
+                if run == 'dirty':
+                    self.assertEqual(r['outcome'], 'done', r['text'])
+                    self.assertEqual(rr.read_bytes(rr.in_repo(repo, 'docs/notes.md')), b'mine')
+                elif run == 'clean' and not told:
+                    self.assertEqual(r['outcome'], 'done', r['text'])
+                elif run == 'clean':
+                    self.assertEqual((r['outcome'], r['text']), (
+                        'refused', f'Not run: files in the repo were changed, made or removed while connecting to TIA: {file}. '
+                                   'They are left as they are: commit them or undo them, then press again.'))
+                else:
+                    self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: TIA refused the attach. ' + (
+                        'Nothing was committed; files changed, made or removed while connecting to TIA are left as they are: '
+                        f'{file}.' if told else rr.PUT_BACK)))
+                if r['outcome'] != 'done' or run == 'dirty':
+                    self.assertEqual(git(repo, 'rev-parse', 'HEAD'), before)
 
 
 class Progress(unittest.TestCase):

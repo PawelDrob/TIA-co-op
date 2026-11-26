@@ -48,19 +48,15 @@ def put(repo, rel, text):
         f.write(text)
 
 
-REPO_PS1 = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'TiaBridge', 'Repo.ps1')
-
-
 def ps1_text():
-    with open(REPO_PS1, encoding='utf-8-sig') as f:
+    with open(reportrun.REPO_SCRIPT, encoding='utf-8-sig') as f:
         return f.read().replace('\r', '')
 
 
 def stub(doc, name='zzLine'):
     """The doc as connect writes it when missing: its stub in TiaBridge\\Repo.ps1 filled in as Initialize-ProjectDocs
     does (-f, which reads {n}, {{ and }} as str.format does)."""
-    var = {'docs/project.md': 'ProjectMdStub', 'docs/index.md': 'DocsIndexStub', 'docs/log.md': 'DocsLogStub'}[doc]
-    template = ps1_text().split(f"$script:{var} = @'\n", 1)[1].split("\n'@", 1)[0]
+    template = ps1_text().split(f"$script:{reportrun.DOCS[doc]} = @'\n", 1)[1].split("\n'@", 1)[0]
     return template.format(name, name, '2026-11-26T12:00:00+01:00', '2026-11-26')
 
 
@@ -293,8 +289,9 @@ class Run(unittest.TestCase):
         before = self.head()
         r = self.run_it(connect=connect)
         self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: EngineeringTargetInvocationException: '
-                                                                'TIA refused the attach. Nothing was committed; files changed or made '
-                                                                'while connect ran are left as they are: plc/blocks/Main.s7dcl, '
+                                                                'TIA refused the attach. Nothing was committed; files changed, made '
+                                                                'or removed while connecting to TIA are left as they are: '
+                                                                'plc/blocks/Main.s7dcl, '
                                                                 'plc/blocks/Pump.s7dcl.'))
         self.assertEqual(self.head(), before)
         self.assertEqual(reportrun.uncommitted(self.repo), ['plc/blocks/Main.s7dcl', 'plc/blocks/Pump.s7dcl'])
@@ -307,7 +304,8 @@ class Run(unittest.TestCase):
             raise RuntimeError('the bridge ended (exit 1)')
         r = self.run_it(connect=connect)
         self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: the bridge ended (exit 1). Nothing was committed; '
-                                                                'files changed or made while connect ran are left as they are: '
+                                                                'files changed, made or removed while connecting to TIA are left '
+                                                                'as they are: '
                                                                 'plc/blocks/Main.s7dcl.'))
         self.assertEqual(reportrun.uncommitted(self.repo), ['plc/blocks/Main.s7dcl'])     # tiabridge.json back
 
@@ -325,8 +323,8 @@ class Run(unittest.TestCase):
             put(self.repo, 'docs/project.md', 'my notes')
             return {'ok': False, 'error': {'message': 'TIA refused the attach.'}}
         r = self.run_it(ignore_logs=True, connect=connect)
-        self.assertEqual(r['text'], 'Failed at connect: TIA refused the attach. Nothing was committed; files changed or made while '
-                                    'connect ran are left as they are: .gitignore, docs/project.md.')
+        self.assertEqual(r['text'], 'Failed at connect: TIA refused the attach. Nothing was committed; files changed, made or removed '
+                                    'while connecting to TIA are left as they are: .gitignore, docs/project.md.')
         with open(os.path.join(self.repo, 'docs', 'project.md')) as f:
             self.assertEqual(f.read(), 'my notes')
         with open(os.path.join(self.repo, '.gitignore')) as f:
