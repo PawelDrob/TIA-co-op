@@ -295,7 +295,8 @@ def header(o):
 class EveryObjectAsThePage(Repo):
     """Over a commit of many changes, each object of the manifest is drawn as the report's page of that commit draws
     it: its own section (its kind and state in its header), and the sections of the blocks of its name (a program block
-    and its library type, linked), byte for byte; an HMI object's data too, from which its view is drawn; and the
+    and its library type, linked), byte for byte, their keys and devices too; an HMI object's data and that of what it
+    is drawn with, from which its view is drawn; and the
     page's notes of its own files and blocks, those of the blocks of its name too (not compared, compared between the
     two formats), no other. Drawn in the manifest's order and, by a worker on a cache of its own, in the reverse."""
 
@@ -339,10 +340,13 @@ class EveryObjectAsThePage(Repo):
             state = re.search(r'</b>.*?<span class="paths">', page[own], re.S).group(0)
             self.assertEqual(o['state'] if o['state'] in ('new', 'deleted') else None,
                              next((s for s in ('new', 'deleted') if '<span class="st %s">' % s in state), None))
-        if o['kind'] == 'hmi':
-            path = {'before': pb, 'after': pa}
-            of = lambda data: data_of(data, next(x for x in data['objects'] if x['path'] == path))
-            self.assertEqual(of(hmi_data(cli)), of(hmi_data(fragment)))
+        if o['kind'] == 'hmi':                           # its data and that of what it is drawn with, keys too
+            theirs_data, mine_data = hmi_data(cli), hmi_data(fragment)
+            of = lambda data, path: data_of(data, next(x for x in data['objects'] if x['path'] == path))
+            self.assertIn({'before': pb, 'after': pa}, [x['path'] for x in mine_data['objects']])
+            for x in mine_data['objects']:
+                self.assertEqual(of(theirs_data, x['path']), of(mine_data, x['path']))
+            self.assertEqual(theirs_data['parts'], mine_data['parts'])
         return notes(fragment)
 
     def test_a_move_a_deletion_a_new_block_a_table_and_screens(self):
@@ -381,6 +385,28 @@ class EveryObjectAsThePage(Repo):
         self.assert_every_object_as_the_page(
             {**FIRST, jumps + '.s7dcl': read('Jumps.s7dcl'), jumps + '.s7res': read('Jumps.s7res')},
             {A: CHANGED_A, jumps + '.s7dcl': None, jumps + '.s7res': None, jumps + '.xml': read('Jumps.xml')})
+
+    def test_tables_of_one_name_in_two_plcs_and_twice_in_one(self):
+        paths = ('plc/PLC_1/tags/Tags.xml', 'plc/PLC_1/tags/More/Tags.xml', 'plc/PLC_2/tags/Tags.xml')
+        self.assert_every_object_as_the_page(
+            {p: table('Tags', tag('run%d' % k, '%%M%d.0' % k)) for k, p in enumerate(paths)},
+            {p: table('Tags', tag('run%d' % k, '%%M%d.1' % k)) for k, p in enumerate(paths)})
+
+    def test_screens_of_one_name_in_two_hmi_devices(self):
+        """A device holds one document of a kind and name: no '~2' in one."""
+        paths = ('hmi/HMI_1/screens/S.xml', 'hmi/HMI_2/screens/S.xml')
+        template = {'hmi/HMI_1/templates/Main.xml': screen('Main', 0, rect('logo'), kind='ScreenTemplate')}
+        self.assert_every_object_as_the_page(
+            {**template, **{p: screen('S', 10 + k, rect('lamp'), template='Main') for k, p in enumerate(paths)}},
+            {p: screen('S', 10 + k, rect('lamp', left=50), template='Main') for k, p in enumerate(paths)})
+
+    def test_a_block_and_its_library_type_beside_a_file_that_declares_their_name(self):
+        """Main and Main~2 as on the page; Copy.xml, declaring Main, is the block Copy (names.object_name)."""
+        changed = MAIN_XML.replace('<Name>Main</Name>', '<Name>Main</Name><HeaderVersion>0.2</HeaderVersion>', 1)
+        lib = 'library/types/Main/Main.xml'
+        self.assert_every_object_as_the_page(
+            {MAIN: MAIN_XML, 'plc/blocks/Copy.xml': MAIN_XML, lib: MAIN_XML, lib[:-4] + '.libinfo': libinfo('1.0.0')},
+            {MAIN: changed, 'plc/blocks/Copy.xml': changed, lib: changed, lib[:-4] + '.libinfo': libinfo('1.0.1')})
 
 
 def data_of(data, o):

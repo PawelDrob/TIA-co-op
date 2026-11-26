@@ -6,7 +6,7 @@ drawn when the code is no longer that of RENDERER, or cannot be read (unchanged(
 (put_drawn), and the first such fragment says on stderr that nothing is stored while the code differs from the code the
 worker started with (after a pull, a checkout of the clone or a uv sync: start the worker again).
 
-The file is diff-cache.sqlite in %LOCALAPPDATA%\tia-co-op (default_dir), or in the folder given; several workers, one
+The file is diff-cache.sqlite in %LOCALAPPDATA%\\tia-co-op (default_dir), or in the folder given; several workers, one
 per VS Code window, may share it. It holds at most MAX_ENTRIES fragments: a put beyond takes the least recently used
 out. It holds nothing that cannot be drawn again: a file SQLite cannot read as a database is set aside, as
 diff-cache.sqlite.unreadable, and a new one made; when that fails too, or a get or put fails, the worker draws without

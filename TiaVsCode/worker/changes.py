@@ -25,7 +25,8 @@ compare_snapshots on the manifest's blocks of its name, paired as the manifest p
 and one of its name new in another are two, as on the page), on the two sides restricted to their files, so that a
 program block and its library type are linked as on the page (one change shown once, the type's version, "differs from
 library type"); a table or an HMI object from the manifest's comparison of all of them (a tag moved between tables is
-told so). The fragment (page.render(fragment=True)) is in TIA's own colours,
+told so), made into the page's part of all of them, which decides each one's key and the device in its header, and cut
+to the one. The fragment (page.render(fragment=True)) is in TIA's own colours,
 --theme tia: the extension lays the block of a theme after it, so the cache holds no theme. An HMI fragment holds the
 documents of the object and of what it is drawn with (templates, text and graphic lists, graphics), not those of the
 other objects of the repo.
@@ -50,7 +51,6 @@ import json
 import os
 import subprocess
 import uuid
-from dataclasses import replace
 
 from TiaChangeReports import hmi, plctags, s7dcl
 from TiaChangeReports.compare import compare_snapshots
@@ -60,7 +60,7 @@ from TiaChangeReports.source import (GIT_CONTEXT, LOADED, _in_layout, git_snapsh
                                      skipped, stem)
 
 from . import cache as cache_code
-from .objects import DRAWN_WITH, TIA, one_object
+from .objects import DRAWN_WITH, TIA
 from .server import STALE_MANIFEST, UNKNOWN_MANIFEST, RequestError
 
 WORKTREE, STAGED = 'WORKTREE', 'STAGED'
@@ -324,18 +324,29 @@ class Changes:
         return self._render(m, diffs, not_compared=not_compared(before, after), across=across_names(across))
 
     def _draw_plcTags(self, m, d):
-        return self._render(m, plc_tags=plctags.PlcTagPart([d]),
-                            not_compared=[x for x in m.not_compared if x[0] in (d.path_b, d.path_a)])
+        """The table among every table of the manifest, as the page makes them, which decides from all of them its key
+        (its PLC's name in it with several PLCs, '~2' after another of that key) and the PLC in its header; then the
+        table alone."""
+        part = plctags.PlcTagPart([source for shown, source in m.objects.values() if shown['kind'] == 'plcTags'])
+        part.items = [it for it in part.items if it.d is d]
+        return self._render(m, plc_tags=part, not_compared=[x for x in m.not_compared if x[0] in (d.path_b, d.path_a)])
 
     def _draw_hmi(self, m, o):
+        """The object among every object of the manifest's comparison, as the page makes them, which decides from all of
+        them the keys (the device's name in them with several devices, '~2' after another of that key) and the device in
+        the header; then its section alone, and in the page's data the object and those it is drawn with (DRAWN_WITH,
+        the graphics), with their documents."""
         every = m.hmi_changes
-        kept = [x for x in every.objects if x is o or x['kind'] in DRAWN_WITH + ('graphic',)]
-        docs = {x.get(side) for x in kept for side in ('bdoc', 'adoc')}
-        part = hmi.HmiPart([replace(every, objects=kept, docs={k: v for k, v in every.docs.items() if k in docs})])
-        part = one_object(part, lambda x: x['path'] == o['path'])
-        paths = set(o['path'].values())
+        part = hmi.HmiPart([every])                      # one part: its documents are 'p0' + their id (HmiPart)
+        at = next(i for i, x in enumerate(every.objects) if x is o)
+        kept = [i for i, x in enumerate(every.objects) if i == at or x['kind'] in DRAWN_WITH + ('graphic',)]
+        part.objects = [part.objects[i] for i in kept]
+        used = {x.get(side) for x in part.objects for side in ('bdoc', 'adoc')}
+        part.docs = {k: v for k, v in part.docs.items() if k in used or k[2:] not in every.docs}
+        shown = [(it, kept.index(i)) for it, i in zip(part.items, part.index) if i == at]
+        part.items, part.index = [it for it, _ in shown], [i for _, i in shown]
         return self._render(m, hmi=part if part.items else None,
-                            not_compared=[x for x in m.not_compared if x[0] in paths])
+                            not_compared=[x for x in m.not_compared if x[0] in set(o['path'].values())])
 
 
 def label(top, rev, commit):
