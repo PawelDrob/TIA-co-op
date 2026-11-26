@@ -22,6 +22,7 @@ const EXTENSIONS = [
     { extensionPath: 'C:\\Users\\u\\.vscode\\extensions\\a.night-1.0.0', packageJSON: { contributes: { themes: [
         { label: 'Night Sky', uiTheme: 'vs-dark', path: 'themes/night.json' },
         { label: 'No file' },
+        { path: './themes/Unnamed Dusk.json' },
     ] } } },
     { extensionPath: 'C:\\x', packageJSON: { name: 'no themes' } },
     { extensionPath: 'C:\\y', packageJSON: undefined },
@@ -31,13 +32,14 @@ function settings(values: Record<string, unknown>) {
     return (key: string) => values[key];
 }
 
-test('every theme the extensions contribute, by its id, else its label, its file from the extension', () => {
+test("every theme the extensions contribute, by its id, else its label, else its file's name", () => {
     const themes = installedThemes(EXTENSIONS);
     assert.deepEqual(themes.map((t) => [t.settingsId, t.file, t.uiTheme]), [
         ['Dark Modern', 'C:\\vscode\\extensions\\theme-defaults\\themes\\dark_modern.json', 'vs-dark'],
         ['Light Modern', 'C:\\vscode\\extensions\\theme-defaults\\themes\\light_modern.json', 'vs'],
         ['Default High Contrast', 'C:\\vscode\\extensions\\theme-defaults\\themes\\hc_black.json', 'hc-black'],
         ['Night Sky', 'C:\\Users\\u\\.vscode\\extensions\\a.night-1.0.0\\themes\\night.json', 'vs-dark'],
+        ['Unnamed Dusk', 'C:\\Users\\u\\.vscode\\extensions\\a.night-1.0.0\\themes\\Unnamed Dusk.json', undefined],
     ]);
 });
 

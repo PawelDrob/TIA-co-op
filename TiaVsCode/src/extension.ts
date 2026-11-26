@@ -39,10 +39,10 @@ export function activate(context: vscode.ExtensionContext): Services {
                 await vscode.commands.executeCommand('workbench.action.openSettings', 'tiaCoop.clonePath');
             }
         } else if (e instanceof WorkerStopped && !worker.running) {
-            if (await vscode.window.showErrorMessage(message, 'Restart the worker', 'Show Output')
-                === 'Restart the worker') {
+            const chosen = await vscode.window.showErrorMessage(message, 'Restart the worker', 'Show Output');
+            if (chosen === 'Restart the worker') {
                 worker.restart();
-            } else {
+            } else if (chosen === 'Show Output') {
                 output.show(true);
             }
         } else if (await vscode.window.showErrorMessage(message, 'Show Output') === 'Show Output') {

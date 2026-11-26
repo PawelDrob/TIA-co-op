@@ -18,22 +18,22 @@
 // replaced at once by a new one that gets the others; every method only reads, so asking again is safe. The
 // worker's stderr goes to the log a line each. When the worker ends unasked, the request it was answering is refused
 // with WorkerStopped and what it said last on stderr, and a new worker starts after BACKOFF[n] for the nth end in a
-// row, the others sent to it; after BACKOFF.length ends in a row with no answer between, the client gives up: every
-// request is refused, saying so, until restart(). A new worker has none of the old one's manifests: diff_object then
-// answers UNKNOWN_MANIFEST.
+// row, the others sent to it; at the end after the last of BACKOFF, with no answer between, the client gives up:
+// every request is refused, saying so, until restart(). A new worker has none of the old one's manifests:
+// diff_object then answers UNKNOWN_MANIFEST.
 //
 // The .venv's python.exe is a launcher that runs the interpreter as a process of its own; ending the launcher ends
 // the interpreter too (the integration tests hold that none is left).
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
-import { interpreter, processEnv, SetupError } from './python';
+import { endedHow, interpreter, SetupError, startPython, type Spawn } from './python';
 
 // The worker's error codes (TiaVsCode\worker\server.py)
 export const PARSE_ERROR = -32700, INVALID_REQUEST = -32600, NO_METHOD = -32601, INVALID_PARAMS = -32602;
 export const INTERNAL = -32603, FAILED = -32000, UNKNOWN_MANIFEST = -32001, STALE_MANIFEST = -32002;
 
 // The longest the worker may take over one request, in ms. Measured on the fixtures and on repos of 306 blocks and of
-// 123 HMI files (ticket 01's ninth audit): a manifest 0.2 to 1.1 s, a draw of an object not cached up to 0.8 s, one
+// 123 HMI files (2026-11-26): a manifest 0.2 to 1.1 s, a draw of an object not cached up to 0.8 s, one
 // cached under 1 ms. A bigger repo or a busy PC takes longer: these are far above those times, so that only a worker
 // that hangs runs out of them. The first request also waits for the worker to start.
 export const TIMEOUTS: Readonly<Record<string, number>> = {
@@ -44,12 +44,11 @@ export const TIMEOUTS: Readonly<Record<string, number>> = {
     status_snapshot: 15_000,
 };
 export const DEFAULT_TIMEOUT = 30_000;
-// ms before a new worker after the 1st, 2nd, ... end in a row
+// ms before a new worker after the 1st, 2nd, ... end in a row; the end after the last gives up
 export const BACKOFF: readonly number[] = [500, 1_000, 2_000, 4_000, 8_000];
 const STOP_GRACE = 3_000;       // ms a worker has to end once its stdin is closed
 const STDERR_KEPT = 20;         // the last lines of stderr an end unasked is told with
 
-export type Spawn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 export type Log = (level: 'info' | 'warn' | 'error', text: string) => void;
 
 export interface WorkerClientOptions {
@@ -101,7 +100,7 @@ export class WorkerClient {
     private proc?: ChildProcess;
     private readonly pending = new Map<number, Pending>();   // in the order sent, as the worker answers
     private nextId = 0;
-    private ends = 0;                 // ends unasked in a row, with no answer between
+    private endsInARow = 0;           // ends unasked, with no answer between
     private restartTimer?: NodeJS.Timeout;
     private gaveUp?: WorkerStopped;
     private disposed = false;
@@ -175,7 +174,7 @@ export class WorkerClient {
             return;
         }
         this.gaveUp = undefined;
-        this.ends = 0;
+        this.endsInARow = 0;
         clearTimeout(this.restartTimer);
         this.restartTimer = undefined;
         this.replace();
@@ -229,9 +228,7 @@ export class WorkerClient {
         if (this.opts.cacheDir) {
             args.push('--cache-dir', this.opts.cacheDir);
         }
-        const proc = this.spawn(python, args, {
-            cwd: clone, env: processEnv(this.opts.env ?? process.env), stdio: 'pipe', windowsHide: true,
-        });
+        const proc = startPython(this.spawn, python, clone!, args, this.opts.env ?? process.env);
         this.proc = proc;
         this.stderrTail = [];
         let ended = false;
@@ -251,11 +248,9 @@ export class WorkerClient {
         });
         proc.stdin!.on('error', () => undefined);       // a worker that ended: its end is told by close
         proc.on('error', (e) => end(`could not be started: ${e.message}`));
-        proc.on('close', (code, signal) => end(signal ? `ended by ${signal}` : `ended with exit code ${code}`));
+        proc.on('close', (code, signal) => end(endedHow(code, signal)));
         this.opts.log('info', `worker started (process ${proc.pid}): ${python} ${args.join(' ')}`);
-        for (const p of this.pending.values()) {
-            p.sent = false;
-        }
+        this.unsend();
     }
 
     private onAnswer(line: string): void {
@@ -273,7 +268,7 @@ export class WorkerClient {
         }
         clearTimeout(p.timer);
         this.pending.delete(p.id);
-        this.ends = 0;
+        this.endsInARow = 0;
         if (msg.error) {
             p.reject(new WorkerError(msg.error.code, msg.error.message, p.method));
         } else {
@@ -305,11 +300,7 @@ export class WorkerClient {
     private replace(hung = false): void {
         const old = this.proc;
         this.proc = undefined;
-        for (const p of this.pending.values()) {
-            clearTimeout(p.timer);
-            p.timer = undefined;
-            p.sent = false;
-        }
+        this.unsend();
         if (hung && old) {
             old.kill();
         } else {
@@ -331,20 +322,16 @@ export class WorkerClient {
             this.pending.delete(answering.id);
             answering.reject(new WorkerStopped(`The worker ${how} while answering ${answering.method}.${said}`));
         }
-        for (const p of this.pending.values()) {
-            clearTimeout(p.timer);
-            p.timer = undefined;
-            p.sent = false;
-        }
-        this.ends += 1;
-        if (this.ends > this.backoff.length) {
-            this.gaveUp = new WorkerStopped(`The worker ended ${this.ends - 1} times in a row: see the TIA Bridge `
+        this.unsend();
+        this.endsInARow += 1;
+        if (this.endsInARow > this.backoff.length) {
+            this.gaveUp = new WorkerStopped(`The worker ended ${this.endsInARow} times in a row: see the TIA Bridge `
                 + 'output. Run "TIA: Restart the worker" to try again.');
             this.opts.log('error', this.gaveUp.message);
             this.failAll(this.gaveUp);
             return;
         }
-        const wait = this.backoff[this.ends - 1];
+        const wait = this.backoff[this.endsInARow - 1];
         this.opts.log('info', `a new worker in ${wait} ms`);
         this.restartTimer = setTimeout(() => {
             this.restartTimer = undefined;
@@ -352,6 +339,15 @@ export class WorkerClient {
                 this.pump();
             }
         }, wait);
+    }
+
+    // Every request waiting is to be sent again, to the next worker, its time not running
+    private unsend(): void {
+        for (const p of this.pending.values()) {
+            clearTimeout(p.timer);
+            p.timer = undefined;
+            p.sent = false;
+        }
     }
 
     private failAll(e: Error): void {

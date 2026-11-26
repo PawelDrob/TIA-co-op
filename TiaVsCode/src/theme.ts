@@ -16,8 +16,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { processEnv } from './python';
-import type { Spawn } from './workerClient';
+import { endedHow, startPython, type Spawn } from './python';
 
 export type ThemeChoice = 'vscode' | 'tia' | 'file';
 
@@ -65,14 +64,17 @@ export function installedThemes(extensions: readonly ExtensionLike[]): Installed
             continue;
         }
         for (const t of themes as { id?: unknown; label?: unknown; uiTheme?: unknown; path?: unknown }[]) {
-            const label = typeof t.label === 'string' ? t.label : '';
-            const id = typeof t.id === 'string' && t.id ? t.id : label;
-            if (id && typeof t.path === 'string') {
-                out.push({
-                    settingsId: id, label: label || id, file: path.resolve(ext.extensionPath, t.path),
-                    uiTheme: typeof t.uiTheme === 'string' ? t.uiTheme : undefined,
-                });
+            if (typeof t.path !== 'string') {
+                continue;
             }
+            // as VS Code names a theme: its label, else its file's name
+            const label = typeof t.label === 'string' && t.label ? t.label
+                : path.basename(t.path, path.extname(t.path));
+            out.push({
+                settingsId: typeof t.id === 'string' && t.id ? t.id : label, label,
+                file: path.resolve(ext.extensionPath, t.path),
+                uiTheme: typeof t.uiTheme === 'string' ? t.uiTheme : undefined,
+            });
         }
     }
     return out;
@@ -86,12 +88,12 @@ export function runningTheme(get: (key: string) => unknown, kind: number,
         const id = key ? get(key) : undefined;
         return typeof id === 'string' ? themes.find((t) => t.settingsId === id) : undefined;
     };
-    const set = find('workbench.colorTheme');
-    if (set && kindOf(set) === kind) {
-        return set;
+    const named = find('workbench.colorTheme');
+    if (named && kindOf(named) === kind) {
+        return named;
     }
     const preferred = find(PREFERRED[kind]);
-    return preferred && kindOf(preferred) === kind ? preferred : set;
+    return preferred && kindOf(preferred) === kind ? preferred : named;
 }
 
 function kindOf(t: InstalledTheme): number | undefined {
@@ -167,9 +169,8 @@ export interface ThemeBlock {
 export function themeBlock(python: string, clone: string, spec: string, env: NodeJS.ProcessEnv,
     spawn: Spawn = nodeSpawn): Promise<ThemeBlock> {
     return new Promise((resolve, reject) => {
-        const proc = spawn(python, ['-X', 'utf8', '-m', 'TiaChangeReports.vscode_theme', spec], {
-            cwd: clone, env: processEnv(env), stdio: 'pipe', windowsHide: true,
-        });
+        const args = ['-X', 'utf8', '-m', 'TiaChangeReports.vscode_theme', spec];
+        const proc = startPython(spawn, python, clone, args, env);
         let out = '', err = '';
         proc.stdout!.setEncoding('utf8').on('data', (c: string) => { out += c; });
         proc.stderr!.setEncoding('utf8').on('data', (c: string) => { err += c; });
@@ -183,8 +184,8 @@ export function themeBlock(python: string, clone: string, spec: string, env: Nod
             if (code === 0) {
                 resolve({ css: out, warning: err.trim() });
             } else {
-                const how = signal ? `ended by ${signal}` : `ended with exit code ${code}`;
-                reject(new ThemeError(err.trim() || `python -m TiaChangeReports.vscode_theme ${how}`));
+                reject(new ThemeError(err.trim()
+                    || `python -m TiaChangeReports.vscode_theme ${endedHow(code, signal)}`));
             }
         });
         proc.stdin!.end();

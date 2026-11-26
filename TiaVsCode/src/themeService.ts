@@ -33,7 +33,7 @@ export class ThemeService implements vscode.Disposable {
     private reading?: Promise<string>;
     private timer?: NodeJS.Timeout;
     private generation = 0;
-    private readonly said = new Set<string>();
+    private readonly shownErrors = new Set<string>();
     private watcher?: vscode.FileSystemWatcher;
     private watched?: string;
     private readonly subscriptions: vscode.Disposable[];
@@ -76,7 +76,7 @@ export class ThemeService implements vscode.Disposable {
     private async read(g: number): Promise<string> {
         let css = '';
         try {
-            const { spec, watch } = this.spec();
+            const { spec, watch } = this.themeToDraw();
             this.watch(watch);
             if (spec !== 'tia') {
                 const clone = this.clone();
@@ -89,8 +89,8 @@ export class ThemeService implements vscode.Disposable {
         } catch (e) {
             const message = (e as Error).message;
             this.log('error', message);
-            if (!this.said.has(message)) {
-                this.said.add(message);
+            if (!this.shownErrors.has(message)) {
+                this.shownErrors.add(message);
                 void vscode.window.showErrorMessage(e instanceof ThemeError
                     ? `TIA objects are drawn in TIA's colours: ${message}` : message);
             }
@@ -102,8 +102,9 @@ export class ThemeService implements vscode.Disposable {
         return css;
     }
 
-    // spec: 'tia', or the theme file to draw in; watch: a file of the user's that, written, changes it
-    private spec(): { spec: string; watch?: string } {
+    // spec: 'tia', or the theme file to draw in; watch: a file of the user's that, written, changes it. With
+    // workbench.colorCustomizations the theme file is the extension's own, written here when it is not as they say
+    private themeToDraw(): { spec: string; watch?: string } {
         const config = vscode.workspace.getConfiguration();
         const choice = config.get<ThemeChoice>('tiaCoop.theme', 'vscode');
         if (choice === 'tia') {

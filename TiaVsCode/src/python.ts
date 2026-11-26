@@ -7,8 +7,12 @@
 //   interpreter(clone)          -> <clone>\.venv\Scripts\python.exe, checked: SetupError when the clone or its .venv
 //                                  is missing, with what to do
 //   processEnv(env)             -> env without the names git reads a repo from (GIT_CONTEXT)
+//   startPython(spawn, python, clone, args, env) -> python <args> started in the clone's folder, with processEnv(env),
+//                                  its stdio piped and no window
+//   endedHow(code, signal)      -> how a process ended, in words
 //
 // A worktree of the clone is a clone too, with a .venv of its own.
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -82,6 +86,17 @@ export function interpreter(clone: string | undefined): string {
             + `${SETUP}, or uv sync.`);
     }
     return py;
+}
+
+export type Spawn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+
+export function startPython(spawn: Spawn, python: string, clone: string, args: readonly string[],
+    env: NodeJS.ProcessEnv): ChildProcess {
+    return spawn(python, args, { cwd: clone, env: processEnv(env), stdio: 'pipe', windowsHide: true });
+}
+
+export function endedHow(code: number | null, signal: NodeJS.Signals | null): string {
+    return signal ? `ended by ${signal}` : `ended with exit code ${code}`;
 }
 
 export function processEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

@@ -159,7 +159,7 @@ test('after as many ends in a row as the backoff has steps the client gives up, 
     assert.equal(workers.length, 3, 'the first and two more');
     const refused = await c.request('y').catch((x) => x);
     assert.ok(refused instanceof WorkerStopped);
-    assert.match(refused.message, /ended 2 times in a row.*Restart the worker/s);
+    assert.match(refused.message, /ended 3 times in a row.*Restart the worker/s);
     assert.equal(workers.length, 3, 'no worker for a request after it gave up');
     c.restart();
     assert.equal(workers.length, 4, 'restart tries again');

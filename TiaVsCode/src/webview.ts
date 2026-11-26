@@ -77,7 +77,7 @@ const SHELL_JS = `(function () {
   var api = acquireVsCodeApi();
   window.tiaVsCode = api;
   var style = document.getElementById(${JSON.stringify(THEME_STYLE_ID)});
-  function ground() {
+  function takePageColour() {
     var l = document.querySelector('.ldiff');
     var page = l ? getComputedStyle(l).getPropertyValue('--page').trim() : '';
     document.documentElement.style.background = page;
@@ -87,10 +87,10 @@ const SHELL_JS = `(function () {
     var m = e.data;
     if (m && m.type === ${JSON.stringify(THEME_MESSAGE)} && typeof m.css === 'string') {
       style.textContent = m.css;
-      ground();
+      takePageColour();
     }
   });
-  ground();
+  takePageColour();
 })();`;
 
 export function shellHtml(p: ShellParts): string {
