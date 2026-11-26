@@ -193,7 +193,10 @@ test("a theme no extension has: the one VS Code ran before, else its default of 
         const next = changed(s);
         stub.setTheme('Gone', HIGH_CONTRAST);
         assert.equal(await next, '');
-        assert.ok(lines.some((l) => l.level === 'warn' && /workbench\.colorTheme Gone\) was not found/.test(l.text)));
+        // every setting read named, with its value, VS Code's default for one not set
+        const read = '(workbench.colorTheme Gone, workbench.preferredHighContrastColorTheme Default High Contrast, '
+            + 'workbench.preferredHighContrastLightColorTheme Default High Contrast Light) was not found';
+        assert.ok(lines.some((l) => l.level === 'warn' && l.text.includes(read)), JSON.stringify(lines));
         assert.deepEqual(stub.errors, []);
     });
 

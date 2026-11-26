@@ -144,9 +144,9 @@ export class ThemeService implements vscode.Disposable {
             return { spec: (set || fs.existsSync(file)) ? file : 'tia', watch: file };
         }
         const kind = vscode.window.activeColorTheme.kind;
-        const theme = runningTheme((k) => config.get(k), kind, installedThemes(vscode.extensions.all), this.ran);
+        const theme = runningTheme(config, kind, installedThemes(vscode.extensions.all), this.ran);
         if (!theme) {
-            const read = themeSettings((k) => config.get(k), kind).map((k) => `${k} ${config.get(k)}`).join(', ');
+            const read = themeSettings(config, kind).map((k) => `${k} ${config.get(k)}`).join(', ');
             this.log('warn', `The colour theme VS Code runs (${read}) was not found among the extensions: TIA objects`
                 + " are drawn in TIA's colours.");
             return { spec: 'tia' };

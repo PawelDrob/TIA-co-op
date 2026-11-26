@@ -100,13 +100,35 @@ export const commands = {
     },
 };
 
-export const workspace = {
-    getConfiguration: (section?: string) => ({
+// VS Code's defaults of the settings of its theme (its schema, ThemeSettingDefaults; workbench.colorTheme's on the
+// desktop): get gives them for a setting not set, inspect tells the two apart
+const DEFAULTS: Readonly<Record<string, unknown>> = {
+    'workbench.colorTheme': 'Dark 2026',
+    'workbench.preferredDarkColorTheme': 'Dark 2026',
+    'workbench.preferredLightColorTheme': 'Light 2026',
+    'workbench.preferredHighContrastColorTheme': 'Default High Contrast',
+    'workbench.preferredHighContrastLightColorTheme': 'Default High Contrast Light',
+    'window.autoDetectColorScheme': false,
+    'window.autoDetectHighContrast': true,
+};
+
+// The settings as VS Code's getConfiguration answers for them, of the values the user set
+export function configuration(values: Record<string, unknown>, section?: string) {
+    const full = (k: string) => (section ? `${section}.${k}` : k);
+    return {
         get: (k: string, d?: unknown) => {
-            const key = section ? `${section}.${k}` : k;
-            return key in stub.config ? stub.config[key] : d;
+            const key = full(k);
+            return key in values ? values[key] : key in DEFAULTS ? DEFAULTS[key] : d;
         },
-    }),
+        inspect: (k: string) => {
+            const key = full(k);
+            return { key, defaultValue: DEFAULTS[key], globalValue: values[key] };
+        },
+    };
+}
+
+export const workspace = {
+    getConfiguration: (section?: string) => configuration(stub.config, section),
     onDidChangeConfiguration: configChanged.event,
     get workspaceFolders() {
         return stub.folders;

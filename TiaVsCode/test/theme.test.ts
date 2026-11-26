@@ -9,6 +9,7 @@ import {
     runningTheme, themeBlock, ThemeError, userTheme, type InstalledTheme,
 } from '../src/theme';
 import { CLONE, PYTHON, tempDir } from './support';
+import { configuration } from './vscodeStub';
 
 const THEMES = path.join(CLONE, 'TiaChangeReports', 'tests', 'fixtures', 'themes');
 
@@ -29,9 +30,8 @@ const EXTENSIONS = [
     { extensionPath: 'C:\\y', packageJSON: undefined },
 ];
 
-function settings(values: Record<string, unknown>) {
-    return (key: string) => values[key];
-}
+// The settings as VS Code gives them, of the values the user set: VS Code's default for any other
+const settings = (values: Record<string, unknown>) => configuration(values);
 
 test("every theme the extensions contribute, by its id, else its label, else its file's name; dark unless it says",
     () => {
@@ -53,8 +53,10 @@ test('the theme VS Code runs: workbench.colorTheme, else the preferred one of th
     const set = { 'workbench.colorTheme': 'Night Sky', 'workbench.preferredLightColorTheme': 'Light Modern',
         'workbench.preferredDarkColorTheme': 'Dark Modern',
         'workbench.preferredHighContrastColorTheme': 'Default High Contrast' };
-    const running = (s: Record<string, unknown>, kind: number) => runningTheme(settings(s), kind, themes)?.settingsId;
-    // detecting nothing, VS Code runs workbench.colorTheme's; one of another kind than shown is not what it runs
+    const running = (s: Record<string, unknown>, kind: number) =>
+        runningTheme(settings(s), kind, themes)?.settingsId;
+    // not detecting the colour scheme, VS Code runs workbench.colorTheme's; one of another kind than shown is not what
+    // it runs
     assert.equal(running(set, DARK), 'Night Sky');
     assert.equal(running(set, LIGHT), undefined);
     // detecting the OS's colour scheme: the preferred theme of it, even when workbench.colorTheme's is of that kind
@@ -75,53 +77,84 @@ test('the theme VS Code runs: workbench.colorTheme, else the preferred one of th
     assert.equal(running({ 'workbench.colorTheme': 'Gone' }, DARK), undefined);
 });
 
-test('the settings VS Code may read for its theme, in the order of the table in theme.ts', () => {
-    // short name -> setting, a theme of each kind in each
-    const SETTINGS: Record<string, string> = {
-        colorTheme: 'workbench.colorTheme', Dark: 'workbench.preferredDarkColorTheme',
-        Light: 'workbench.preferredLightColorTheme', HC: 'workbench.preferredHighContrastColorTheme',
-        HCLight: 'workbench.preferredHighContrastLightColorTheme',
-    };
-    const UI: Record<number, string> = {
-        [DARK]: 'vs-dark', [LIGHT]: 'vs', [HIGH_CONTRAST]: 'hc-black', [HIGH_CONTRAST_LIGHT]: 'hc-light',
-    };
-    const themes: InstalledTheme[] = Object.keys(SETTINGS).flatMap((name) => Object.entries(UI).map(([kind, ui]) =>
-        ({ settingsId: `${name} ${kind}`, label: `${name} ${kind}`, file: `C:\t\${name}-${kind}.json`, uiTheme: ui })));
-    // the settings in the order taken: the one whose theme is run, then the next with that one emptied, ...
-    const order = (scheme: boolean, contrast: boolean, kind: number) => {
-        const left = new Set(Object.keys(SETTINGS));
-        const out: string[] = [];
-        for (;;) {
-            const name = Object.keys(SETTINGS);
-            const get = (key: string) => key === 'window.autoDetectColorScheme' ? scheme
-                : key === 'window.autoDetectHighContrast' ? contrast
-                    : name.filter((n) => left.has(n) && SETTINGS[n] === key).map((n) => `${n} ${kind}`)[0];
-            const t = runningTheme(get, kind, themes);
-            if (!t) {
-                return out.join(' ');
+test('the theme VS Code runs, by the table in theme.ts: of the kind shown, one the user set before one at its default',
+    () => {
+        // short name -> setting
+        const SETTINGS: Record<string, string> = {
+            colorTheme: 'workbench.colorTheme', Dark: 'workbench.preferredDarkColorTheme',
+            Light: 'workbench.preferredLightColorTheme', HC: 'workbench.preferredHighContrastColorTheme',
+            HCLight: 'workbench.preferredHighContrastLightColorTheme',
+        };
+        const names = Object.keys(SETTINGS);
+        const UI: Record<number, string> = {
+            [DARK]: 'vs-dark', [LIGHT]: 'vs', [HIGH_CONTRAST]: 'hc-black', [HIGH_CONTRAST_LIGHT]: 'hc-light',
+        };
+        // a theme of each kind for each setting, and VS Code's defaults
+        const themes: InstalledTheme[] = [
+            ...names.flatMap((name) => Object.entries(UI).map(([kind, uiTheme]) => ({
+                settingsId: `${name}:${kind}`, label: `${name}:${kind}`, file: `C:\\t\\${name}-${kind}.json`,
+                uiTheme,
+            }))),
+            ...[['Dark 2026', 'vs-dark'], ['Light 2026', 'vs'], ['Default High Contrast', 'hc-black'],
+                ['Default High Contrast Light', 'hc-light']].map(([id, uiTheme]) =>
+                ({ settingsId: id, label: id, file: `C:\\vscode\\${id}.json`, uiTheme })),
+        ];
+        // the setting whose theme is taken, of those set to a theme of the kind, the others at VS Code's default; a
+        // default's id when none of them, '-' for no theme
+        const taken = (scheme: boolean, contrast: boolean, kind: number, set: readonly string[]) => {
+            const values: Record<string, unknown> = {
+                'window.autoDetectColorScheme': scheme, 'window.autoDetectHighContrast': contrast,
+            };
+            for (const n of set) {
+                values[SETTINGS[n]] = `${n}:${kind}`;
             }
-            const n = t.settingsId.split(' ')[0];
-            out.push(n);
-            left.delete(n);
-        }
-    };
-    const DARKS = [DARK, HIGH_CONTRAST], LIGHTS = [LIGHT, HIGH_CONTRAST_LIGHT];
-    // window.autoDetectColorScheme, window.autoDetectHighContrast (on by default), the kinds shown, the order
-    const TABLE: [boolean, boolean, number[], string][] = [
-        [false, true, DARKS, 'colorTheme HC HCLight'],
-        [false, true, LIGHTS, 'colorTheme HCLight HC'],
-        [true, true, DARKS, 'Dark Light HC HCLight'],
-        [true, true, LIGHTS, 'Light Dark HCLight HC'],
-        [false, false, [...DARKS, ...LIGHTS], 'colorTheme'],
-        [true, false, DARKS, 'Dark Light'],
-        [true, false, LIGHTS, 'Light Dark'],
-    ];
-    // each row whole, so that a failure shows every row that differs
-    const row = ([scheme, contrast, kinds]: (typeof TABLE)[number], orders: string[]) =>
-        `${scheme} ${contrast} ${kinds.join(',')}: ${orders.join(' | ')}`;
-    assert.deepEqual(TABLE.map((r) => row(r, r[2].map((k) => order(r[0], r[1], k)))),
-        TABLE.map((r) => row(r, r[2].map(() => r[3]))));
-});
+            const id = runningTheme(settings(values), kind, themes)?.settingsId ?? '-';
+            return id.includes(':') ? id.split(':')[0] : id;
+        };
+        // every setting set, in the order taken: the one taken, then the next with that one at its default, ...;
+        // then the theme with all at their defaults
+        const order = (scheme: boolean, contrast: boolean, kind: number) => {
+            const set = new Set(names);
+            const out: string[] = [];
+            for (;;) {
+                const n = taken(scheme, contrast, kind, [...set]);
+                if (!set.delete(n)) {
+                    return `${out.join(' ')} | ${n}`;
+                }
+                out.push(n);
+            }
+        };
+        // each setting set alone, the others at their defaults: those taken so. The rows of the third, fourth and
+        // fifth audits are among them: false true 3 colorTheme, true true 3 Light, true true 2 Light
+        const alone = (scheme: boolean, contrast: boolean, kind: number) =>
+            names.filter((n) => taken(scheme, contrast, kind, [n]) === n).join(' ');
+        // window.autoDetectColorScheme, window.autoDetectHighContrast (on by default), the kind shown; the order of
+        // the settings set | the theme with every setting at its default
+        const TABLE: [boolean, boolean, number, string][] = [
+            [false, true, DARK, 'colorTheme HC HCLight | Dark 2026'],
+            [false, true, HIGH_CONTRAST, 'colorTheme HC HCLight | Default High Contrast'],
+            [false, true, LIGHT, 'colorTheme HCLight HC | Light 2026'],
+            [false, true, HIGH_CONTRAST_LIGHT, 'colorTheme HCLight HC | Default High Contrast Light'],
+            [true, true, DARK, 'Dark Light HC HCLight | Dark 2026'],
+            [true, true, HIGH_CONTRAST, 'Dark Light HC HCLight | Default High Contrast'],
+            [true, true, LIGHT, 'Light Dark HCLight HC | Light 2026'],
+            [true, true, HIGH_CONTRAST_LIGHT, 'Light Dark HCLight HC | Default High Contrast Light'],
+            [false, false, DARK, 'colorTheme | Dark 2026'],
+            [false, false, HIGH_CONTRAST, 'colorTheme | -'],
+            [false, false, LIGHT, 'colorTheme | Light 2026'],
+            [false, false, HIGH_CONTRAST_LIGHT, 'colorTheme | -'],
+            [true, false, DARK, 'Dark Light | Dark 2026'],
+            [true, false, HIGH_CONTRAST, 'Dark Light | -'],
+            [true, false, LIGHT, 'Light Dark | Light 2026'],
+            [true, false, HIGH_CONTRAST_LIGHT, 'Light Dark | -'],
+        ];
+        // each row whole, so that a failure shows every row that differs
+        const row = (scheme: boolean, contrast: boolean, kind: number, got: string, one: string) =>
+            `${scheme} ${contrast} ${kind}: ${got}; alone: ${one}`;
+        assert.deepEqual(TABLE.map(([s, c, k]) => row(s, c, k, order(s, c, k), alone(s, c, k))),
+            TABLE.map(([s, c, k, want]) =>
+                row(s, c, k, want, names.filter((n) => want.split(' | ')[0].split(' ').includes(n)).join(' '))));
+    });
 
 test("a setting of a theme no extension has: the theme VS Code ran, else its default of the kind; an old id as now",
     () => {
@@ -136,11 +169,18 @@ test("a setting of a theme no extension has: the theme VS Code ran, else its def
         const gone = { 'workbench.colorTheme': 'Gone' };
         assert.equal(running(gone, DARK), 'Dark 2026');
         assert.equal(running(gone, LIGHT), 'Light 2026');
-        assert.equal(running(gone, HIGH_CONTRAST), undefined, 'VS Code has no default of a high contrast kind');
+        assert.equal(running(gone, HIGH_CONTRAST), 'Default High Contrast',
+            'the default of the setting VS Code reads with the OS in high contrast');
+        assert.equal(running({ ...gone, 'workbench.preferredHighContrastColorTheme': 'Gone' }, HIGH_CONTRAST),
+            undefined, 'VS Code has no default of a high contrast kind');
         assert.equal(running(gone, DARK, night), 'Night Sky', 'VS Code keeps the theme it runs');
         assert.equal(running(gone, LIGHT, night), 'Light 2026', 'a theme it ran of another kind is not the one');
         assert.equal(running(gone, DARK, { ...night!, file: 'C:/gone/night.json' }), 'Dark 2026',
             'nor one no extension has any more');
+        // a setting the user set to a theme no extension has stands for the theme VS Code ran, before one at its
+        // default (an id typed by hand, or one settings sync brought from another machine)
+        const scheme = { 'window.autoDetectColorScheme': true };
+        assert.equal(running({ ...scheme, 'workbench.preferredLightColorTheme': 'Gone' }, DARK, night), 'Night Sky');
         assert.equal(running({ ...gone, 'window.autoDetectColorScheme': true,
             'workbench.preferredDarkColorTheme': 'Gone too' }, DARK), 'Dark 2026');
         assert.equal(running({ 'workbench.colorTheme': 'Default Dark Modern' }, DARK), 'Dark Modern');
