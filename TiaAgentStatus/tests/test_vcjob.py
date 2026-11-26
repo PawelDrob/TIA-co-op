@@ -419,9 +419,10 @@ class WhatConnectLeaves(unittest.TestCase):
     not staged, whose stub, as connect writes it, reads as HEAD has it comes back, unnamed; and a doc written as
     connect's stub, in a text HEAD does not have, is removed, and a clean run says so only when HEAD has the doc. A doc
     that reads as HEAD has it, at the checks or after connect, stays, but for one whose removal the person staged:
-    connect wrote it again. Two cases the run gets wrong are no rows: an index.md a checkout or pull removes while
-    connect waits comes back as connect's stub, named as left; a doc whose removal the person staged, written back as
-    HEAD has it, is removed as connect's stub."""
+    connect wrote it again. Two cases the run gets wrong, both where HEAD at the checks has the doc as connect's stub
+    for this project, are no rows: an index.md a checkout or pull removes while connect waits comes back as connect's
+    stub, named as left; a doc whose removal the person staged, written back as HEAD has it after the checks, is
+    removed as connect's stub."""
 
     COMMITTED_AT = '2026-11-20T09:00:00+01:00'      # the docs' stubs as connect wrote them when it made the repo
     PULLED_AT = '2026-11-24T10:00:00+01:00'         # a doc's stub in a commit the person checks out while connect waits
