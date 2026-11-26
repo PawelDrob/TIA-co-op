@@ -65,6 +65,8 @@ PREVIEW_SECONDS = 1.0
 # A report run just started counts as running this long, or until its record is there: a second press starts none.
 STARTING_SECONDS = 30
 BUTTON = 'Make a change report of TIA now'
+LEAVE_TIA_EXPORT = 'Leave TIA alone until it ends: an edit made during the export may land in it half.'
+LEAVE_TIA = {'archive': 'Leave TIA alone until it ends: it archives the project.'}     # a job that exports nothing
 # The button's request: JSON with the page's token, which a page of another site can neither read nor send (its Origin
 # is not this page's either).
 REPORT_RUN = """document.addEventListener('click', function (e) {
@@ -621,7 +623,8 @@ class Dashboard:
                 'time': statusline.elapsed(op.get('since'), now) if op and not r.get('orphan') else '',
                 'since': when_text(since, now) if since else '',
                 'note': '' if r.get('orphan') else self.agent_note(r), 'ended': bool(r.get('orphan')), 'tia': tia_words, 'gone': bool(tia and not info),
-                'run': s.get('client') if s.get('client') in reportrun.JOB_CLIENTS else '',
+                # the client of a bridge a program of this repo started (report-run, vc-ui), '' for an agent's
+                'program_client': s.get('client') if s.get('client') in reportrun.JOB_CLIENTS else '',
                 'tia_project': project if project and project.casefold() != folder_of(s.get('repo')).casefold() else '',
                 'prompt': '' if state['what'].startswith(TIA_ASKS) else table.prompt_text(s.get('lastPrompt'))}
 
@@ -760,9 +763,9 @@ def row_html(p, now):
 
 def label(p, i):
     """Whose a line is: the dashboard's report run, a job of the VS Code extension, or which agent's when there are two."""
-    run = p['agents'][i].get('run')
-    if run:
-        return 'Report run: ' if run == reportrun.CLIENT else 'VS Code job: '
+    client = p['agents'][i].get('program_client')
+    if client:
+        return 'Report run: ' if client == reportrun.CLIENT else 'VS Code job: '
     return f'Agent {i + 1}: ' if len(p['agents']) > 1 else ''
 
 
@@ -863,7 +866,7 @@ def run_html(view, name, now):
         out = [f'<p class="run"><b>{MARKS["run"]} {esc(what)}: {esc(view["doing"])}</b> <span class="time">{esc(time_)}</span></p>']
         if view.get('step') == 'connect':
             out.append('<p class="run plain">TIA may ask to allow access: answer it in TIA.</p>')
-        out.append('<p class="run plain">Leave TIA alone until it ends: an edit made during the export may land in it half.</p>')
+        out.append(f'<p class="run plain">{esc(LEAVE_TIA.get(view["job"], LEAVE_TIA_EXPORT))}</p>')
         return ''.join(out)
     off = ' disabled' if view['waits'] else ''
     out = [f'<p><button class="act" type="button" data-report-run="{esc(name)}"{off}>{BUTTON}</button></p>',

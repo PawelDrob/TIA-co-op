@@ -14,7 +14,7 @@ full-export       full_export into the working tree, which may hold files not co
                   back; outcome warnings when objects did not export or files were kept.
 snapshot-report   the report run's export, commit and change report, in a repo with every file committed, put back when
                   the export does not hold the whole project.
-selective-export  export of objects of one kind by name into the working tree.
+selective-export  export of objects of one kind by name, of one device or library, into the working tree.
 archive           an archive of the project (.zap20) in archives\\ of the repo.
 change-report     the change report of two commits, or of a commit and the working tree, into changes\\reports\\: git
                   only, no TIA, no bridge, no record.
@@ -80,12 +80,15 @@ class FullExport(VcJob):
 class SelectiveExport(VcJob):
     name = 'selective-export'
 
-    def __init__(self, kind, names):
-        self.kind, self.names = kind, list(names)
+    def __init__(self, kind, names, device=None, library=None):
+        """device: the PLC or HMI, needed when the project has several; library: a global library open in TIA, for a
+        library kind, else the project library: passed on as the bridge's export takes them."""
+        self.kind, self.names, self.device, self.library = kind, list(names), device, library
 
     def work(self, bridge, rec, repo, unsaved):
         rec.write(step='export')
-        r = rr.full_result(repo, bridge.call('export', {'kind': self.kind, 'names': self.names}))
+        args = {'kind': self.kind, 'names': self.names, **{k: v for k, v in (('device', self.device), ('library', self.library)) if v}}
+        r = rr.full_result(repo, bridge.call('export', args))
         stop = rr.export_stop(r)
         items = [i for i in (r.get('items') if isinstance(r, dict) else None) or [] if isinstance(i, dict)]
         if stop and not items:
@@ -208,7 +211,7 @@ def job_of(a):
     if a.job == 'snapshot-report':
         return Snapshot()
     if a.job == 'selective-export':
-        return SelectiveExport(a.kind, a.names)
+        return SelectiveExport(a.kind, a.names, a.device, a.library)
     return Archive(a.reason)
 
 

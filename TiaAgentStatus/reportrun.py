@@ -44,6 +44,7 @@ GIT_CONTEXT = ('GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PAR
                'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_GRAFT_FILE', 'GIT_INDEX_FILE', 'GIT_NO_REPLACE_OBJECTS',
                'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR')
 LOGS = 'logs'               # the bridge's logs of its calls: set aside in git calls, for a repo whose .gitignore lacks logs/
+OWN = 'tiabridge.json'      # the file connect writes anew in a repo it made before, its time of this connect in it
 NAMED = 5                   # files not committed named in a refusal
 FAILED_NAMED = 3            # objects that did not export named in a failure
 CLIENT = 'report-run'       # the client of a report run's bridge in its state file (TiaBridge\State.ps1)
@@ -54,6 +55,7 @@ PUT_BACK = 'Nothing was committed; the repo is as it was.'
 # A progress line of the bridge's stderr (TiaBridge\Mcp.ps1, Write-BridgeProgress): its JSON on one line, ASCII only.
 PROGRESS_LINE = re.compile(r'^\[tiabridge [0-9:]+\] progress (\{.*\})\s*$')
 PROGRESS_EVERY = 0.5        # seconds: the record takes an object's progress at most this often; a part's at once
+READER_WAIT = 10            # seconds close waits for the reader of the bridge's stderr after the bridge ended
 
 
 def going(project, job=None):
@@ -264,13 +266,17 @@ def uncommitted(repo):
     return sorted(e[3:] for e in out.split('\0') if len(e) > 3)
 
 
-def undo_bookkeeping(repo, keep=()):
-    """What connect wrote of its own in the repo, its time in tiabridge.json among it, back as committed; keep, the files
-    not committed before connect, stay as they are. .gitignore stays, and the logs connect took out of git's index: lines
-    connect adds there keep the bridge's own files out of git. A line added is a change the run commits, also when TIA
-    holds no change."""
-    changed = git(repo, 'diff', '--name-only', '-z', 'HEAD', '--', '.', f':(exclude){LOGS}', ':(exclude).gitignore').stdout
-    paths = [p for p in changed.split('\0') if p and p not in keep]
+def undo_bookkeeping(repo, keep=None):
+    """What connect wrote of its own in the repo back as committed. keep None: every file was committed before connect,
+    so each tracked change since is connect's (tiabridge.json, its time of this connect in it, among them). keep, the
+    files not committed before connect (a working tree a job of the VS Code extension works in): tiabridge.json only,
+    unless keep holds it, as a change to any other file may be an edit the user saved while connect waited on TIA's
+    "allow access". .gitignore stays, and the logs connect took out of git's index: lines connect adds there keep the
+    bridge's own files out of git. A line added is a change the run commits, also when TIA holds no change."""
+    if keep is not None and OWN in keep:
+        return
+    which = ('.', f':(exclude){LOGS}', ':(exclude).gitignore') if keep is None else (OWN,)
+    paths = [p for p in git(repo, 'diff', '--name-only', '-z', 'HEAD', '--', *which).stdout.split('\0') if p]
     if paths:
         git(repo, 'checkout', '-q', 'HEAD', '--', *paths)
 
@@ -440,7 +446,8 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     except (OSError, ValueError, AttributeError):
         path = None
     # a job's record stands where the report run's did: it keeps the last report run, which the dashboard shows
-    kept = {} if job.name == CLIENT or not last_report_run(mine) else {'reportRun': last_report_run(mine)}
+    last = None if job.name == CLIENT else last_report_run(mine)
+    kept = {'reportRun': last} if last else {}
     rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,
                  **kept)
     bridge = None
@@ -478,7 +485,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
         if not r.get('ok'):
             why = reason(r)
             raise Stop('refused', why) if why.startswith('Not now:') else Stop('failed', f'Failed at connect: {why}')
-        undo_bookkeeping(repo, dirty)
+        undo_bookkeeping(repo, None if job.clean else dirty)
         unsaved = bool(r.get('unsavedChanges'))
         rec.write(unsaved=unsaved)
         job.work(bridge, rec, repo, unsaved)
@@ -574,15 +581,18 @@ class McpBridge:
         return json.loads(result['content'][0]['text'])
 
     def close(self):
+        """The bridge ended, killed when it has not in a minute. Its stderr is closed only when the reader has ended: a
+        process the bridge started can hold the pipe open, the reader then waits in readline, and closing waits on it."""
         try:
             self.p.stdin.close()
             self.p.wait(60)
         except subprocess.TimeoutExpired:
             self.p.kill()
         finally:
-            self.reader.join(10)
+            self.reader.join(READER_WAIT)
             self.p.stdout.close()
-            self.p.stderr.close()
+            if not self.reader.is_alive():
+                self.p.stderr.close()
             self.err.close()
 
 

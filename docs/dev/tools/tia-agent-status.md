@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the jobs of the VS Code extension on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T13:17:17-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T13:32:54-05:00 }
 ---
 
 # TiaAgentStatus internals
@@ -86,16 +86,16 @@ What `connect` writes of its own goes back as committed before the export (the t
 
 `vcjob.py` runs the version-control calls of the VS Code extension: `python -m TiaAgentStatus vc-job <job> --repo <repo>` (ADR 0005, the VS Code extension). Every job but `change-report` runs on the report run's core (`reportrun.run` with a `Job`): the same hold, the same record with `job` set to the job's name, and the same checks before and after `tia_status`. So a job, a report run and an agent's bridge keep off each other. A job also refuses while a report run or another job of any repo runs, and the other way round. An agent's `connect` names the job in its refusal. The job's bridge is `TiaBridge.ps1 -ClientMode vc-ui` ([its tools](tia-bridge.md#report-runs-and-vs-code-jobs)), and it minimizes TIA for an export as `minimizeTiaForExport` says. Its stderr goes to `<repo folder>.vc-job.log`, so the report run's log stays. The job's record keeps the last report run's record of the repo as `reportRun`, taken from the record it replaces. The dashboard shows a record whose `job` is not `report-run` as a job by name while it runs, labels its bridge `VS Code job:`, and shows the kept `reportRun` as how the last report run ended.
 
-The jobs' options are in the head of `__main__.py` (`python -m TiaAgentStatus --help`).
+Each job's options, with what they do, are in its help: `python -m TiaAgentStatus vc-job <job> --help`.
 
 | Job | What it does after `connect` |
 |---|---|
 | `full-export` | `full_export` into the working tree, which may hold files not committed. Nothing is committed or put back. Ends `done`, `warnings` (failed objects, a git or mirror error, repos or uncommitted files kept in the export folders), or `failed` when the export stopped. The record adds `export` (the result's counts), `failed`, `keptUncommitted` and `warnings` |
 | `snapshot-report` | The report run's export, commit and `change_report`, with its clean tree and its way back; the commit's subject starts `TIA snapshot:` |
-| `selective-export` | `export` of objects of one kind by name into the working tree; `warnings` names the ones that did not export |
+| `selective-export` | `export` of objects of one kind by name, of one device or library, into the working tree; `warnings` names the ones that did not export |
 | `archive` | `archive`: a `.zap20` in `archives\` of the repo, its reason in the file name |
 | `change-report` | No TIA, no bridge, no record: `python -m TiaChangeReports` on two commits of the repo, or on a commit and the working tree; the page in `changes\reports\` is named as `change_report` names it |
 
-In a job that allows files not committed, what `connect` writes of its own goes back as committed, except for files that were not committed before `connect`: those stay as they were.
+In a job that allows files not committed, only `tiabridge.json` goes back as committed after `connect`, and only when it was committed before: `connect` can wait minutes on TIA's "allow access", and a change to any other file may be an edit the user saved meanwhile.
 
 `progress` in the record is what the bridge's progress lines say so far (`reportrun.fold_progress`). It holds the part that runs (`part`, `device`, `since`) and its objects (`n` of `of`, the last one's `kind` and `name`, `skipped` and `failed` so far). It also holds how many `parts` have ended and the `last` one with its counts and `ms`, plus `step` for a step of a background session. An object's event reaches the record at most every half second, a part's at once. With `--jsonl` the job also writes JSON lines to stdout as they happen: `{"type": "step", "step": ...}`, `{"type": "progress", "event": <the bridge's event>, "progress": <as in the record>}`, and at the end `{"type": "result", ...}` with the record, or the change report's result. When nobody reads stdout any more (VS Code closed), the job stops writing there and runs on. The command exits 0 when done or same, 2 with warnings, and 1 when refused or failed.

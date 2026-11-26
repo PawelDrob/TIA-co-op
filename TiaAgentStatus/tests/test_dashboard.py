@@ -1306,7 +1306,7 @@ class ReportRuns(Case):
                                                            'since': iso(NOW - datetime.timedelta(minutes=3))}))
         text = self.text('run-zz-line')
         self.assertIn('▸ Making a change report: full_export blocks 412/1180 5:00', text)
-        self.assertIn('Leave TIA alone until it ends', text)
+        self.assertIn('Leave TIA alone until it ends: an edit made during the export may land in it half.', text)
         self.assertNotIn('<button', self.parts()['run-zz-line'])
         self.assertIn('Report run: full_export blocks 412/1180', self.text('now-zz-line'))
 
@@ -1348,6 +1348,8 @@ class ReportRuns(Case):
         text = self.text('run-zz-line')
         self.assertIn('▸ VS Code runs the job archive: archive 5:00', text)
         self.assertNotIn('change report', text)
+        self.assertIn('Leave TIA alone until it ends: it archives the project.', text)
+        self.assertNotIn('export', text)        # an archive exports nothing
         self.assertIn('VS Code job: archive', self.text('now-zz-line'))
         self.assertNotIn('Report run', self.text('now-zz-line'))
         self.procs.kill(901)

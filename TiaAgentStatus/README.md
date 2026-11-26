@@ -98,7 +98,7 @@ printed as plain text).
 ```
 
 The other jobs are `snapshot-report`, `selective-export --kind K --names N...`, `archive` and `change-report`; each one's
-options are in its `--help` (`vc-job <job> --help`), and what it does in
+options, with what they do, are in its help (`vc-job <job> --help`), and what the job does in
 [the internals](../docs/dev/tools/tia-agent-status.md#vs-code-jobs).
 
 TiaBridge has to run for anything live; history and change reports show without one. herdr is needed only for the watcher:

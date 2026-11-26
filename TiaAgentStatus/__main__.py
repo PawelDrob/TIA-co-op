@@ -5,6 +5,7 @@
    python -m TiaAgentStatus vc-job full-export --repo R [--root DIR] [--jsonl] [--full]
    python -m TiaAgentStatus vc-job snapshot-report --repo R [--root DIR] [--jsonl]
    python -m TiaAgentStatus vc-job selective-export --repo R [--root DIR] [--jsonl] --kind K --names N [N ...]
+                                     [--device D] [--library L]
    python -m TiaAgentStatus vc-job archive --repo R [--root DIR] [--jsonl] [--reason T]
    python -m TiaAgentStatus vc-job change-report --repo R [--jsonl] [--rev1 A] [--rev2 B | --working-tree] [--title T]
 
@@ -30,11 +31,12 @@ report-run  the change report of the project of repo R as the user's TIA holds i
 vc-job      a job of the VS Code extension on the project of repo R (vcjob.py): full-export into the working tree,
             which may hold files not committed (--full: pass full: true, as for an edit an export may miss);
             snapshot-report, the report run's export, commit and change report; selective-export of objects of kind K
-            named N; archive (.zap20, reason T, default vs-code); change-report of commits A and B (default: B HEAD, A
-            the commit before) or of A (default HEAD) and the working tree, git only. All but change-report attach
+            named N, of device D (when the project has several) or library L; archive (.zap20, reason T, default
+            vs-code); change-report of commits A and B (default: B HEAD, A the commit before) or of A (default HEAD)
+            and the working tree, git only. All but change-report attach
             through TiaBridge -ClientMode vc-ui and keep a record as a report run does. --jsonl: each step and
             progress event as a JSON line as it happens, then the result. Exits 0 when done, 2 with warnings, 1 when
-            refused or failed.
+            refused or failed. vc-job <job> --help says each option.
 --root      the projects root (default: projectsRoot of TiaBridge\\settings.json, in any case of the name, else
             %USERPROFILE%\\TIA-Projects). The settings are read as strict JSON: the bridge takes more (single quotes,
             names without quotes), and a file only it can read stops a command that has no --root, with the file named.
@@ -68,26 +70,45 @@ def positive_seconds(text):
     return s
 
 
+VC_JOBS = {      # what each job does, as vc-job --help lists them
+    'full-export': 'full_export into the working tree, which may hold files not committed; commits nothing',
+    'snapshot-report': "the report run's export, commit and change report, in a repo with every file committed",
+    'selective-export': 'export of objects of one kind by name, of one device or library, into the working tree',
+    'archive': 'an archive of the project (.zap20) in archives\\ of the repo',
+    'change-report': 'the change report of two commits, or of a commit and the working tree: git only, no TIA',
+}
+
+
 def add_vc_job(sub):
-    """The vc-job command and its subcommands (vcjob.py)."""
-    v = sub.add_parser('vc-job')
-    jobs = v.add_subparsers(dest='job', required=True)
-    parsers = {name: jobs.add_parser(name) for name in ('full-export', 'snapshot-report', 'selective-export', 'archive', 'change-report')}
-    for p in parsers.values():
-        p.add_argument('--repo', required=True)
-        if p is not parsers['change-report']:
-            p.add_argument('--root')
-        p.add_argument('--jsonl', action='store_true')
-    parsers['full-export'].add_argument('--full', action='store_true')
-    parsers['selective-export'].add_argument('--kind', required=True)
-    parsers['selective-export'].add_argument('--names', required=True, nargs='+')
-    parsers['archive'].add_argument('--reason')
+    """The vc-job command and its subcommands (vcjob.py), each option with its help: the README points to it."""
+    v = sub.add_parser('vc-job', description=(
+        'A job of the VS Code extension on the project of a repo. Exits 0 when done, 2 with warnings, 1 when refused or '
+        'failed. Each job lists its options: vc-job <job> --help.'))
+    jobs = v.add_subparsers(dest='job', required=True, metavar='<job>')
+    parsers = {name: jobs.add_parser(name, help=words, description=words[0].upper() + words[1:] + '.')
+               for name, words in VC_JOBS.items()}
+    for name, p in parsers.items():
+        p.add_argument('--repo', required=True, help='the project repo, a folder a connect of TiaBridge made')
+        if name != 'change-report':
+            p.add_argument('--root', help='the projects root (default: projectsRoot of TiaBridge\\settings.json, else '
+                                          '%%USERPROFILE%%\\TIA-Projects); the job\'s record is in <root>\\_bridge\\report-runs\\')
+        p.add_argument('--jsonl', action='store_true', help='the result as a JSON line on stdout' if name == 'change-report' else
+                       'each step and progress event as a JSON line on stdout as it happens, then the result')
+    parsers['full-export'].add_argument('--full', action='store_true', help="pass full: true to the bridge's full_export, "
+                                                                            'as for an edit an export may miss')
+    s = parsers['selective-export']
+    s.add_argument('--kind', required=True, help="the kind of the objects, one of the bridge's export kinds (block, db, "
+                                                 'plc_tag_table, hmi_screen, ...)')
+    s.add_argument('--names', required=True, nargs='+', help='exact names, or wildcards with * and ?')
+    s.add_argument('--device', help='the PLC or HMI device; needed when the project has several')
+    s.add_argument('--library', help='for a library kind: a global library open in TIA (default: the project library)')
+    parsers['archive'].add_argument('--reason', help='a word in the archive\'s file name (default: vs-code)')
     c = parsers['change-report']
-    c.add_argument('--rev1')
+    c.add_argument('--rev1', help='the commit before (default: the one before --rev2, or HEAD with --working-tree)')
     after = c.add_mutually_exclusive_group()
-    after.add_argument('--rev2')
-    after.add_argument('--working-tree', action='store_true')
-    c.add_argument('--title')
+    after.add_argument('--rev2', help='the commit after (default: HEAD)')
+    after.add_argument('--working-tree', action='store_true', help='--rev1 against the working tree, not a commit')
+    c.add_argument('--title', help="the report page's title")
 
 
 def main(argv=None):

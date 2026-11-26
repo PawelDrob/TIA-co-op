@@ -95,6 +95,18 @@ class Jobs(unittest.TestCase):
         with open(os.path.join(self.repo, '.gitignore')) as f:
             self.assertIn('mine/', f.read())
 
+    def test_full_export_keeps_an_edit_the_user_saves_while_connect_waits(self):
+        """connect can wait minutes on TIA's "allow access": a file saved then is the user's, not connect's."""
+        put(self.repo, 'docs/notes.md', 'mine')
+        def connect():
+            put(self.repo, 'plc/blocks/Main.s7dcl', 'saved during connect')
+            return {'ok': True}
+        r = self.run_job(vcjob.FullExport(), connect=connect, export=lambda: {'ok': True})
+        self.assertEqual(r['outcome'], 'done', r['text'])
+        self.assertEqual(rr.uncommitted(self.repo), ['docs/notes.md', 'plc/blocks/Main.s7dcl'])     # tiabridge.json back
+        with open(os.path.join(self.repo, 'plc', 'blocks', 'Main.s7dcl')) as f:
+            self.assertEqual(f.read(), 'saved during connect')
+
     def test_full_export_with_full_passes_full(self):
         self.run_job(vcjob.FullExport(full=True))
         self.assertEqual(self.bridge.calls[2], ('full_export', {'full': True}))
@@ -154,6 +166,13 @@ class Jobs(unittest.TestCase):
         self.assertEqual(self.bridge.calls[2], ('export', {'kind': 'block', 'names': ['Pump', 'Valve*']}))
         self.assertEqual((r['outcome'], r['text']), ('done', 'Exported 1 block object into the working tree.'))
         self.assertEqual(rr.uncommitted(self.repo), ['docs/notes.md', 'plc/blocks/Pump.s7dcl'])
+
+    def test_selective_export_passes_the_device_and_the_library_given(self):
+        """A project with several PLCs or HMIs: the bridge's export refuses a kind of theirs without the device."""
+        self.run_job(vcjob.SelectiveExport('block', ['Pump'], device='PLC_2'))
+        self.assertEqual(self.bridge.calls[2], ('export', {'kind': 'block', 'names': ['Pump'], 'device': 'PLC_2'}))
+        self.run_job(vcjob.SelectiveExport('library_type', ['Valve'], library='Plant types'))
+        self.assertEqual(self.bridge.calls[2], ('export', {'kind': 'library_type', 'names': ['Valve'], 'library': 'Plant types'}))
 
     def test_selective_export_names_the_objects_that_did_not_export(self):
         items = [{'name': 'Pump', 'ok': True}, {'name': 'Valve*', 'ok': False, 'error': {'type': 'TiaBridge.NotFound', 'message': "No block matches 'Valve*'."}}]
@@ -292,6 +311,27 @@ class Progress(unittest.TestCase):
         self.assertEqual([e['part'] for e in got], ['blocks', 'tags'])
         self.assertEqual(bridge.p.stderr.read(), b'')
 
+    def test_close_does_not_wait_on_a_stderr_another_process_holds_open(self):
+        """The bridge ended, but a process it started holds the pipe: the reader stays in readline, and closing that
+        stderr would wait on it."""
+        r, w = os.pipe()
+        stderr = os.fdopen(r, 'rb')
+        bridge = rr.McpBridge.__new__(rr.McpBridge)
+        bridge.p = types.SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(), stderr=stderr, wait=lambda timeout=None: 0)
+        bridge.err, bridge.on_progress = io.BytesIO(), None
+        bridge.reader = threading.Thread(target=bridge.tee, daemon=True)
+        bridge.reader.start()
+        closing = threading.Thread(target=bridge.close, daemon=True)
+        with mock.patch.object(rr, 'READER_WAIT', 0.1):
+            closing.start()
+            closing.join(5)
+        ended = not closing.is_alive()
+        os.close(w)     # the other process ends: the reader, and a close that waited, end too
+        bridge.reader.join(5)
+        closing.join(5)
+        stderr.close()
+        self.assertTrue(ended)
+
     def test_a_record_writes_an_objects_progress_at_most_every_half_second_and_a_parts_at_once(self):
         root = tempdir(self)
         rec = rr.Record(root, 'zzLine', pid=1)
@@ -368,6 +408,36 @@ class ChangeReport(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.repo, lines[-1]['page'])))
 
 
+class CommandLine(unittest.TestCase):
+    def parse(self, *argv):
+        from TiaAgentStatus import __main__ as cli
+        a = []
+        with mock.patch.object(vcjob, 'main', lambda ns: a.append(ns) or 0):
+            cli.main(['vc-job', *argv])
+        return a[0]
+
+    def test_selective_export_takes_a_device_and_a_library(self):
+        job = vcjob.job_of(self.parse('selective-export', '--repo', 'R', '--kind', 'block', '--names', 'Pump', '--device', 'PLC_2',
+                                      '--library', 'Plant types'))
+        self.assertEqual((job.kind, job.names, job.device, job.library), ('block', ['Pump'], 'PLC_2', 'Plant types'))
+        job = vcjob.job_of(self.parse('selective-export', '--repo', 'R', '--kind', 'block', '--names', 'Pump'))
+        self.assertEqual((job.device, job.library), (None, None))
+
+    def test_each_option_of_each_job_says_in_its_help_what_it_does(self):
+        """The README and the internals page send the reader to vc-job <job> --help for the options."""
+        from TiaAgentStatus import __main__ as cli
+        import argparse as ap
+        top = ap.ArgumentParser()
+        cli.add_vc_job(top.add_subparsers())
+        vc = next(a for a in top._actions if isinstance(a, ap._SubParsersAction)).choices['vc-job']
+        jobs = next(a for a in vc._actions if isinstance(a, ap._SubParsersAction))
+        self.assertEqual(set(jobs.choices), set(cli.VC_JOBS))
+        for name, p in jobs.choices.items():
+            for action in p._actions:
+                with self.subTest(job=name, option=action.dest):
+                    self.assertTrue(action.help, action.option_strings)
+
+
 class TheResult(unittest.TestCase):
     def test_a_result_nobody_reads_any_more_costs_nothing_and_the_exit_stays(self):
         """VS Code closed before the job ended: its stdout fails, and the record holds the outcome."""
@@ -378,7 +448,8 @@ class TheResult(unittest.TestCase):
                 pass
         for jsonl in (True, False):
             a = argparse.Namespace(job='change-report', repo='zzLine', rev1=None, rev2=None, title=None, working_tree=False, jsonl=jsonl)
-            with self.subTest(jsonl=jsonl), mock.patch.object(vcjob, 'change_report', return_value={'outcome': 'warnings', 'text': 'x'}),                     mock.patch.object(sys, 'stdout', Gone()):
+            with self.subTest(jsonl=jsonl), mock.patch.object(vcjob, 'change_report', return_value={'outcome': 'warnings', 'text': 'x'}), \
+                    mock.patch.object(sys, 'stdout', Gone()):
                 self.assertEqual(vcjob.main(a), 2)
 
 
