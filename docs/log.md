@@ -1,5 +1,8 @@
 # Log
 
+## 2026-11-22
+* **Creation**: [ADR 0005](adr/0005-vs-code-extension-for-tia-vc-and-status.md): simplify TIA-co-op around two provider-agnostic engines (`TiaBridge` and `TiaChangeReports`) and one UI (`TiaVsCode`, superseding the browser TIA dashboard and Windows Block Viewer), and decouple the maintainer's personal dev workflow from the public repository.
+
 ## 2026-11-21
 * **Update**: [TIA Openness V20 facts for agents](agent/openness-v20.md) in parts: keeps the intro, a table of which file holds each section, and Sources; section 1 parted into four topic files, sections 2, 3, 4–5 and 6 moved to parts of their own; every section keeps its number.
 * **Move**: [TIA Openness V20 facts: PLC blocks, OBs and compile](agent/openness-plc-blocks.md): section 1 (blocks, OBs, F-blocks, compile and editing an OB's SimaticML) of the Openness V20 guide.
