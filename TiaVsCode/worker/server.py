@@ -6,13 +6,14 @@ other character escaped, a lone surrogate too). A request with no id is a notifi
 JSON list) is an invalid request. params is an object of named parameters, or left out; a parameter is of the type its
 method's annotation names. The errors:
 
-  -32700  the line is no JSON                    -32600  a request of another form
-  -32601  no method of that name                 -32602  a parameter the method does not take, one of another type,
-                                                         or one it needs left out
+  -32700  the line is no JSON json.loads reads (one nested too deep too)
+  -32600  a request of another form
+  -32601  no method of that name
+  -32602  a parameter the method does not take, one of another type, or one it needs left out
   -32000  the request cannot be met: its message says why (no commit of that name, a folder that is none, ...)
   -32001  diff_object: no manifest of that id (the worker started again since; ask diff_manifest again)
   -32002  diff_object: the working tree changed since the manifest (ask diff_manifest again)
-  -32603  a fault of the worker; its traceback goes to stderr, and the worker goes on
+  -32603  a fault of the worker (a result JSON cannot hold too); its traceback goes to stderr, and the worker goes on
 """
 import inspect
 import json
@@ -61,7 +62,7 @@ class Worker:
         """The answer to one line, as a line of JSON without its end; None for a notification."""
         try:
             req = json.loads(line)
-        except ValueError as ex:
+        except Exception as ex:                          # noqa: BLE001 - a line nested too deep too: RecursionError
             return _error(None, PARSE_ERROR, 'not JSON: %s' % ex)
         if not isinstance(req, dict):
             return _error(None, INVALID_REQUEST, 'a request is a JSON object')
@@ -74,7 +75,11 @@ class Worker:
         answer = self._call(req['method'], params)
         if 'id' not in req:
             return None
-        return json.dumps({'jsonrpc': '2.0', 'id': rid, **answer})
+        try:
+            return json.dumps({'jsonrpc': '2.0', 'id': rid, **answer})
+        except Exception as ex:                          # noqa: BLE001 - a result JSON cannot hold: the method's fault
+            traceback.print_exc(file=sys.stderr)
+            return _error(rid, INTERNAL, '%s: %s' % (type(ex).__name__, ex))
 
     def _call(self, name, params):
         method = self.methods.get(name)

@@ -93,28 +93,41 @@ class Lines(unittest.TestCase):
         self.assertEqual([(1, -32601), (2, {})], [(x['id'], x['result'] if 'result' in x else x['error']['code'])
                                                   for x in got])
 
+    def test_a_line_json_cannot_read_or_a_result_it_cannot_write_ends_nothing(self):
+        """A line nested deeper than json.loads goes (RecursionError), a result json.dumps cannot write (a set)."""
+        out = io.BytesIO()
+        lines = ['[' * 100000, json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'a_set'}),
+                 json.dumps({'jsonrpc': '2.0', 'id': 3, 'method': 'echo'})]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            serve(worker(self, a_set=lambda: {1}, echo=lambda **p: p), lines, out)
+        got = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertEqual([(None, -32700), (2, -32603), (3, {})],
+                         [(x['id'], x['result'] if 'result' in x else x['error']['code']) for x in got])
+        self.assertIn('TypeError', err.getvalue())
+
 
 class TheProcess(unittest.TestCase):
     """python -m TiaVsCode.worker as the extension starts it: what a method prints goes to stderr, not into the
     answers."""
 
     def test_answers_in_order_and_ends_with_its_input(self):
-        """Lines that are no UTF-8 too: a byte of none is read as U+FFFD."""
+        """Lines that are no UTF-8 too (a byte of none is read as U+FFFD), and one nested deeper than json.loads goes."""
         cache = tempfile.TemporaryDirectory(prefix='tiavscode-test-')
         self.addCleanup(cache.cleanup)
         lines = [json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'view_object',
                              'params': {'path': os.path.join(CLONE, 'README.md')}}).encode(),
-                 b'{"jsonrpc": "2.0", "id": 2, "method": "\xff"}', b'\xff{',
+                 b'{"jsonrpc": "2.0", "id": 2, "method": "\xff"}', b'\xff{', b'[' * 100000,
                  json.dumps({'jsonrpc': '2.0', 'id': 3, 'method': 'nothing'}).encode()]
         p = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'TiaVsCode.worker', '--cache-dir', cache.name],
                            input=b''.join(x + b'\n' for x in lines), capture_output=True, cwd=CLONE, timeout=120,
                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         self.assertEqual(0, p.returncode, p.stderr.decode('utf-8', 'replace'))
         got = [json.loads(x) for x in p.stdout.decode('utf-8').splitlines()]
-        self.assertEqual([1, 2, None, 3], [x['id'] for x in got])
+        self.assertEqual([1, 2, None, None, 3], [x['id'] for x in got])
         self.assertEqual('raw_fallback', got[0]['result']['kind'])
-        self.assertEqual(('no method \ufffd', -32700, -32601),
-                         (got[1]['error']['message'], got[2]['error']['code'], got[3]['error']['code']))
+        self.assertEqual(('no method \ufffd', -32700, -32700, -32601),
+                         (got[1]['error']['message'], got[2]['error']['code'], got[3]['error']['code'],
+                          got[4]['error']['code']))
 
 
 if __name__ == '__main__':
