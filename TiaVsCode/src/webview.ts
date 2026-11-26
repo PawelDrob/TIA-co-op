@@ -15,9 +15,9 @@
 //
 // The theme's block (theme.ts) stands in <style id="tia-theme"> in the head, before the fragment's own styles in TIA's
 // colours. It wins over them by its selector, not by where it stands: its .ldiff weighs more than their :where(.ldiff)
-// (TiaChangeReports\theme.py, block and css). The page around the fragment takes the fragment's page colour (--page), so
-// that TIA's white, or a theme of the user's own, is not framed by VS Code's background. The page's script gives the
-// webview's API as window.tiaVsCode, as acquireVsCodeApi may be called once only.
+// (TiaChangeReports\theme.py, block and css). The page around the fragment takes the fragment's page colour (--page),
+// so that TIA's white, or a theme of the user's own, is not framed by VS Code's background. The page's script gives
+// the webview's API as window.tiaVsCode, as acquireVsCodeApi may be called once only.
 import { randomBytes } from 'node:crypto';
 
 export const THEME_MESSAGE = 'tia-theme';

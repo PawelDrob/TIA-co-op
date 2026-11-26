@@ -1,7 +1,8 @@
 // ThemeService: the block of the theme chosen (tiaCoop.theme, theme.ts), kept up as VS Code's theme, the settings,
 // the extensions and the chosen theme file change.
 //
-//   css()        -> the block, '' for TIA's: read once, then kept
+//   css()        -> the block, '' for TIA's: read once, then kept; after a read that found no clone or .venv, read
+//                   again at the next css(), as no event tells when first setup or uv sync makes one
 //   latest       -> the block as last read ('' before)
 //   refresh()    reads it again soon (several changes at once read it once); onDidChange fires when it differs
 //
@@ -13,7 +14,8 @@
 // The theme file of the extension's own (themeToDraw) is named by its text, vscode-theme-<hash>.json in the storage
 // every window shares: a window writes only a file that is not there, as each text has its file, so no window writes
 // over the file another reads. Each read sets its file's time; a file no window read for a day (KEPT) is removed when
-// a window writes one.
+// a window writes one. Another window may remove it so between this window's setting its time and the report's read
+// of it: a read that fails with the file gone writes it again and reads once more.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -39,6 +41,7 @@ export class ThemeService implements vscode.Disposable {
     readonly onDidChange = this.changed.event;
     latest = '';
     private reading?: Promise<string>;
+    private readAgain = false;                  // the last read found no clone or .venv
     private timer?: NodeJS.Timeout;
     private generation = 0;
     private readonly shownErrors = new Set<string>();
@@ -62,6 +65,10 @@ export class ThemeService implements vscode.Disposable {
     }
 
     css(): Promise<string> {
+        if (this.readAgain) {
+            this.readAgain = false;
+            this.reading = undefined;
+        }
         this.reading ??= this.read(this.generation);
         return this.reading;
     }
@@ -83,13 +90,20 @@ export class ThemeService implements vscode.Disposable {
     }
 
     private async read(g: number): Promise<string> {
-        let css = '';
+        let css = '', noClone = false;
         try {
-            const { spec, watch } = this.themeToDraw();
+            const { spec, watch, text } = this.themeToDraw();
             this.watch(watch);
             if (spec !== 'tia') {
                 const clone = this.clone();
-                const block = await themeBlock(interpreter(clone), clone!, spec, process.env);
+                const python = interpreter(clone);
+                const block = await themeBlock(python, clone!, spec, process.env).catch((e: unknown) => {
+                    if (text === undefined || fs.existsSync(spec)) {
+                        throw e;
+                    }
+                    // removed by another window, as no window read it for a day, before the report read it
+                    return themeBlock(python, clone!, this.ownTheme(text), process.env);
+                });
                 if (block.warning) {
                     this.log('warn', block.warning);
                 }
@@ -98,23 +112,27 @@ export class ThemeService implements vscode.Disposable {
         } catch (e) {
             const message = (e as Error).message;
             this.log('error', message);
-            if (!(e instanceof SetupError) && !this.shownErrors.has(message)) {
+            noClone = e instanceof SetupError;
+            if (!noClone && !this.shownErrors.has(message)) {
                 this.shownErrors.add(message);
                 void vscode.window.showErrorMessage(e instanceof ThemeError
                     ? `TIA objects are drawn in TIA's colours: ${message}` : message);
             }
         }
-        if (g === this.generation && css !== this.latest) {
-            this.latest = css;
-            this.changed.fire(css);
+        if (g === this.generation) {
+            this.readAgain = noClone;
+            if (css !== this.latest) {
+                this.latest = css;
+                this.changed.fire(css);
+            }
         }
         return css;
     }
 
     // spec: 'tia', or the theme file to draw in; watch: a file of the user's that, written, changes it. With
     // workbench.colorCustomizations, or for a theme the report would not draw in VS Code's kind (drawnAsIs), the theme
-    // file is the extension's own, written here when it is not as they say
-    private themeToDraw(): { spec: string; watch?: string } {
+    // file is the extension's own, of text, written here when it is not there
+    private themeToDraw(): { spec: string; watch?: string; text?: string } {
         const config = vscode.workspace.getConfiguration();
         const choice = config.get<ThemeChoice>('tiaCoop.theme', 'vscode');
         if (choice === 'tia') {
@@ -137,7 +155,8 @@ export class ThemeService implements vscode.Disposable {
         if (!Object.keys(colors).length && drawnAsIs(theme)) {
             return { spec: theme.file };
         }
-        return { spec: this.ownTheme(includingTheme(theme, colors)) };
+        const text = includingTheme(theme, colors);
+        return { spec: this.ownTheme(text), text };
     }
 
     // The theme file of that text, written when it is not there (by a file of its own, renamed into place, so that a

@@ -13,17 +13,17 @@
 //   dispose()    ends the worker: its stdin is closed, which ends it, and it is killed if it has not ended in a while
 //
 // Started as <clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker [--cache-dir FOLDER] in the clone's folder,
-// with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start and by
-// cloneChanged(), which the extension calls when tiaCoop.clonePath or the workspace's folders change. Each request has an id of its own and its answer is
-// matched by it. The worker answers one request at a time in the order they came, so a request's time runs only
-// while it is the oldest one waiting: the time the worker spends on it, not the time it waits behind others
-// (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the worker, busy with it, is ended and
-// replaced at once by a new one that gets the others; every method only reads, so asking again is safe. The
-// worker's stderr goes to the log a line each. When the worker ends unasked, the request it was answering is refused
-// with WorkerStopped and what it said last on stderr, and a new worker starts after BACKOFF[n] for the nth end in a
-// row, the others sent to it; at the end after the last of BACKOFF, with no answer between, the client gives up:
-// every request is refused with WorkerGaveUp, saying so, until restart() or another clone. A new worker has none of
-// the old one's manifests: diff_object then answers UNKNOWN_MANIFEST.
+// with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start
+// and by cloneChanged(), which the extension calls when tiaCoop.clonePath or the workspace's folders change. Each
+// request has an id of its own and its answer is matched by it. The worker answers one request at a time in the
+// order they came, so a request's time runs only while it is the oldest one waiting: the time the worker spends on
+// it, not the time it waits behind others (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the
+// worker, busy with it, is ended and replaced at once by a new one that gets the others; every method only reads, so
+// asking again is safe. The worker's stderr goes to the log a line each. When the worker ends unasked, the request it
+// was answering is refused with WorkerStopped and what it said last on stderr, and a new worker starts after
+// BACKOFF[n] for the nth end in a row, the others sent to it; at the end after the last of BACKOFF, with no answer
+// between, the client gives up: every request is refused with WorkerGaveUp, saying so, until restart() or another
+// clone. A new worker has none of the old one's manifests: diff_object then answers UNKNOWN_MANIFEST.
 //
 // The .venv's python.exe is a launcher that runs the interpreter as a process of its own; ending the launcher ends
 // the interpreter too (the integration tests hold that none is left).

@@ -75,6 +75,21 @@ test('the theme VS Code runs: workbench.colorTheme, else the preferred one of th
     assert.equal(running({ 'workbench.colorTheme': 'Gone' }, DARK), undefined);
 });
 
+test('a high contrast theme picked by hand: workbench.colorTheme first while VS Code reads it, then the preferred one',
+    () => {
+        const themes = installedThemes([...EXTENSIONS, { extensionPath: 'C:\\h', packageJSON: { contributes: {
+            themes: [{ id: 'Night Contrast', uiTheme: 'hc-black', path: './hc.json' }] } } }]);
+        const running = (s: Record<string, unknown>) => runningTheme(settings(s), HIGH_CONTRAST, themes)?.settingsId;
+        // window.autoDetectHighContrast is on by default, and its preferred theme then Default High Contrast
+        const set = { 'workbench.colorTheme': 'Night Contrast', 'window.autoDetectHighContrast': true,
+            'workbench.preferredHighContrastColorTheme': 'Default High Contrast' };
+        assert.equal(running(set), 'Night Contrast', "the OS not in high contrast: VS Code's picker wrote it");
+        assert.equal(running({ ...set, 'workbench.colorTheme': 'Dark Modern' }), 'Default High Contrast',
+            'one of another kind: the OS has VS Code in high contrast');
+        // detecting the OS's colour scheme, VS Code reads no workbench.colorTheme: the preferred one first
+        assert.equal(running({ ...set, 'window.autoDetectColorScheme': true }), 'Default High Contrast');
+    });
+
 test("a setting of a theme no extension has: the theme VS Code ran, else its default of the kind; an old id as now",
     () => {
         const themes = installedThemes([...EXTENSIONS, { extensionPath: 'C:\\vscode\\extensions\\theme-defaults',

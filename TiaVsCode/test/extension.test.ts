@@ -72,15 +72,16 @@ test('a worker that ended while answering, the client not given up: the message 
     assert.equal(stub.outputShown, 1);
 });
 
-test('a clone missing or wrong: the message opens the setting; another error the output; closed, nothing', async (t) => {
-    const s = start(t);
-    await s.showWorkerError(new SetupError('noClone', 'No TIA-co-op clone found.'));
-    await s.showWorkerError(new Error('The worker failed.'));
-    assert.deepEqual([stub.executed, stub.outputShown], [[], 0]);
-    stub.reply = 'Open Settings';
-    await s.showWorkerError(new SetupError('notAClone', 'No clone there.'));
-    assert.deepEqual(stub.executed, [['workbench.action.openSettings', 'tiaCoop.clonePath']]);
-    stub.reply = 'Show Output';
-    await s.showWorkerError(new SetupError('noVenv', 'No .venv: run first setup.'));
-    assert.equal(stub.outputShown, 1, 'a missing .venv is not mended in the settings');
-});
+test('a clone missing or wrong: the message opens the setting; another error the output; closed, nothing',
+    async (t) => {
+        const s = start(t);
+        await s.showWorkerError(new SetupError('noClone', 'No TIA-co-op clone found.'));
+        await s.showWorkerError(new Error('The worker failed.'));
+        assert.deepEqual([stub.executed, stub.outputShown], [[], 0]);
+        stub.reply = 'Open Settings';
+        await s.showWorkerError(new SetupError('notAClone', 'No clone there.'));
+        assert.deepEqual(stub.executed, [['workbench.action.openSettings', 'tiaCoop.clonePath']]);
+        stub.reply = 'Show Output';
+        await s.showWorkerError(new SetupError('noVenv', 'No .venv: run first setup.'));
+        assert.equal(stub.outputShown, 1, 'a missing .venv is not mended in the settings');
+    });

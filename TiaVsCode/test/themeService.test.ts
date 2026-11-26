@@ -204,6 +204,32 @@ test('a clone or .venv missing is only logged: the worker says it, with the sett
     assert.ok(lines.some((l) => l.level === 'error' && /No TIA-co-op clone/.test(l.text)));
 });
 
+test('a read that found no clone or .venv is read again at the next css(), as nothing tells when one is made',
+    async (t) => {
+        let clone: string | undefined;
+        const { s } = service(t, () => clone);
+        assert.equal(await s.css(), '');
+        clone = CLONE;                      // first setup, or uv sync, made it: VS Code says nothing of that
+        let fired = '';
+        s.onDidChange((css) => { fired = css; });
+        const night = await s.css();
+        assert.notEqual(night, '');
+        assert.equal(fired, night, 'the pages shown before get it');
+        assert.equal(await s.css(), night, 'then kept');
+    });
+
+test("the extension's theme file removed by another window before its read is written again and read once more",
+    async (t) => {
+        const { s, storage } = service(t);
+        stub.config['workbench.colorCustomizations'] = { '[Night]': { 'editor.background': '#102030' } };
+        const css = s.css();                // the file is written and the report started: it reads the file later
+        const [name] = ownThemes(storage);
+        fs.rmSync(path.join(storage, name));
+        assert.equal(page(await css), 'rgba(16,32,48,1)');
+        assert.deepEqual(stub.errors, []);
+        assert.deepEqual(ownThemes(storage), [name]);
+    });
+
 // A webview host as Shells sees one: the html set, the messages posted, whether a message is delivered; load() is
 // VS Code making the page again from its html, whose script then says so
 function host(delivered = true) {
