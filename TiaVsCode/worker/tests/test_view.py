@@ -37,6 +37,7 @@ class Project(unittest.TestCase):
                         'plc/watchtables/Watch.xml': '<?xml version="1.0"?><Document><SW.WatchAndForceTables.'
                                                      'PlcWatchTable ID="0"/></Document>',
                         'notes/other.xml': '<?xml version="1.0"?><root/>',
+                        'hmi/screens/Half.xml': '<?xml version="1.0"?><Document></Document>',
                         'plc/blocks/Broken.s7dcl': 'FUNCTION_BLOCK "Broken"\nnot SD at all\n'})
 
     @classmethod
@@ -85,7 +86,8 @@ class Project(unittest.TestCase):
 
     def test_any_other_file_is_its_text_with_why(self):
         for rel, why in (('notes/other.xml', 'not a TIA export'), ('plc/watchtables/Watch.xml', 'not a TIA export'),
-                         ('hmi/README.txt', 'not a TIA export'), ('plc/blocks/Broken.s7dcl', 'cannot be drawn: ')):
+                         ('hmi/README.txt', 'not a TIA export'), ('plc/blocks/Broken.s7dcl', 'cannot be drawn: '),
+                         ('hmi/screens/Half.xml', 'cannot be drawn: ')):
             with self.subTest(rel):
                 got = self.view(rel)
                 self.assertEqual('raw_fallback', got['kind'])

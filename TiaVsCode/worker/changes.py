@@ -34,9 +34,10 @@ kind, the paths and blob ids of its own files on both sides, and, per side, a ha
 is drawn with (a block: every .s7dcl, .s7res, .libinfo and .xml but the HMI's, where the calls' interfaces come from,
 Callees; a table:
 every .xml under plc/; an HMI object: hmi/ and project/graphics/), and cache.RENDERER. A cached fragment is answered from
-memory and the cache, with no git. Before drawing one of WORKTREE the worker hashes the working tree again: a file the
-object is drawn with that changed since the manifest is STALE_MANIFEST, so no fragment is stored under a key of another
-state.
+memory and the cache, with no git. The manifest reads each side by its commit, resolved when it is made, and hashes the
+working tree before it reads it; before drawing an object of WORKTREE and before storing it the worker hashes the working
+tree again: a file the object is drawn with that changed since the manifest is STALE_MANIFEST, so no fragment is stored
+under a key of another state.
 """
 import collections
 import copy
@@ -168,8 +169,8 @@ class Manifest:
         self.objects = {}
         self._hashes = {}
 
-    def drawn_with(self, kind):
-        """Per side, drawn_with_hash of kind."""
+    def drawn_with_hashes(self, kind):
+        """[before, after]: the drawn_with_hash of kind of each side."""
         if kind not in self._hashes:
             self._hashes[kind] = [drawn_with_hash(kind, ids) for ids in (self.ids_b, self.ids_a)]
         return self._hashes[kind]
@@ -195,21 +196,20 @@ class Changes:
             raise ValueError('rev1 is a commit or STAGED: the working tree is only ever the after side (rev2)')
         top = toplevel(repo)
         c1, c2 = commit_of(top, rev1), None if rev2 == WORKTREE else commit_of(top, rev2)
+        ids_b, ids_a = self._ids(top, c1), self._ids(top, c2)  # before reading: a write after it is STALE_MANIFEST
         s7dcl.LANG = lang
-        r1 = c1 if rev1 == STAGED else rev1              # as given otherwise: the page names the sides by them
-        r2 = None if rev2 == WORKTREE else c2 if rev2 == STAGED else rev2
-        before, after = git_snapshots(top, r1, r2)
-        pair = hmi.sides_of(top, r1, r2) if hmi.has_files(before.found(), after.found()) else None
-        for rev, snap, side in ((rev1, before, pair and pair[0]), (rev2, after, pair and pair[1])):
-            if rev == STAGED:
-                snap.label = '%s (staged)' % os.path.basename(top)
+        before, after = git_snapshots(top, c1, c2)       # by commit: a name may name another one when a block is drawn
+        pair = hmi.sides_of(top, c1, c2) if hmi.has_files(before.found(), after.found()) else None
+        for rev, c, snap, side in ((rev1, c1, before, pair and pair[0]), (rev2, c2, after, pair and pair[1])):
+            if c is not None:                            # the working tree keeps its own
+                snap.label = '%s (staged)' % os.path.basename(top) if rev == STAGED else label(top, rev, c)
                 if side:
                     side.label = snap.label
         blocks = pair_blocks(before, after)
         tables = plctags.compare(before, after)
         hmi_changes = hmi.compare([pair])[0] if pair else None
         hmi_skipped = hmi_changes.skipped if hmi_changes else []
-        m = Manifest(top, rev2, lang, before, after, self._ids(top, c1), self._ids(top, c2), blocks, hmi_changes,
+        m = Manifest(top, rev2, lang, before, after, ids_b, ids_a, blocks, hmi_changes,
                      not_compared(before, after) + hmi_skipped)
         named = {path for path, _ in m.not_compared}
         others = other_files(before, after, hmi.read_paths([pair], 'tia', 'tia') if pair else set(),
@@ -252,15 +252,14 @@ class Changes:
         kind = shown['kind']
         own_files = [[(p, ids.get(p)) for p in (side or {}).get('files', ())]
                      for side, ids in ((shown['before'], m.ids_b), (shown['after'], m.ids_a))]
-        k = cache_key([m.lang, m.before.label, m.after.label, kind, own_files, m.drawn_with(kind)])
+        k = cache_key([m.lang, m.before.label, m.after.label, kind, own_files, m.drawn_with_hashes(kind)])
         html = self.cache.get(k)
         if html is not None:
             return {'html': html, 'cached': True}
-        if m.rev2 == WORKTREE and drawn_with_hash(kind, work_ids(m.top)) != m.drawn_with(kind)[1]:
-            raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest again'
-                               % manifest)
+        _same_working_tree(m, kind)
         s7dcl.LANG = m.lang
         html = getattr(self, '_draw_' + kind)(m, source)
+        _same_working_tree(m, kind)                      # a write while it was drawn
         self.cache.put(k, html)
         return {'html': html, 'cached': False}
 
@@ -292,6 +291,18 @@ class Changes:
         paths = set(o['path'].values())
         return self._render(m, hmi=part if part.items else None,
                             not_compared=[x for x in m.not_compared if x[0] in paths])
+
+
+def label(top, rev, commit):
+    """What the page calls a commit named rev, as source.GitSnapshot and the HMI part's GitSide do."""
+    short = git(top, 'rev-parse', '--short', commit).decode().strip()
+    return '%s @ %s' % (os.path.basename(top), rev if rev.startswith(short) else '%s (%s)' % (rev, short))
+
+
+def _same_working_tree(m, kind):
+    """STALE_MANIFEST when a manifest of WORKTREE has a file an object of kind is drawn with changed since."""
+    if m.rev2 == WORKTREE and drawn_with_hash(kind, work_ids(m.top)) != m.drawn_with_hashes(kind)[1]:
+        raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest again' % m.id)
 
 
 def _block_files(path, ids):

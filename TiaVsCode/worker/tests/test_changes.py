@@ -14,17 +14,22 @@ import time
 import unittest
 from unittest import mock
 
+from TiaChangeReports import plctags
 from TiaChangeReports.__main__ import main as report
 from TiaChangeReports.page import NOT_SHOWN
 from TiaChangeReports.tests.test_change_reports import RES, SRC, _git, _put
 from TiaChangeReports.tests.test_hmi_part import hmi_data, rect, screen
 from TiaChangeReports.tests.test_plc_tags import table, tag
 from TiaChangeReports.tests.test_tia_look import CALLEE, CALLER, CALLER_RES
-from TiaVsCode.worker import cache
+from TiaChangeReports.tests.test_viewer import FIXTURES
+from TiaVsCode.worker import cache, changes
 from TiaVsCode.worker.tests.test_protocol import CLONE, ask, worker
 
 A, B = 'plc/blocks/Units/A.s7dcl', 'plc/blocks/B.s7dcl'
 TAGS = 'plc/tags/Plant.xml'
+MAIN = 'plc/blocks/Main.xml'
+with open(os.path.join(FIXTURES, 'Main.xml'), encoding='utf-8') as f:
+    MAIN_XML = f.read()
 FILLER, DOOR = 'hmi/screens/Filler.xml', 'hmi/screens/Door.xml'
 CALLER_PATH, DRIVE = 'plc/blocks/Calls/Caller.s7dcl', 'plc/blocks/Drives/Drive.s7dcl'
 CHANGED_A = SRC.replace('I_Contact( #b )', 'I_Contact( #a )')
@@ -73,11 +78,20 @@ class Repo(unittest.TestCase):
         self.assertIn('result', got, got)
         return got['result']
 
-    def diff(self, m, path, w=None):
+    def ask_diff(self, m, path, w=None):
+        """The worker's answer to diff_object of the object of a manifest with a file at path."""
         oid = next(o['id'] for o in m['objects'] if path in ((o['before'] or {}).get('path'), (o['after'] or {}).get('path')))
-        got = ask(w or self.w, 'diff_object', {'manifest': m['manifest'], 'object': oid})
+        return ask(w or self.w, 'diff_object', {'manifest': m['manifest'], 'object': oid})
+
+    def diff(self, m, path, w=None):
+        got = self.ask_diff(m, path, w)
         self.assertIn('result', got, got)
         return got['result']
+
+    def assert_stale(self, m, path):
+        """diff_object of the object at path is STALE_MANIFEST, and nothing was stored."""
+        self.assertEqual(-32002, self.ask_diff(m, path)['error']['code'])
+        self.assertEqual(0, len(self.w.cache))
 
     def paths(self, m):
         """(kind, path before, path after, state) of each object of a manifest."""
@@ -238,10 +252,7 @@ class Cache(Repo):
         _put(self.repo, {CALLER_PATH: CALLER.replace('END_FUNCTION_BLOCK', '// two\nEND_FUNCTION_BLOCK')})
         m = self.manifest()
         _put(self.repo, {DRIVE: CALLEE.replace('VAR_INPUT', 'VAR_INPUT\n        added : Bool;', 1)})
-        oid = next(o['id'] for o in m['objects'] if o['name'] == 'Caller')
-        got = ask(self.w, 'diff_object', {'manifest': m['manifest'], 'object': oid})
-        self.assertEqual(-32002, got['error']['code'])
-        self.assertEqual(0, len(self.w.cache))
+        self.assert_stale(m, CALLER_PATH)
 
     def test_a_change_no_block_is_drawn_with_leaves_a_blocks_fragment_cached(self):
         _put(self.repo, {A: CHANGED_A})
@@ -315,9 +326,39 @@ class Manifests(Repo):
         _put(self.repo, {A: CHANGED_A})
         m = self.manifest()
         _put(self.repo, {A: SRC.replace('Contact( #a )', 'Contact( #b )')})
-        oid = next(o['id'] for o in m['objects'] if o['name'] == 'A')
-        got = ask(self.w, 'diff_object', {'manifest': m['manifest'], 'object': oid})
-        self.assertEqual(-32002, got['error']['code'])
+        self.assert_stale(m, A)
+
+    def test_a_table_written_while_the_manifest_is_made(self):
+        _put(self.repo, {TAGS: table('Plant', tag('run', '%M1.1'))})
+        compare = plctags.compare
+
+        def write_after_reading(before, after):
+            read = compare(before, after)
+            _put(self.repo, {TAGS: table('Plant', tag('run', '%M1.2'))})
+            return read
+        with mock.patch.object(plctags, 'compare', write_after_reading):
+            m = self.manifest()
+        self.assert_stale(m, TAGS)
+
+    def test_a_block_written_while_it_is_drawn(self):
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        draw = changes.compare_snapshots
+
+        def write_after_drawing(*args, **kwargs):
+            drawn = draw(*args, **kwargs)
+            _put(self.repo, {A: SRC.replace('Contact( #a )', 'Contact( #b )')})
+            return drawn
+        with mock.patch.object(changes, 'compare_snapshots', write_after_drawing):
+            self.assert_stale(m, A)
+
+    def test_named_revisions_are_drawn_as_they_named_when_the_manifest_was_made(self):
+        commit(self.repo, {MAIN: MAIN_XML})                    # SimaticML: its kind is read by the revision
+        commit(self.repo, {MAIN: MAIN_XML.replace('<Text>Seal-in</Text>', '<Text>Hold</Text>')})
+        m = self.manifest('HEAD~1', 'HEAD')
+        then = cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD')
+        commit(self.repo, {MAIN: None}, 'Main deleted')
+        self.assertEqual(then, self.diff(m, MAIN)['html'])
 
 
 if __name__ == '__main__':
