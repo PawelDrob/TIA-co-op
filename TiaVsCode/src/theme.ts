@@ -2,14 +2,22 @@
 // over it the block of the theme chosen, python -m TiaChangeReports.vscode_theme <tia|theme file>
 // (docs\dev\tools\tia-change-reports.md, "For the VS Code extension"). The choice, tiaCoop.theme:
 //   vscode  the theme VS Code runs: its file, from workbench.colorTheme and the extensions' contributes.themes; with
-//           the user's workbench.colorCustomizations, a theme file of the extension's that includes it and adds them
+//           the user's workbench.colorCustomizations, a theme file of the extension's that includes it and adds them,
+//           and so for a theme whose kind the report would read otherwise than VS Code (drawnAsIs)
 //   tia     TIA's own colours: no block
 //   file    tiaCoop.themeFile, else the change report's own theme file (userTheme), else TIA's when that is not there
 //
-//   installedThemes(extensions)            -> every theme the extensions contribute, with its file and kind
+//   installedThemes(extensions)            -> every theme the extensions contribute, with its file and uiTheme
+//   kindOf(theme)                          -> its kind as VS Code takes it: dark for no uiTheme or one it does not know
 //   runningTheme(get, kind, themes)        -> the theme VS Code runs, of themes
 //   customColors(customizations, theme)    -> the colours of workbench.colorCustomizations for that theme
-//   includingTheme(theme, colors)          -> the text of a theme file that includes the theme and adds colors
+//   drawnAsIs(theme)                       -> whether the report, given the theme's own file, draws it in that kind
+//   includingTheme(theme, colors)          -> the text of a theme file that includes the theme and adds colors, in
+//                                             its kind
+//   PREFERRED_SETTINGS                     -> the four workbench.preferred*ColorTheme settings
+//
+// What VS Code does is read from its workbench (colorThemeData.ts, colorThemeStore.ts, workbenchThemeService.ts,
+// color.ts; read in the bundle of VS Code 1.147).
 //   userTheme(env)                         -> the change report's own theme file (TiaChangeReports\theme.py user_theme)
 //   themeBlock(python, clone, spec, env)   -> {css, warning}: the block vscode_theme writes for a spec, 'tia' or a
 //                                             file; ThemeError with the report's words for a theme it refuses
@@ -22,19 +30,22 @@ export type ThemeChoice = 'vscode' | 'tia' | 'file';
 
 // vscode.ColorThemeKind's values
 export const LIGHT = 1, DARK = 2, HIGH_CONTRAST = 3, HIGH_CONTRAST_LIGHT = 4;
-// contributes.themes' uiTheme -> the kind
-const UI_THEME: Readonly<Record<string, number>> = {
-    vs: LIGHT, 'vs-dark': DARK, 'hc-black': HIGH_CONTRAST, 'hc-light': HIGH_CONTRAST_LIGHT,
-};
-// The theme VS Code runs when window.autoDetectColorScheme or window.autoDetectHighContrast chose it by the kind
+// contributes.themes' uiTheme -> the kind; VS Code's kind of any other, or of none, is dark
+const UI_THEME: ReadonlyMap<string, number> = new Map([
+    ['vs', LIGHT], ['vs-dark', DARK], ['hc-black', HIGH_CONTRAST], ['hc-light', HIGH_CONTRAST_LIGHT],
+]);
+const UI_THEME_OF = new Map([...UI_THEME].map(([ui, kind]) => [kind, ui]));
+// The theme VS Code runs of each kind while window.autoDetectColorScheme (light, dark) or
+// window.autoDetectHighContrast (the high contrast ones) has it follow the OS
 const PREFERRED: Readonly<Record<number, string>> = {
     [LIGHT]: 'workbench.preferredLightColorTheme',
     [DARK]: 'workbench.preferredDarkColorTheme',
     [HIGH_CONTRAST]: 'workbench.preferredHighContrastColorTheme',
     [HIGH_CONTRAST_LIGHT]: 'workbench.preferredHighContrastLightColorTheme',
 };
-// The four forms of a colour VS Code and the report take; the report refuses a theme with any other
-const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+export const PREFERRED_SETTINGS: readonly string[] = Object.values(PREFERRED);
+// The four forms of a colour VS Code and the report take, and 'default'; the report refuses a theme with any other
+const COLOUR = /^(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|default)$/;
 const THEME_TIMEOUT = 30_000;
 
 export interface ExtensionLike {
@@ -46,7 +57,7 @@ export interface InstalledTheme {
     settingsId: string;           // what workbench.colorTheme holds for it: its id, else its label
     label: string;
     file: string;
-    uiTheme?: string;
+    uiTheme?: string;             // as contributes.themes gives it
 }
 
 export class ThemeError extends Error {
@@ -67,9 +78,9 @@ export function installedThemes(extensions: readonly ExtensionLike[]): Installed
             if (typeof t.path !== 'string') {
                 continue;
             }
-            // as VS Code names a theme: its label, else its file's name
-            const label = typeof t.label === 'string' && t.label ? t.label
-                : path.basename(t.path, path.extname(t.path));
+            // as VS Code names a theme (fromExtensionTheme: label || basename(path)): its label, else its file's
+            // name with its extension
+            const label = typeof t.label === 'string' && t.label ? t.label : path.basename(t.path);
             out.push({
                 settingsId: typeof t.id === 'string' && t.id ? t.id : label, label,
                 file: path.resolve(ext.extensionPath, t.path),
@@ -80,30 +91,44 @@ export function installedThemes(extensions: readonly ExtensionLike[]): Installed
     return out;
 }
 
-// workbench.colorTheme's theme when it is of the kind VS Code shows; else the preferred theme of that kind, as
-// VS Code runs when it detects the colour scheme or high contrast; else workbench.colorTheme's
-export function runningTheme(get: (key: string) => unknown, kind: number,
-    themes: readonly InstalledTheme[]): InstalledTheme | undefined {
-    const find = (key: string | undefined) => {
-        const id = key ? get(key) : undefined;
-        return typeof id === 'string' ? themes.find((t) => t.settingsId === id) : undefined;
-    };
-    const named = find('workbench.colorTheme');
-    if (named && kindOf(named) === kind) {
-        return named;
-    }
-    const preferred = find(PREFERRED[kind]);
-    return preferred && kindOf(preferred) === kind ? preferred : named;
+// VS Code's (fromExtensionTheme: uiTheme || 'vs-dark'; its type: dark for a uiTheme it does not know)
+export function kindOf(t: InstalledTheme): number {
+    return UI_THEME.get(t.uiTheme ?? '') ?? DARK;
 }
 
-function kindOf(t: InstalledTheme): number | undefined {
-    return t.uiTheme ? UI_THEME[t.uiTheme] : undefined;
+// The report, given a theme's own file, takes its kind from the extension's package.json only for a uiTheme of the
+// four, else from the file's type or its page; VS Code's kind (dark) then goes in a theme file that includes it
+export function drawnAsIs(t: InstalledTheme): boolean {
+    return UI_THEME.has(t.uiTheme ?? '');
+}
+
+// While VS Code follows the OS (getPreferredColorScheme: window.autoDetectHighContrast when the OS is in high
+// contrast, else window.autoDetectColorScheme), it runs the preferred theme of the OS's scheme; else
+// workbench.colorTheme's. The OS's scheme is not told to an extension: the preferred theme of the kind VS Code shows
+// is taken when it is of that kind, else workbench.colorTheme's.
+export function runningTheme(get: (key: string) => unknown, kind: number,
+    themes: readonly InstalledTheme[]): InstalledTheme | undefined {
+    const find = (key: string) => {
+        const id = get(key);
+        return typeof id === 'string' ? themes.find((t) => t.settingsId === id) : undefined;
+    };
+    const highContrast = kind === HIGH_CONTRAST || kind === HIGH_CONTRAST_LIGHT;
+    if (get(highContrast ? 'window.autoDetectHighContrast' : 'window.autoDetectColorScheme')) {
+        const preferred = find(PREFERRED[kind]);
+        if (preferred && kindOf(preferred) === kind) {
+            return preferred;
+        }
+    }
+    return find('workbench.colorTheme');
 }
 
 // As VS Code reads workbench.colorCustomizations (colorThemeData.ts setCustomColors): the colours for every theme,
 // then those of each [scope] the theme matches over them; a scope matches the theme's settingsId, as a whole or with
-// * at its start, its end or both. A value that is none of the four forms of a colour is left out, as VS Code draws
-// none of it and the report would refuse the theme.
+// * at its start, its end or both. 'default' is kept: VS Code then draws the colour as with no theme's value, and
+// the report, given it in a theme file, drops the included theme's value as well. Here this does otherwise on
+// purpose: VS Code draws any other string that is not #rgb, #rgba, #rrggbb or #rrggbbaa red (Color.fromHex), and
+// reads a letter that is not a hex digit in one of those as 0; such a value is left out, so that a mistyped colour
+// leaves the theme's own colour in a TIA object instead of a red the report would refuse the theme for.
 export function customColors(customizations: unknown, theme: InstalledTheme): Record<string, string> {
     const out: Record<string, string> = {};
     if (!isObject(customizations)) {
@@ -111,7 +136,7 @@ export function customColors(customizations: unknown, theme: InstalledTheme): Re
     }
     const take = (colors: Record<string, unknown>) => {
         for (const [id, v] of Object.entries(colors)) {
-            if (!isScope(id) && typeof v === 'string' && HEX.test(v)) {
+            if (!isScope(id) && typeof v === 'string' && COLOUR.test(v)) {
                 out[id] = v;
             }
         }
@@ -144,14 +169,10 @@ function scopeMatches(scope: string, id: string): boolean {
         || (first && id.endsWith(scope.slice(1)));
 }
 
-// A theme file that includes the theme by its full path and adds colors over its own; its type is the theme's kind,
-// so that the report draws it in that kind as VS Code does
+// A theme file that includes the theme by its full path and adds colors over its own; its type is the theme's kind
+// as VS Code takes it, so that the report draws it in that kind
 export function includingTheme(theme: InstalledTheme, colors: Record<string, string>): string {
-    const t: Record<string, unknown> = { name: theme.label, include: theme.file };
-    if (theme.uiTheme) {
-        t.type = theme.uiTheme;
-    }
-    t.colors = colors;
+    const t = { name: theme.label, include: theme.file, type: UI_THEME_OF.get(kindOf(theme)), colors };
     return JSON.stringify(t, null, 2) + '\n';
 }
 

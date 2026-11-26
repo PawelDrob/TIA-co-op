@@ -12,19 +12,17 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { interpreter } from './python';
 import {
-    customColors, includingTheme, installedThemes, runningTheme, themeBlock, ThemeError, userTheme,
-    type ThemeChoice,
+    customColors, drawnAsIs, includingTheme, installedThemes, PREFERRED_SETTINGS, runningTheme, themeBlock, ThemeError,
+    userTheme, type ThemeChoice,
 } from './theme';
 import type { Log } from './workerClient';
 
 const SETTINGS = [
     'tiaCoop.theme', 'tiaCoop.themeFile', 'workbench.colorTheme', 'workbench.colorCustomizations',
-    'workbench.preferredLightColorTheme', 'workbench.preferredDarkColorTheme',
-    'workbench.preferredHighContrastColorTheme', 'workbench.preferredHighContrastLightColorTheme',
-    'window.autoDetectColorScheme', 'window.autoDetectHighContrast',
+    ...PREFERRED_SETTINGS, 'window.autoDetectColorScheme', 'window.autoDetectHighContrast',
 ];
 const SOON = 100;        // ms: VS Code tells a theme chosen by its setting and its theme, one after the other
-const WITH_CUSTOMIZATIONS = 'vscode-theme.json';
+const INCLUDING_THEME = 'vscode-theme.json';
 
 export class ThemeService implements vscode.Disposable {
     private readonly changed = new vscode.EventEmitter<string>();
@@ -103,7 +101,8 @@ export class ThemeService implements vscode.Disposable {
     }
 
     // spec: 'tia', or the theme file to draw in; watch: a file of the user's that, written, changes it. With
-    // workbench.colorCustomizations the theme file is the extension's own, written here when it is not as they say
+    // workbench.colorCustomizations, or for a theme the report would not draw in VS Code's kind (drawnAsIs), the theme
+    // file is the extension's own, written here when it is not as they say
     private themeToDraw(): { spec: string; watch?: string } {
         const config = vscode.workspace.getConfiguration();
         const choice = config.get<ThemeChoice>('tiaCoop.theme', 'vscode');
@@ -123,10 +122,10 @@ export class ThemeService implements vscode.Disposable {
             return { spec: 'tia' };
         }
         const colors = customColors(config.get('workbench.colorCustomizations'), theme);
-        if (!Object.keys(colors).length) {
+        if (!Object.keys(colors).length && drawnAsIs(theme)) {
             return { spec: theme.file };
         }
-        const file = path.join(this.storage.fsPath, WITH_CUSTOMIZATIONS);
+        const file = path.join(this.storage.fsPath, INCLUDING_THEME);
         const text = includingTheme(theme, colors);
         fs.mkdirSync(this.storage.fsPath, { recursive: true });
         if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) {

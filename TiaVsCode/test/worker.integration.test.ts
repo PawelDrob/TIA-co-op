@@ -121,7 +121,7 @@ test("the real worker ended unasked: a new one answers, without the old one's ma
     const pid = c.pid!;
     const old = workerProcesses(cacheDir);
     assert.equal(old.length, 2, 'the launcher and its interpreter');
-    process.kill(pid);                            // the launcher alone: its interpreter is left
+    process.kill(pid);                            // the launcher: its interpreter ends with it
     await delay(100);
     const e = await c.diffObject(manifest.manifest, manifest.objects[0].id).catch((x) => x);
     assert.ok(e instanceof WorkerError && e.code === UNKNOWN_MANIFEST, String(e));
@@ -130,7 +130,7 @@ test("the real worker ended unasked: a new one answers, without the old one's ma
     assert.equal((await c.diffObject(again.manifest, again.objects[0].id)).cached, true, 'the cache on disk stays');
     assert.ok(lines.some((l) => l.level === 'error' && /worker ended/.test(l.text)), JSON.stringify(lines));
     const now = await without(cacheDir, old);
-    assert.deepEqual(now.filter((p) => old.includes(p)), [], 'the interpreter left behind ended with its stdin');
+    assert.deepEqual(now.filter((p) => old.includes(p)), [], "none of the old worker's processes is left");
 });
 
 test('a request out of time ends the real worker with its interpreter, and a new one answers', async (t) => {

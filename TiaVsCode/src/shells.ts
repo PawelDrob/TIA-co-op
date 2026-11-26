@@ -6,10 +6,12 @@
 //
 // When the theme's block changes, each page gets it as a message, which keeps where the page stands. A webview that
 // is hidden and not kept drops messages, and VS Code makes it again from its html when shown: such a page gets its
-// html again, in the new theme.
+// html again, in the new theme. A page that took the block by message keeps its html with the block before: when
+// VS Code makes it again from that html, its script says so (THEME_LOADED) and it gets the block by message once
+// more, drawn for a moment in the block before.
 import * as vscode from 'vscode';
 import type { ThemeService } from './themeService';
-import { newNonce, shellHtml, themeMessage } from './webview';
+import { newNonce, shellHtml, THEME_LOADED, themeMessage } from './webview';
 
 export interface ShellHost {
     readonly webview: vscode.Webview;
@@ -19,7 +21,8 @@ export interface ShellHost {
 interface Shown {
     title: string;
     body: string;
-    disposal: vscode.Disposable;
+    written: string;              // the theme's block in the html
+    disposals: vscode.Disposable[];
 }
 
 export class Shells implements vscode.Disposable {
@@ -41,8 +44,15 @@ export class Shells implements vscode.Disposable {
 
     async show(host: ShellHost, title: string, body: string): Promise<void> {
         await this.themes.css();
-        const old = this.shown.get(host);
-        const s: Shown = { title, body, disposal: old?.disposal ?? host.onDidDispose(() => this.forget(host)) };
+        const disposals = this.shown.get(host)?.disposals ?? [
+            host.onDidDispose(() => this.forget(host)),
+            host.webview.onDidReceiveMessage((m: unknown) => {
+                if ((m as { type?: unknown } | undefined)?.type === THEME_LOADED) {
+                    this.made(host);
+                }
+            }),
+        ];
+        const s: Shown = { title, body, written: '', disposals };
         this.shown.set(host, s);
         this.write(host, s);
     }
@@ -56,14 +66,24 @@ export class Shells implements vscode.Disposable {
 
     // The theme's block as last read, at the moment the html is set: a change after it comes as a message
     private write(host: ShellHost, s: Shown): void {
+        s.written = this.themes.latest;
         host.webview.html = shellHtml({
-            cspSource: host.webview.cspSource, nonce: newNonce(), title: s.title, themeCss: this.themes.latest,
-            body: s.body,
+            cspSource: host.webview.cspSource, nonce: newNonce(), title: s.title, themeCss: s.written, body: s.body,
         });
     }
 
+    // The page is made from its html: when the theme changed since, it gets the block by message
+    private made(host: ShellHost): void {
+        const s = this.shown.get(host);
+        if (s && s.written !== this.themes.latest) {
+            void host.webview.postMessage(themeMessage(this.themes.latest));
+        }
+    }
+
     private forget(host: ShellHost): void {
-        this.shown.get(host)?.disposal.dispose();
+        for (const d of this.shown.get(host)?.disposals ?? []) {
+            d.dispose();
+        }
         this.shown.delete(host);
     }
 }

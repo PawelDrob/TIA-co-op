@@ -5,8 +5,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import {
-    customColors, DARK, HIGH_CONTRAST, includingTheme, installedThemes, LIGHT, runningTheme, themeBlock, ThemeError,
-    userTheme, type InstalledTheme,
+    customColors, DARK, drawnAsIs, HIGH_CONTRAST, includingTheme, installedThemes, kindOf, LIGHT, runningTheme,
+    themeBlock, ThemeError, userTheme, type InstalledTheme,
 } from '../src/theme';
 import { CLONE, PYTHON, tempDir } from './support';
 
@@ -23,6 +23,7 @@ const EXTENSIONS = [
         { label: 'Night Sky', uiTheme: 'vs-dark', path: 'themes/night.json' },
         { label: 'No file' },
         { path: './themes/Unnamed Dusk.json' },
+        { id: 'Odd', uiTheme: 'vs-odd', path: './themes/odd.json' },
     ] } } },
     { extensionPath: 'C:\\x', packageJSON: { name: 'no themes' } },
     { extensionPath: 'C:\\y', packageJSON: undefined },
@@ -32,29 +33,43 @@ function settings(values: Record<string, unknown>) {
     return (key: string) => values[key];
 }
 
-test("every theme the extensions contribute, by its id, else its label, else its file's name", () => {
-    const themes = installedThemes(EXTENSIONS);
-    assert.deepEqual(themes.map((t) => [t.settingsId, t.file, t.uiTheme]), [
-        ['Dark Modern', 'C:\\vscode\\extensions\\theme-defaults\\themes\\dark_modern.json', 'vs-dark'],
-        ['Light Modern', 'C:\\vscode\\extensions\\theme-defaults\\themes\\light_modern.json', 'vs'],
-        ['Default High Contrast', 'C:\\vscode\\extensions\\theme-defaults\\themes\\hc_black.json', 'hc-black'],
-        ['Night Sky', 'C:\\Users\\u\\.vscode\\extensions\\a.night-1.0.0\\themes\\night.json', 'vs-dark'],
-        ['Unnamed Dusk', 'C:\\Users\\u\\.vscode\\extensions\\a.night-1.0.0\\themes\\Unnamed Dusk.json', undefined],
-    ]);
-});
+test("every theme the extensions contribute, by its id, else its label, else its file's name; dark unless it says",
+    () => {
+        const themes = installedThemes(EXTENSIONS);
+        const night = 'C:\\Users\\u\\.vscode\\extensions\\a.night-1.0.0\\themes\\';
+        assert.deepEqual(themes.map((t) => [t.settingsId, t.file, kindOf(t)]), [
+            ['Dark Modern', 'C:\\vscode\\extensions\\theme-defaults\\themes\\dark_modern.json', DARK],
+            ['Light Modern', 'C:\\vscode\\extensions\\theme-defaults\\themes\\light_modern.json', LIGHT],
+            ['Default High Contrast', 'C:\\vscode\\extensions\\theme-defaults\\themes\\hc_black.json', HIGH_CONTRAST],
+            ['Night Sky', night + 'night.json', DARK],
+            // VS Code's name of a theme with no label: its file's name with its extension
+            ['Unnamed Dusk.json', night + 'Unnamed Dusk.json', DARK],
+            ['Odd', night + 'odd.json', DARK],
+        ]);
+    });
 
-test('the theme VS Code runs: workbench.colorTheme, else the preferred theme of the kind VS Code shows', () => {
+test('the theme VS Code runs: workbench.colorTheme, else the preferred one of the kind shown while detecting', () => {
     const themes = installedThemes(EXTENSIONS);
     const set = { 'workbench.colorTheme': 'Night Sky', 'workbench.preferredLightColorTheme': 'Light Modern',
+        'workbench.preferredDarkColorTheme': 'Dark Modern',
         'workbench.preferredHighContrastColorTheme': 'Default High Contrast' };
-    assert.equal(runningTheme(settings(set), DARK, themes)?.settingsId, 'Night Sky');
-    // the OS turned light, or high contrast, and VS Code followed it
-    assert.equal(runningTheme(settings(set), LIGHT, themes)?.settingsId, 'Light Modern');
-    assert.equal(runningTheme(settings(set), HIGH_CONTRAST, themes)?.settingsId, 'Default High Contrast');
+    const running = (s: Record<string, unknown>, kind: number) => runningTheme(settings(s), kind, themes)?.settingsId;
+    // detecting nothing, VS Code runs workbench.colorTheme's, whatever the kind
+    assert.equal(running(set, DARK), 'Night Sky');
+    assert.equal(running(set, LIGHT), 'Night Sky');
+    // detecting the OS's colour scheme: the preferred theme of it, even when workbench.colorTheme's is of that kind
+    const scheme = { ...set, 'window.autoDetectColorScheme': true };
+    assert.equal(running(scheme, LIGHT), 'Light Modern');
+    assert.equal(running(scheme, DARK), 'Dark Modern');
+    // and high contrast: the preferred high contrast theme
+    assert.equal(running({ ...set, 'window.autoDetectHighContrast': true }, HIGH_CONTRAST), 'Default High Contrast');
     // a preferred theme of another kind than shown is not the one: workbench.colorTheme's then
-    assert.equal(runningTheme(settings({ ...set, 'workbench.preferredLightColorTheme': 'Dark Modern' }), LIGHT,
-        themes)?.settingsId, 'Night Sky');
-    assert.equal(runningTheme(settings({ 'workbench.colorTheme': 'Gone' }), DARK, themes), undefined);
+    assert.equal(running({ ...scheme, 'workbench.preferredLightColorTheme': 'Dark Modern' }, LIGHT), 'Night Sky');
+    // a theme that names no kind, or one VS Code does not know, is dark
+    assert.equal(running({ ...scheme, 'workbench.preferredDarkColorTheme': 'Unnamed Dusk.json' }, DARK),
+        'Unnamed Dusk.json');
+    assert.equal(running({ ...scheme, 'workbench.preferredDarkColorTheme': 'Odd' }, DARK), 'Odd');
+    assert.equal(running({ 'workbench.colorTheme': 'Gone' }, DARK), undefined);
 });
 
 const NIGHT: InstalledTheme = {
@@ -77,17 +92,26 @@ test("workbench.colorCustomizations: every theme's, then those of each scope the
     });
 });
 
-test('a customization that is no colour of the four forms is left out, as the report would refuse the theme', () => {
-    const custom = { a: 'red', b: '#12345', c: null, d: 7, e: 'default', f: '#AbCdEf', '[Night Sky]': ['#fff'] };
-    assert.deepEqual(customColors(custom, NIGHT), { f: '#AbCdEf' });
+test("a customization that is no colour of the four forms is left out; 'default' stays, as VS Code takes it", () => {
+    const custom = { a: 'red', b: '#12345', c: null, d: 7, e: 'default', f: '#AbCdEf', g: 'Default',
+        '[Night Sky]': ['#fff'] };
+    assert.deepEqual(customColors(custom, NIGHT), { e: 'default', f: '#AbCdEf' });
     assert.deepEqual(customColors(undefined, NIGHT), {});
     assert.deepEqual(customColors(['#fff'], NIGHT), {});
 });
 
-test('the theme with customizations includes the theme by its full path, in its kind', () => {
+test('the theme with customizations includes the theme by its full path, in its kind as VS Code reads it', () => {
     const t = JSON.parse(includingTheme(NIGHT, { 'editor.background': '#202020' }));
     assert.deepEqual(t, { name: 'Night Sky', include: 'C:\\t\\night.json', type: 'vs-dark',
         colors: { 'editor.background': '#202020' } });
+    const light = { ...NIGHT, uiTheme: 'vs' };
+    assert.equal(JSON.parse(includingTheme(light, {})).type, 'vs');
+    // a theme that names no kind, or one VS Code does not know, VS Code draws dark
+    assert.equal(JSON.parse(includingTheme({ ...NIGHT, uiTheme: undefined }, {})).type, 'vs-dark');
+    assert.equal(JSON.parse(includingTheme({ ...NIGHT, uiTheme: 'vs-odd' }, {})).type, 'vs-dark');
+    // the report takes the kind from the extension's package.json only for a uiTheme it knows
+    assert.ok(drawnAsIs(NIGHT) && drawnAsIs(light));
+    assert.ok(!drawnAsIs({ ...NIGHT, uiTheme: undefined }) && !drawnAsIs({ ...NIGHT, uiTheme: 'vs-odd' }));
 });
 
 test("the change report's own theme file, as the report finds it", () => {
@@ -107,6 +131,9 @@ test('customizations reach the block: the page is the background set', async (t)
     fs.writeFileSync(file, includingTheme(night, { 'editor.background': '#102030' }));
     const block = await themeBlock(PYTHON, CLONE, file, process.env);
     assert.match(block.css, /--page:rgba\(16,32,48,1\);/);
+    // 'default': the colour with no theme's, as VS Code draws it; for a dark theme's page that is #1e1e1e
+    fs.writeFileSync(file, includingTheme(night, { 'editor.background': 'default' }));
+    assert.match((await themeBlock(PYTHON, CLONE, file, process.env)).css, /--page:rgba\(30,30,30,1\);/);
 });
 
 test('a theme the report refuses is a ThemeError with its words; tia is a block of TIA\'s own', async (t) => {

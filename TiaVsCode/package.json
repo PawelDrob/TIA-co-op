@@ -35,7 +35,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "The folder of your TIA-co-op clone, whose `.venv` runs the worker. Empty: the clone the open workspace or the extension lies in."
+          "markdownDescription": "The folder of your TIA-co-op clone, whose `.venv` runs the worker. Empty: the clone the extension lies in, else the one a folder of the open workspace lies in."
         },
         "tiaCoop.notifyOnNeedsYou": {
           "type": "boolean",

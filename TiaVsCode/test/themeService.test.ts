@@ -9,7 +9,7 @@ import type * as vscode from 'vscode';
 import { Shells, type ShellHost } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { DARK, LIGHT } from '../src/theme';
-import { THEME_MESSAGE } from '../src/webview';
+import { THEME_LOADED, THEME_MESSAGE } from '../src/webview';
 import { CLONE, delay, logs, PYTHON, tempDir } from './support';
 import { EventEmitter, stub } from './vscodeStub';
 
@@ -68,6 +68,18 @@ test('workbench.colorCustomizations reach the block, through a theme file that i
         assert.equal(page(await next), 'rgba(16,32,48,1)');
         const written = JSON.parse(fs.readFileSync(path.join(storage, 'vscode-theme.json'), 'utf8'));
         assert.equal(written.include, path.join(THEMES, 'night.json'));
+    });
+
+test('a theme that names no kind is drawn dark, as VS Code runs it, through a theme file that includes it',
+    async (t) => {
+        const { s, storage } = service(t);
+        stub.extensions = [{ extensionPath: THEMES, packageJSON: { contributes: { themes: [
+            { path: './paper.json' },
+        ] } } }];
+        stub.config['workbench.colorTheme'] = 'paper.json';
+        await s.css();
+        const written = JSON.parse(fs.readFileSync(path.join(storage, 'vscode-theme.json'), 'utf8'));
+        assert.deepEqual([written.include, written.type], [path.join(THEMES, 'paper.json'), 'vs-dark']);
     });
 
 test("tia: no block, the fragment's own colours; and back to VS Code's", async (t) => {
@@ -132,18 +144,23 @@ test("a theme whose file no extension has is drawn in TIA's colours, said in the
     assert.deepEqual(stub.errors, []);
 });
 
-// A webview host as Shells sees one: the html set, the messages posted, whether a message is delivered
+// A webview host as Shells sees one: the html set, the messages posted, whether a message is delivered; load() is
+// VS Code making the page again from its html, whose script then says so
 function host(delivered = true) {
     const disposed = new EventEmitter<void>();
+    const received = new EventEmitter<unknown>();
     const posted: unknown[] = [];
     const webview = {
-        html: '', cspSource: 'vscode-resource:', posted,
+        html: '', cspSource: 'vscode-resource:', posted, onDidReceiveMessage: received.event,
         postMessage: async (m: unknown) => {
             posted.push(m);
             return h.delivered;
         },
     };
-    const h = { webview, onDidDispose: disposed.event, delivered, dispose: () => disposed.fire() };
+    const h = {
+        webview, onDidDispose: disposed.event, delivered, dispose: () => disposed.fire(),
+        load: () => received.fire({ type: THEME_LOADED }),
+    };
     return h as typeof h & ShellHost;
 }
 
@@ -180,3 +197,24 @@ test('a page that drops the message gets its html again in the new theme; a page
     assert.ok(hidden.webview.html.includes('<div class="ldiff">a</div>'));
     assert.deepEqual(gone.webview.posted, []);
 });
+
+test('a page that took the theme by message, made again from its html, gets the theme again; a page as new gets none',
+    async (t) => {
+        const { s } = service(t);
+        const shells = new Shells(s);
+        t.after(() => shells.dispose());
+        const h = host();
+        await shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+        h.load();
+        await delay(10);
+        assert.deepEqual(h.webview.posted, [], 'its html is in the theme');
+        const html = h.webview.html;
+        const next = changed(s);
+        stub.setTheme('Paper', LIGHT);
+        const paper = await next;
+        await delay(10);
+        assert.equal(h.webview.html, html, 'the page stays where it stands');
+        h.load();                           // hidden, not kept, and shown again: its html holds the old theme
+        await delay(10);
+        assert.deepEqual(h.webview.posted, [{ type: THEME_MESSAGE, css: paper }, { type: THEME_MESSAGE, css: paper }]);
+    });

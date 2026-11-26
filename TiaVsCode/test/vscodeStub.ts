@@ -1,4 +1,4 @@
-// A stand-in for VS Code's API, the part ThemeService and Shells use, so that they run headless: the test build
+// A stand-in for VS Code's API, the part the extension uses, so that it runs headless: the test build
 // (scripts/build.mjs --tests) takes it for the module vscode. stub holds what the tests set and what was said.
 type Listener<T> = (v: T) => void;
 
@@ -39,7 +39,11 @@ export const stub = {
     kind: 2,
     extensions: [] as { extensionPath: string; packageJSON: unknown }[],
     errors: [] as string[],
+    reply: undefined as string | undefined,     // the item the user chooses of an error message; none: closed it
     watchers: [] as Watcher[],
+    commands: new Map<string, (...args: unknown[]) => unknown>(),
+    executed: [] as unknown[][],
+    outputShown: 0,
     // VS Code shows another theme: its setting, then the theme, as VS Code tells them
     setTheme(id: string, kind: number): void {
         this.config['workbench.colorTheme'] = id;
@@ -56,7 +60,11 @@ export const stub = {
         this.kind = 2;
         this.extensions = [];
         this.errors = [];
+        this.reply = undefined;
         this.watchers = [];
+        this.commands = new Map();
+        this.executed = [];
+        this.outputShown = 0;
     },
 };
 
@@ -65,9 +73,23 @@ export const window = {
         return { kind: stub.kind };
     },
     onDidChangeActiveColorTheme: themeChanged.event,
-    showErrorMessage: async (m: string) => {
+    showErrorMessage: async (m: string, ...items: string[]) => {
         stub.errors.push(m);
-        return undefined;
+        return stub.reply !== undefined && items.includes(stub.reply) ? stub.reply : undefined;
+    },
+    createOutputChannel: (name: string) => ({
+        name, info: () => undefined, warn: () => undefined, error: () => undefined, dispose: () => undefined,
+        show: () => { stub.outputShown++; },
+    }),
+};
+
+export const commands = {
+    registerCommand: (id: string, f: (...args: unknown[]) => unknown) => {
+        stub.commands.set(id, f);
+        return { dispose: () => stub.commands.delete(id) };
+    },
+    executeCommand: async (...args: unknown[]) => {
+        stub.executed.push(args);
     },
 };
 
@@ -79,6 +101,7 @@ export const workspace = {
         },
     }),
     onDidChangeConfiguration: configChanged.event,
+    workspaceFolders: undefined,
     createFileSystemWatcher: (pattern: RelativePattern) => {
         const w: Watcher = { pattern, changed: new EventEmitter<unknown>(), disposed: false };
         stub.watchers.push(w);

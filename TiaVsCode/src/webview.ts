@@ -10,6 +10,8 @@
 //   newNonce()              -> a nonce, new for each page
 //   themeMessage(css)       -> the message that lays another theme's block over the page, keeping where it stands:
 //                              what is open, scrolled or zoomed
+//   THEME_LOADED            the type of the message the page's script sends when the page is made, from its html:
+//                              its block may be older than the theme's (shells.ts)
 //
 // The theme's block (theme.ts) stands in <style id="tia-theme">, after the fragment's own styles in TIA's colours,
 // which it wins over wherever it stands. The page around the fragment takes the fragment's page colour (--page), so
@@ -19,6 +21,7 @@ import { randomBytes } from 'node:crypto';
 
 export const THEME_MESSAGE = 'tia-theme';
 export const THEME_STYLE_ID = 'tia-theme';
+export const THEME_LOADED = 'tia-theme-loaded';
 
 export interface ShellParts {
     cspSource: string;        // webview.cspSource
@@ -72,7 +75,8 @@ export function themeMessage(css: string): { type: string; css: string } {
     return { type: THEME_MESSAGE, css };
 }
 
-// Lays a theme's block over the page and gives the page around the fragment the fragment's --page
+// Lays a theme's block over the page and gives the page around the fragment the fragment's --page; says the page is
+// made
 const SHELL_JS = `(function () {
   var api = acquireVsCodeApi();
   window.tiaVsCode = api;
@@ -91,6 +95,7 @@ const SHELL_JS = `(function () {
     }
   });
   takePageColour();
+  api.postMessage({ type: ${JSON.stringify(THEME_LOADED)} });
 })();`;
 
 export function shellHtml(p: ShellParts): string {

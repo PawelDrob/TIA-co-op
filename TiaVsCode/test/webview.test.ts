@@ -3,7 +3,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as vm from 'node:vm';
-import { csp, shellHtml, THEME_MESSAGE, themeMessage, withNonce } from '../src/webview';
+import { csp, shellHtml, THEME_LOADED, THEME_MESSAGE, themeMessage, withNonce } from '../src/webview';
 
 const SOURCE = 'https://file+.vscode-resource.vscode-cdn.net';
 
@@ -48,7 +48,8 @@ function runShell(page: string) {
     const style = { textContent: '' };
     const root = { style: { background: 'unset' } }, body = { style: { background: 'unset' } };
     let onMessage: (e: { data: unknown }) => void = () => undefined;
-    const api = { postMessage: () => undefined };
+    const posted: unknown[] = [];
+    const api = { postMessage: (m: unknown) => { posted.push(m); } };
     const window: Record<string, unknown> = {
         addEventListener: (type: string, f: typeof onMessage) => { if (type === 'message') onMessage = f; },
     };
@@ -62,12 +63,15 @@ function runShell(page: string) {
         getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--page' ? ` ${page} ` : '') }),
     };
     vm.runInNewContext(script, sandbox);
-    return { style, root, body, window, api, send: (data: unknown) => onMessage({ data }) };
+    return { style, root, body, window, api, posted, send: (data: unknown) => onMessage({ data }) };
 }
 
 test("a theme message lays the new block over the page, and the page around the fragment takes its --page", () => {
     const s = runShell('rgba(30,30,30,1)');
     assert.equal(s.window.tiaVsCode, s.api, "the webview's API for the page's other scripts");
+    // as JSON: the message is an object of the page's context
+    assert.equal(JSON.stringify(s.posted), JSON.stringify([{ type: THEME_LOADED }]),
+        'the page says it is made, so that a theme newer than its html reaches it');
     assert.equal(s.body.style.background, 'rgba(30,30,30,1)');
     assert.equal(s.root.style.background, 'rgba(30,30,30,1)');
     s.send(themeMessage('@media screen{.ldiff{--page:rgba(9,9,9,1);}}'));
