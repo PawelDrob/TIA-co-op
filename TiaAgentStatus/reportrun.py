@@ -593,6 +593,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,
                  **kept)
     bridge = connecting = None
+    refused = False     # connect itself refused, with Not now:
     try:
         if not isinstance(path, str) or not path:
             raise Stop('refused', f'Not run: {folder} records no TIA project. {job.no_project}')
@@ -627,7 +628,8 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
         r = connecting.call(bridge, {'project': path, 'repo': folder})
         if not r.get('ok'):
             why = reason(r)
-            raise Stop('refused', why) if why.startswith('Not now:') else Stop('failed', f'Failed at connect: {why}')
+            refused = why.startswith('Not now:')
+            raise Stop('refused', why) if refused else Stop('failed', f'Failed at connect: {why}')
         changed = connecting.theirs() if job.clean else []
         if changed:     # before the export, which would commit them, or put them back when it fails
             raise Stop('refused', 'Not run: files in the repo were changed, made or removed while connecting to TIA: '
@@ -649,7 +651,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
             except Exception:
                 pass
     step = rec.data['step']
-    if connecting is not None and connecting.called and step == 'connect' and outcome == 'failed':
+    if connecting is not None and connecting.called and step == 'connect' and (outcome == 'failed' or refused):
         # connect's own back, also when the bridge ended in it; any other file as the user left it
         try:
             if not connecting.done:
@@ -657,7 +659,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
             if job.clean:
                 left = connecting.theirs()
                 text += (' Nothing was committed; files changed, made or removed while connecting to TIA: '
-                         f'{named(left)}. {connecting.fate(left)}.' if left else f' {PUT_BACK}')
+                         f'{named(left)}. {connecting.fate(left)}.' if left else '' if refused else f' {PUT_BACK}')
         except Exception as e:
             text = f'{text} What connect wrote of its own could not be put back: {e}'
     # an export or commit that did not end as a commit leaves nothing: after connect the repo held only what it commits

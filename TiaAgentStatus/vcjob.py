@@ -128,9 +128,9 @@ class Snapshot(rr.Job):
     no_project = VcJob.no_project
 
 
-def start_bridge(root, folder, extra=(), settings=st.BRIDGE_SETTINGS):
+def start_bridge(root, folder, extra=()):
     """What starts the bridge of a job: TiaBridge.ps1 -ClientMode vc-ui, called as reportrun.run calls it."""
-    return lambda on_progress: rr.McpBridge(root, folder, extra, settings, on_progress=on_progress, mode=MODE, client=CLIENT_NAME,
+    return lambda on_progress: rr.McpBridge(root, folder, extra, on_progress=on_progress, mode=MODE, client=CLIENT_NAME,
                                             log=folder + LOG)
 
 

@@ -4,7 +4,7 @@ title: TIA agent status
 description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T16:55:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T17:12:00-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -83,10 +83,11 @@ The next report, yours or an agent's, starts from that commit.
   while the repo has files not committed (the report would hold them). An agent's bridge in turn does not connect to that
   TIA or repo while the run goes on. A file of the repo you save, make or remove while the run connects, as while TIA
   asks whether to allow access, stays as you left it: the run stops before the export and names it, or, when the connect
-  fails, names it in its last line. The exceptions are files the connect writes itself. It writes `tiabridge.json` anew,
-  so what you do to it while TIA asks goes back. It writes `docs\project.md`, `index.md` and `log.md` as stubs where they
-  are missing: one of them you remove without staging the removal comes back when its stub reads as the last commit has
-  it, and one you write as that stub, in a text the last commit does not have, is removed. Of a doc it removes, the run says
+  fails or is refused, names it in its last line. The exceptions are files the connect writes itself. It writes
+  `tiabridge.json` anew, so what you do to it while TIA asks goes back. It writes `docs\project.md`, `index.md` and
+  `log.md` as stubs where they are missing: one of them you remove without staging the removal comes back when its stub
+  reads as the last commit has it, and one you write as that stub, in a text the last commit does not have, is removed.
+  A connect refused with `Not now:` writes nothing, so a doc you remove stays removed. Of a doc it removes, the run says
   so when the last commit has that file, and says nothing when it does not. Two cases it gets wrong, both where the last
   commit when the run started has the doc as the connect's stub. An `index.md` a pull or checkout removes while the run
   connects comes back as that stub, and the run says it leaves it as it is. A doc whose removal you staged, and which
