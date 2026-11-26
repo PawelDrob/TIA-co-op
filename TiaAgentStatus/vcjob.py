@@ -113,8 +113,11 @@ class Archive(VcJob):
         r = bridge.call('archive', {'reason': self.reason})
         if not (isinstance(r, dict) and r.get('ok')):
             raise rr.Stop('failed', f'Failed at archive: {rr.reason(r).rstrip(".")}.')
-        rec.write(archive=r.get('file'))
-        self.finish(rec, [], f"Archived: {r.get('file')}")
+        # the bridge deletes the stamped archives beyond archivesKept in its settings
+        removed = [str(f) for f in r.get('removed') or []]
+        rec.write(archive=r.get('file'), removed=removed)
+        self.finish(rec, [], f"Archived: {r.get('file')}" + (f'; removed as older than the archives kept: {rr.named(removed)}'
+                                                             if removed else ''))
 
 
 class Snapshot(rr.Job):

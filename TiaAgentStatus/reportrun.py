@@ -2,7 +2,7 @@
 (docs\\adr\\0004-the-tia-dashboard-starts-a-report-run.md). The dashboard's button starts it as a process of its own, and the
 page only reads what it writes. It starts TiaBridge in its report-run mode (TiaBridge.ps1 -ReportRun: tia_status, connect,
 full_export and change_report, no session archive) and calls those tools as an agent does, with a git commit between: the
-export, and what connect keeps of its own (undo_bookkeeping).
+export, and what connect keeps of its own (Connect).
 
 Its record, <projectsRoot>\\_bridge\\report-runs\\<repo folder>.json, says what it does and how it ended; it is written
 before the run looks for a bridge on the same TIA or repo, and an agent's bridge refuses that TIA and repo while the
@@ -17,6 +17,7 @@ A job's record keeps the last report run's as reportRun, and its bridge has a lo
 how its last run ended.
 """
 import datetime
+import functools
 import json
 import os
 import re
@@ -45,8 +46,12 @@ GIT_CONTEXT = ('GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PAR
                'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR')
 LOGS = 'logs'               # the bridge's logs of its calls: set aside in git calls, for a repo whose .gitignore lacks logs/
 OWN = 'tiabridge.json'      # the file connect writes anew in a repo it made before, its time of this connect in it
-DOCS = ('docs/project.md', 'docs/index.md', 'docs/log.md')     # connect writes each that is missing (TiaBridge\Repo.ps1,
-                                                                # Initialize-ProjectDocs)
+REPO_SCRIPT = os.path.join(TOOLS, 'TiaBridge', 'Repo.ps1')
+# The docs connect writes when missing (Initialize-ProjectDocs), each from its stub in REPO_SCRIPT.
+DOCS = {'docs/project.md': 'ProjectMdStub', 'docs/index.md': 'DocsIndexStub', 'docs/log.md': 'DocsLogStub'}
+# The lines connect appends to a .gitignore that lacks them (Initialize-ProjectRepo; a test holds them to REPO_SCRIPT).
+IGNORES = ('.tiabridge-session.json', '.tiabridge-session.json.*.tmp', '*.' + '[0-9a-f]' * 8 + '.partial',
+           '.tiabridge-export.json', '.tiabridge-export.json.*.tmp', 'logs/')
 NAMED = 5                   # files not committed named in a refusal
 FAILED_NAMED = 3            # objects that did not export named in a failure
 CLIENT = 'report-run'       # the client of a report run's bridge in its state file (TiaBridge\State.ps1)
@@ -268,31 +273,77 @@ def uncommitted(repo):
     return sorted(e[3:] for e in out.split('\0') if len(e) > 3)
 
 
-def missing_docs(repo):
-    """Those of DOCS the repo lacks, which connect writes."""
-    return [d for d in DOCS if not os.path.lexists(os.path.join(repo, *d.split('/')))]
+def in_repo(repo, rel):
+    return os.path.join(repo, *rel.split('/'))
 
 
-def undo_bookkeeping(repo, keep=(), made=()):
-    """After connect, a failed one too, what it writes of its own goes back: tiabridge.json as committed, which connect
-    writes anew with its time of this connect in it, unless keep (the files not committed before connect) holds it; and
-    the docs of made (missing_docs before connect) that stand now. Every other file stays: connect can wait minutes on
-    TIA's "allow access", and a file changed or made meanwhile may be the user's (changed_meanwhile). So do .gitignore
-    and the logs connect took out of git's index: lines connect adds there keep the bridge's own files out of git. A
-    line added is a change the run commits, also when TIA holds no change."""
-    if OWN not in keep and git(repo, 'diff', '--name-only', 'HEAD', '--', OWN).stdout.strip():
-        git(repo, 'checkout', '-q', 'HEAD', '--', OWN)
-    for d in made:
-        path = os.path.join(repo, *d.split('/'))
-        if os.path.isfile(path):
-            os.remove(path)
+def read_bytes(path):
+    """The file's bytes, None when there is none."""
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    except OSError:
+        return None
 
 
-def changed_meanwhile(repo):
-    """In a repo with every file committed before connect, after undo_bookkeeping, the files changed or new since but
-    .gitignore, where connect adds lines, and logs\\: files the user saved or made while connect waited, which a run
-    neither commits nor puts back."""
-    return [f for f in uncommitted(repo) if f != '.gitignore']
+@functools.lru_cache(maxsize=None)
+def stubs():
+    """{doc of DOCS: a pattern of the text connect writes there}: its stub in REPO_SCRIPT, read as Initialize-ProjectDocs
+    fills it in (-f: {n} a value on one line, {{ and }} a brace), with any project name and time."""
+    with open(REPO_SCRIPT, encoding='utf-8-sig') as f:
+        script = f.read().replace('\r', '')
+    out = {}
+    for doc, name in DOCS.items():
+        m = re.search(rf"^\$script:{name} = @'\n(.*?)\n'@$", script, re.S | re.M)
+        if not m:
+            raise RuntimeError(f'{REPO_SCRIPT} has no stub {name}')
+        parts = re.split(r'(\{\d\})', m.group(1).replace('{{', '\0').replace('}}', '\1'))
+        out[doc] = re.compile(''.join('[^\n]+' if re.fullmatch(r'\{\d\}', p) else
+                                      re.escape(p.replace('\0', '{').replace('\1', '}')) for p in parts))
+    return out
+
+
+class Connect:
+    """What connect writes in the repo of its own, and what it leaves that is not its own, by the repo as it stood before
+    connect. connect can wait minutes on TIA's "allow access", and a file saved, made or removed meanwhile is the user's:
+    a run never puts it back nor takes it for connect's. connect writes tiabridge.json anew with its time of this
+    connect in it, each of DOCS that is missing from its stub (in a repo without a commit it commits them, with every
+    file there), and the lines of IGNORES that .gitignore lacks; it takes tracked logs out of git's index."""
+
+    def __init__(self, repo, keep):
+        """keep: the files not committed before connect."""
+        self.repo, self.keep = repo, keep
+        self.missing = [d for d in DOCS if not os.path.lexists(in_repo(repo, d))]
+        self.ignore = read_bytes(in_repo(repo, '.gitignore'))
+        self.done = False
+
+    def undo(self):
+        """After connect, a failed one too: tiabridge.json as committed, unless it had changes not committed before
+        connect (keep), and each doc that was missing, git does not track and reads as connect's stub, removed. An edit
+        to tiabridge.json made meanwhile goes with connect's, as connect writes that file anew; nothing else does. The
+        lines connect appends to .gitignore stay, and the logs out of the index: they keep the bridge's own files out of
+        git, and are a change the run commits, also when TIA holds no change."""
+        if OWN not in self.keep and git(self.repo, 'diff', '--name-only', 'HEAD', '--', OWN).stdout.strip():
+            git(self.repo, 'checkout', '-q', 'HEAD', '--', OWN)
+        for d in self.missing:
+            path = in_repo(self.repo, d)
+            text = read_bytes(path) if os.path.isfile(path) else None
+            if (text is not None and git(self.repo, 'ls-files', '--', d).stdout.strip() == ''
+                    and stubs()[d].fullmatch(text.decode('utf-8', 'replace'))):
+                os.remove(path)
+        self.done = True
+
+    def theirs(self):
+        """After undo, in a repo with every file committed before connect: the files changed, made or removed since, but
+        what connect leaves of its own: .gitignore when it reads as before with lines of IGNORES appended. These are the
+        user's; a run neither commits nor puts them back."""
+        return [f for f in uncommitted(self.repo) if not (f == '.gitignore' and self.ignore_lines_only())]
+
+    def ignore_lines_only(self):
+        after = read_bytes(in_repo(self.repo, '.gitignore'))
+        if self.ignore is None or after is None or not after.startswith(self.ignore):
+            return False
+        return all(line in IGNORES for line in after[len(self.ignore):].decode('utf-8', 'replace').split('\n') if line)
 
 
 def named(files):
@@ -471,7 +522,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     kept = {'reportRun': last} if last else {}
     rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,
                  **kept)
-    bridge = made = None
+    bridge = connecting = None
     try:
         if not isinstance(path, str) or not path:
             raise Stop('refused', f'Not run: {folder} records no TIA project. {job.no_project}')
@@ -501,13 +552,13 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
         if bridge_on(root, repo, tia.get('processId'), procs, bridge.pid):
             raise Stop('refused', BRIDGE_ON_IT)
         rec.write(step='connect')
-        made = missing_docs(repo)
+        connecting = Connect(repo, dirty)
         r = bridge.call('connect', {'project': path, 'repo': folder})
-        undo_bookkeeping(repo, dirty, made)
+        connecting.undo()
         if not r.get('ok'):
             why = reason(r)
             raise Stop('refused', why) if why.startswith('Not now:') else Stop('failed', f'Failed at connect: {why}')
-        changed = changed_meanwhile(repo) if job.clean else []
+        changed = connecting.theirs() if job.clean else []
         if changed:     # before the export, which would commit them, or put them back when it fails
             raise Stop('refused', f'Not run: the repo has files changed or made while connect waited on TIA: {named(changed)}. '
                                   f'They are left as they are: commit them or undo them, then {job.again}.')
@@ -528,12 +579,13 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
             except Exception:
                 pass
     step = rec.data['step']
-    if made is not None and step == 'connect' and outcome == 'failed':
+    if connecting is not None and step == 'connect' and outcome == 'failed':
         # connect's own back, also when the bridge ended in it; any other file left, as the user may have saved or made it
         try:
-            undo_bookkeeping(repo, dirty, made)
+            if not connecting.done:
+                connecting.undo()
             if job.clean:
-                left = uncommitted(repo)
+                left = connecting.theirs()
                 text += (f' Nothing was committed; files changed or made while connect ran are left as they are: {named(left)}.'
                          if left else f' {PUT_BACK}')
         except Exception as e:

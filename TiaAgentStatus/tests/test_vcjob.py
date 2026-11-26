@@ -19,7 +19,7 @@ from TiaAgentStatus import reportrun as rr
 from TiaAgentStatus import state as st
 from TiaAgentStatus import vcjob
 from TiaAgentStatus.tests.fakes import FakeProcesses, state, tempdir, write
-from TiaAgentStatus.tests.test_reportrun import BRIDGE, PROJECT, RUNNER, TIA, FakeBridge, git, make_repo, put
+from TiaAgentStatus.tests.test_reportrun import BRIDGE, PROJECT, RUNNER, TIA, FakeBridge, git, make_repo, put, stub
 
 
 def progress_line(e):
@@ -137,19 +137,60 @@ class Jobs(unittest.TestCase):
 
     def test_snapshot_report_puts_back_the_docs_connect_makes_when_missing_and_commits_the_export_only(self):
         def connect():      # Initialize-ProjectDocs: each of docs\project.md, index.md and log.md that is missing
-            for name in ('project', 'index', 'log'):
-                put(self.repo, f'docs/{name}.md', 'made by connect')
+            for doc in ('docs/project.md', 'docs/index.md', 'docs/log.md'):
+                put(self.repo, doc, stub(doc))
             return {'ok': True}
         r = self.run_job(vcjob.Snapshot(), connect=connect, ignore_logs=True)
         self.assertEqual(r['outcome'], 'done', r['text'])
         self.assertEqual(git(self.repo, 'show', '--format=', '--name-only', 'HEAD').split('\n'), ['.gitignore', 'plc/blocks/Main.s7dcl'])
-        self.assertEqual(rr.missing_docs(self.repo), list(rr.DOCS))
+        self.assertEqual([d for d in rr.DOCS if os.path.exists(os.path.join(self.repo, *d.split('/')))], [])
         self.assertEqual(rr.uncommitted(self.repo), [])
+
+    def test_snapshot_report_stops_before_the_export_at_an_edit_to_the_gitignore_or_a_doc_the_user_makes_while_connect_waits(self):
+        """connect appends its lines to .gitignore and writes the docs it lacks: a line or a doc of the user's is not connect's."""
+        def gitignore():
+            with open(os.path.join(self.repo, '.gitignore'), 'a') as f:
+                f.write('mine/\n')
+            return {'ok': True}
+        def doc():
+            put(self.repo, 'docs/index.md', stub('docs/index.md') + '\n* [Pumps](pumps.md) - mine.\n')
+            put(self.repo, 'docs/log.md', stub('docs/log.md'))      # connect's
+            return {'ok': True}
+        for connect, named in ((gitignore, '.gitignore'), (doc, 'docs/index.md')):
+            with self.subTest(named):
+                self.repo = make_repo(tempdir(self))
+                before = self.head()
+                r = self.run_job(vcjob.Snapshot(), connect=connect, ignore_logs=True)
+                self.assertEqual(r['outcome'], 'refused')
+                self.assertIn(f'while connect waited on TIA: {named}. They are left as they are', r['text'])
+                self.assertEqual(self.names(), ['tia_status', 'connect'])
+                self.assertEqual(self.head(), before)
+                self.assertEqual(rr.uncommitted(self.repo), sorted({'.gitignore', named}))     # connect's line kept too
+
+    def test_a_job_in_a_repo_without_a_commit_keeps_the_docs_connect_commits_there(self):
+        """In a repo with .git and no commit, connect commits every file there, the docs it writes with them."""
+        repo = os.path.join(tempdir(self), 'zzLine')
+        os.makedirs(repo)
+        git(repo, 'init', '-q')
+        with open(os.path.join(repo, 'tiabridge.json'), 'w') as f:
+            json.dump({'projectPath': PROJECT}, f)
+        put(repo, 'docs/notes.md', 'mine')
+        def connect():      # Initialize-ProjectRepo with no commit yet
+            for doc in ('docs/project.md', 'docs/index.md', 'docs/log.md'):
+                put(repo, doc, stub(doc))
+            git(repo, 'add', '-A')
+            git(repo, 'commit', '-q', '-m', 'TiaBridge: repo for TIA project zzLine')
+            return {'ok': True}
+        self.repo = repo
+        r = self.run_job(vcjob.FullExport(), connect=connect, export=lambda: {'ok': True})
+        self.assertEqual(r['outcome'], 'done', r['text'])
+        self.assertEqual(rr.uncommitted(repo), [])
+        self.assertEqual(sorted(os.listdir(os.path.join(repo, 'docs'))), ['index.md', 'log.md', 'notes.md', 'project.md'])
 
     def test_a_job_that_fails_at_connect_puts_back_what_connect_writes_of_its_own_and_keeps_the_rest(self):
         put(self.repo, 'docs/notes.md', 'mine')
         def connect():
-            put(self.repo, 'docs/project.md', 'made by connect')
+            put(self.repo, 'docs/project.md', stub('docs/project.md'))
             put(self.repo, 'plc/blocks/Main.s7dcl', 'saved during connect')
             return {'ok': False, 'error': {'message': 'TIA refused the attach.'}}
         r = self.run_job(vcjob.FullExport(), connect=connect)
@@ -241,7 +282,18 @@ class Jobs(unittest.TestCase):
         self.assertEqual(r['outcome'], 'done')
         self.assertEqual(r['archive'], 'archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20')
         self.assertEqual(r['text'], 'Archived: archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20.')
+        self.assertEqual(r['removed'], [])
         self.assertEqual(vcjob.Archive(None).reason, 'vs-code')
+
+    def test_archive_says_which_archives_the_bridge_removed_beyond_those_kept(self):
+        removed = ['tia-co-op-zzLine-2026-11-01_120000-vs-code.zap20', 'tia-co-op-zzLine-2026-11-02_120000.zap20']
+        r = self.run_job(vcjob.Archive(), archive={'ok': True, 'file': 'archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20',
+                                                   'removed': removed})
+        self.assertEqual(r['outcome'], 'done')
+        self.assertEqual(r['removed'], removed)
+        self.assertEqual(r['text'], 'Archived: archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20; removed as older than '
+                                    'the archives kept: tia-co-op-zzLine-2026-11-01_120000-vs-code.zap20, '
+                                    'tia-co-op-zzLine-2026-11-02_120000.zap20.')
 
     def test_archive_that_tia_refuses_fails_in_its_words(self):
         r = self.run_job(vcjob.Archive(), archive={'ok': False, 'error': {'type': 'TiaBridge.Refused', 'message': 'The project has unsaved changes.'}})

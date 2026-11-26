@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -43,8 +44,24 @@ def make_repo(root, name='zzLine', path=PROJECT):
 def put(repo, rel, text):
     path = os.path.join(repo, *rel.split('/'))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w') as f:
+    with open(path, 'w', newline='\n') as f:     # LF, as the bridge writes
         f.write(text)
+
+
+REPO_PS1 = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'TiaBridge', 'Repo.ps1')
+
+
+def ps1_text():
+    with open(REPO_PS1, encoding='utf-8-sig') as f:
+        return f.read().replace('\r', '')
+
+
+def stub(doc, name='zzLine'):
+    """The doc as connect writes it when missing: its stub in TiaBridge\\Repo.ps1 filled in as Initialize-ProjectDocs
+    does (-f, which reads {n}, {{ and }} as str.format does)."""
+    var = {'docs/project.md': 'ProjectMdStub', 'docs/index.md': 'DocsIndexStub', 'docs/log.md': 'DocsLogStub'}[doc]
+    template = ps1_text().split(f"$script:{var} = @'\n", 1)[1].split("\n'@", 1)[0]
+    return template.format(name, name, '2026-11-26T12:00:00+01:00', '2026-11-26')
 
 
 class FakeBridge:
@@ -67,8 +84,8 @@ class FakeBridge:
             with open(os.path.join(self.repo, 'tiabridge.json'), 'w') as f:
                 json.dump({'projectPath': PROJECT, 'lastConnect': f'2026-11-06T12:00:0{len(self.calls)}'}, f)
             if self.ignore_logs:     # a bridge that ignores logs/: the line in .gitignore, and out of the index (Remove-TrackedLogs)
-                with open(os.path.join(self.repo, '.gitignore'), 'r+') as f:
-                    if 'logs/' not in f.read().split('\n'):
+                with open(os.path.join(self.repo, '.gitignore'), 'r+', newline='\n') as f:     # appended LF, as connect does
+                    if 'logs/' not in [line.strip() for line in f.read().split('\n')]:
                         f.write('\nlogs/\n')
                 git(self.repo, 'rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', 'logs')
             return self.connect() if callable(self.connect) else self.connect
@@ -256,7 +273,7 @@ class Run(unittest.TestCase):
 
     def test_a_connect_that_fails_after_it_wrote_to_the_repo_leaves_the_repo_as_it_was(self):
         def connect():      # Initialize-ProjectRepo wrote tiabridge.json (the fake's own) and a doc it makes when missing
-            put(self.repo, 'docs/project.md', 'made by connect')
+            put(self.repo, 'docs/project.md', stub('docs/project.md'))
             return {'ok': False, 'error': {'type': 'EngineeringTargetInvocationException', 'message': 'TIA refused the attach.'}}
         before = self.head()
         r = self.run_it(connect=connect)
@@ -269,7 +286,7 @@ class Run(unittest.TestCase):
     def test_a_connect_that_fails_after_the_wait_keeps_what_the_user_saved_or_made_meanwhile_and_names_it(self):
         """The user answers No to TIA's "allow access", or it times out: a file saved or made meanwhile is the user's."""
         def connect():      # connect wrote tiabridge.json (the fake's own) and a doc it makes when missing; the user two files
-            put(self.repo, 'docs/project.md', 'made by connect')
+            put(self.repo, 'docs/project.md', stub('docs/project.md'))
             put(self.repo, 'plc/blocks/Main.s7dcl', 'saved during connect')
             put(self.repo, 'plc/blocks/Pump.s7dcl', 'made during connect')
             return {'ok': False, 'error': {'type': 'EngineeringTargetInvocationException', 'message': 'TIA refused the attach.'}}
@@ -293,6 +310,27 @@ class Run(unittest.TestCase):
                                                                 'files changed or made while connect ran are left as they are: '
                                                                 'plc/blocks/Main.s7dcl.'))
         self.assertEqual(reportrun.uncommitted(self.repo), ['plc/blocks/Main.s7dcl'])     # tiabridge.json back
+
+    def test_a_connect_that_fails_after_it_added_its_lines_to_the_gitignore_names_no_file(self):
+        before = self.head()
+        r = self.run_it(ignore_logs=True, connect={'ok': False, 'error': {'message': 'TIA refused the attach.'}})
+        self.assertEqual((r['outcome'], r['text']), ('failed', f'Failed at connect: TIA refused the attach. {reportrun.PUT_BACK}'))
+        self.assertEqual(self.head(), before)
+        self.assertEqual(reportrun.uncommitted(self.repo), ['.gitignore'])     # connect's line, kept
+
+    def test_a_connect_that_fails_names_an_edit_to_the_gitignore_and_a_doc_the_user_made_meanwhile_and_keeps_them(self):
+        def connect():      # connect's line in .gitignore, and the user's; a doc connect makes when missing, the user's own
+            with open(os.path.join(self.repo, '.gitignore'), 'a') as f:
+                f.write('mine/\n')
+            put(self.repo, 'docs/project.md', 'my notes')
+            return {'ok': False, 'error': {'message': 'TIA refused the attach.'}}
+        r = self.run_it(ignore_logs=True, connect=connect)
+        self.assertEqual(r['text'], 'Failed at connect: TIA refused the attach. Nothing was committed; files changed or made while '
+                                    'connect ran are left as they are: .gitignore, docs/project.md.')
+        with open(os.path.join(self.repo, 'docs', 'project.md')) as f:
+            self.assertEqual(f.read(), 'my notes')
+        with open(os.path.join(self.repo, '.gitignore')) as f:
+            self.assertEqual(f.read(), 'changes/reports/\n\nlogs/\nmine/\n')
 
     def test_a_refusal_of_connect_is_a_refusal_in_its_own_words(self):
         r = self.run_it(connect={'ok': False, 'refused': 'Not now: a program is connected to this TIA: C:\\x.exe (process 9). Two programs on one TIA have hung it.'})
@@ -432,6 +470,28 @@ Register-McpTool -Name 'import' -Description 'x' -Schema @{ type = 'object' } -H
 Register-McpTool -Name 'full_export' -Description 'x' -Schema @{ type = 'object' } -Handler {
     param($a) (Invoke-BridgeTool 'import' $script:McpTools['import'].handler $a).result }
 """
+
+
+class WhatConnectWrites(unittest.TestCase):
+    """What a run takes for connect's own holds to TiaBridge\\Repo.ps1, where connect writes it."""
+
+    def test_the_docs_are_those_initialize_project_docs_writes_and_each_stub_reads_as_connects(self):
+        body = ps1_text().split('function Initialize-ProjectDocs', 1)[1].split('\n}\n', 1)[0]
+        self.assertEqual({f'docs/{d}': v for d, v in re.findall(r"@\('([\w.]+)', \$script:(\w+)\)", body)}, reportrun.DOCS)
+        for doc in reportrun.DOCS:
+            text = stub(doc, 'Line "A"')
+            self.assertTrue(reportrun.stubs()[doc].fullmatch(text), doc)
+            self.assertFalse(reportrun.stubs()[doc].fullmatch(text + '\nmine\n'), doc)
+            self.assertFalse(reportrun.stubs()[doc].fullmatch(text.replace('\n\n', '\nmine\n', 1)), doc)
+
+    def test_the_gitignore_lines_are_those_initialize_project_repo_appends(self):
+        text = ps1_text()
+        values = dict(re.findall(r"^\$script:(\w+) = '([^']*)'$", text, re.M))
+        values.update((k, v.replace('$script:ExportRecordName', values['ExportRecordName']))
+                      for k, v in re.findall(r'^\$script:(\w+) = "([^"$]*(?:\$script:ExportRecordName)?[^"$]*)"$', text, re.M))
+        listed = re.search(r"foreach \(\$line in (.+?)\) \{\n\s+if \(\$have -notcontains \$line\)", text).group(1)
+        lines = [values[i[len('$script:'):]] if i.startswith('$script:') else i.strip("'") for i in listed.split(', ')]
+        self.assertEqual(sorted(lines), sorted(reportrun.IGNORES))
 
 
 class TheListOfGitsNames(unittest.TestCase):

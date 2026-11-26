@@ -4,7 +4,7 @@ title: TIA agent status
 description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T14:06:24-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T14:28:19-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -74,7 +74,7 @@ The next report, yours or an agent's, starts from that commit.
   attach of a program TIA asks whether to allow access: answer it in TIA.
 - **When it ends** the line says how, with the time: the commit, or TIA's own words when it failed. If the export did not
   reach every object, nothing is committed and the repo is as it was: a change no export reached would read as no change.
-  The same when the run fails at the export or before its commit: a file you save in the repo meanwhile goes back too.
+  The same when the export or the commit fails: a file you save in the repo meanwhile goes back too.
   If TIA holds what the last commit holds, there is nothing to report, unless the connect added a line to the repo's
   `.gitignore`: the run then commits that line, with the logs the connect took out of git, and makes the report of that
   commit.
@@ -82,7 +82,8 @@ The next report, yours or an agent's, starts from that commit.
   TIA (two programs on one TIA have hung it), while another report run or a job of the VS Code extension goes on, and
   while the repo has files not committed (the report would hold them). An agent's bridge in turn does not connect to that
   TIA or repo while the run goes on. A file of the repo you save or make while TIA asks whether to allow access stays as
-  you saved it: the run stops before the export and names it, or, when the connect fails, names it in its last line.
+  you saved it: the run stops before the export and names it, or, when the connect fails, names it in its last line. The
+  one exception is `tiabridge.json`: the connect writes it anew, so an edit you make to it then goes back.
 - **A job of the VS Code extension** on the project shows on its part by name while it runs, as `VS Code job:` on the
   bridge's line. The line under the button still says how the last report run ended.
 - The run goes on when you close the dashboard, and the page shows it again when you open it. Its record and the bridge's
