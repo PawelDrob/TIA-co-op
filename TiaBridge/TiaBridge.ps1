@@ -5,7 +5,11 @@ param(
     [string]$ToolScript = '',   # tests: extra tool registrations dot-sourced after the bridge tools
     [switch]$NoTools,           # tests: register no bridge tools
     [string]$SettingsPath = "", # default: settings.json next to this script
-    [switch]$ReportRun          # started by a report run of the TIA dashboard (TiaAgentStatus\reportrun.py): Bridge.ps1
+    # who drives the bridge, which decides its tools (Bridge.ps1, $script:ClientModeTools): mcp, an agent (the default);
+    # report-run, a report run of the TIA dashboard (TiaAgentStatus\reportrun.py); vc-ui, a job of the VS Code extension
+    # (TiaAgentStatus\vcjob.py)
+    [ValidateSet('mcp', 'report-run', 'vc-ui')][string]$ClientMode = '',
+    [switch]$ReportRun          # the same as -ClientMode report-run
 )
 $ErrorActionPreference = 'Stop'
 
@@ -34,7 +38,7 @@ foreach ($f in 'Guides.ps1', 'Mcp.ps1', 'Tia.ps1', 'Repo.ps1', 'Rules.ps1', 'Gua
 
 if (-not $SettingsPath) { $SettingsPath = Join-Path $PSScriptRoot "settings.json" }
 Initialize-BridgeContext (Get-BridgeSettings $SettingsPath)
-$script:Bridge.reportRun = [bool]$ReportRun
+$script:Bridge.clientMode = Resolve-BridgeClientMode $ClientMode -ReportRun:$ReportRun
 Start-BridgeState $script:Bridge.settings.projectsRoot   # State.ps1: the state file for observers
 $script:McpToolDispatch = { param($Name, $Handler, $Arguments) Invoke-BridgeTool $Name $Handler $Arguments }
 $script:McpInstructions = Get-BridgeInstructions

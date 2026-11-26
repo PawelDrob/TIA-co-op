@@ -1,25 +1,26 @@
 ---
 type: Guide
 title: TiaAgentStatus internals
-description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts.
+description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the jobs of the VS Code extension on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-23T00:59:05-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T12:54:26-05:00 }
 ---
 
 # TiaAgentStatus internals
 
-Shows what happens to TIA projects while agents work on them. Everything it shows comes from what the bridge leaves behind, and it never writes back. The one exception is the dashboard's button, which starts a [report run](#report-run). What each view shows is in [TIA agent status](../../user/tia-agent-status.md), how to start them in [its README](../../../TiaAgentStatus/README.md).
+Shows what happens to TIA projects while agents work on them. Everything it shows comes from what the bridge leaves behind, and it never writes back. The exceptions are the dashboard's button, which starts a [report run](#report-run), and the [jobs of the VS Code extension](#vs-code-jobs) on the same core. What each view shows is in [TIA agent status](../../user/tia-agent-status.md), how to start them in [its README](../../../TiaAgentStatus/README.md).
 
 | File | What |
 |---|---|
-| `__main__.py` | Command line: `statusline`, `watch`, `dashboard`, `report-run` |
+| `__main__.py` | Command line: `statusline`, `watch`, `dashboard`, `report-run`, `vc-job` |
 | `state.py` | Reads the state files; live or orphan; which bridge belongs to which Claude process |
 | `procs.py` | Process data through `kernel32` with `ctypes` |
 | `statusline.py` | The TIA row of a Claude Code status line |
 | `watch.py`, `table.py` | The herdr watcher, its pane |
 | `dashboard.py` | The local page, on the core in `tools\dashboard\` (`live.py`, `tray.py`) |
-| `reportrun.py` | A report run: the bridge in its report-run mode, the commit, the run's record |
+| `reportrun.py` | A report run: the bridge in its report-run mode, the commit, the run's record; the core the VS Code jobs share |
+| `vcjob.py` | The jobs of the VS Code extension: the bridge in its vc-ui mode, a change report without TIA |
 
 Python's standard library only: a status line runs often, and Python starts far faster than Windows PowerShell.
 
@@ -30,7 +31,7 @@ Every bridge process keeps `<projectsRoot>\_bridge\sessions\<bridge pid>.json` (
 | Field | Content |
 |---|---|
 | `v` | Contract version, 1. Fields may be added; readers ignore what they do not know |
-| `pid`, `client`, `started`, `updated` | The bridge process, `mcp` (`report-run` for the bridge of a report run), its start, the time of this write |
+| `pid`, `client`, `started`, `updated` | The bridge process, `mcp` (`report-run` for the bridge of a report run, `vc-ui` for the bridge of a VS Code job), its start, the time of this write |
 | `session`, `claude.pid`, `claude.from` | The Claude session and process: `CLAUDE_PID` (`env`), else the nearest ancestor named claude or node (`ancestor`), else the parent |
 | `herdr.tab`, `herdr.pane` | `HERDR_TAB_ID`, `HERDR_PANE_ID`, when the bridge runs in herdr |
 | `project`, `repo`, `boundSince` | The bound project |
@@ -68,15 +69,31 @@ A failing herdr call goes to the pane and the round goes on.
 
 The dashboard's button posts `/api/report-run`. That request must be JSON, carry the token the page holds (`X-Report-Token`), and name the page itself as `Origin`. The dashboard then starts `python -m TiaAgentStatus report-run --repo <repo>` as a detached process, and from then on reads the run's record like any other file ([ADR 0004](../../adr/0004-the-tia-dashboard-starts-a-report-run.md)).
 
-`reportrun.py` writes `<projectsRoot>\_bridge\report-runs\<repo folder>.json`: `pid`, `started`, `project`, `repo`, `projectPath`, `tia`, `bridge`, `step`, then `ended`, `outcome` (`done`, `same`, `failed`, `refused`), `text`, `commit`, `page`, `unsaved`. A record counts as running until it has ended, while its process lives and did not start after the record, or its bridge lives and started after it: a run that is killed leaves its bridge in the call it is in. One run goes at a time: a run writes its record before it looks for another's, so two that start at once both refuse. Two runs of one repo, from two dashboards at the same moment, would write the same record: a run first takes `<repo folder>.lock` beside it, locked by Windows until the run's process ends, and a second one refuses while it is held.
+`reportrun.py` writes `<projectsRoot>\_bridge\report-runs\<repo folder>.json`: `pid`, `job` (`report-run`), `started`, `project`, `repo`, `projectPath`, `tia`, `bridge`, `step`, `progress`, then `ended`, `outcome` (`done`, `same`, `failed`, `refused`), `text`, `commit`, `page`, `unsaved`. A record counts as running until it has ended, while its process lives and did not start after the record, or its bridge lives and started after it: a run that is killed leaves its bridge in the call it is in. One run goes at a time: a run writes its record before it looks for another's, so two that start at once both refuse. Two runs of one repo, from two dashboards at the same moment, would write the same record: a run first takes `<repo folder>.lock` beside it, locked by Windows until the run's process ends, and a second one refuses while it is held.
 
 The run checks, in order:
 - the repo records a project path;
 - no live bridge names the repo;
 - the repo has nothing uncommitted outside `logs\`.
 
-It then starts `TiaBridge.ps1 -ReportRun` with its own copy of the bridge settings, pointing at the same projects root under the name as the file spells it (settings it cannot read refuse the run before any bridge starts, with `Not run:` and the reason), and talks MCP to it over stdin and stdout; the bridge's stderr goes to `<repo folder>.log`. From the bridge:
+It then starts `TiaBridge.ps1 -ReportRun` with its own copy of the bridge settings, pointing at the same projects root under the name as the file spells it (settings it cannot read refuse the run before any bridge starts, with `Not run:` and the reason), and talks MCP to it over stdin and stdout; the bridge's stderr goes to `<repo folder>.log` as it comes, and each progress line in it to the record's `progress` ([below](#vs-code-jobs)). From the bridge:
 - `tia_status` gives the TIA process that holds the project's path, which must have a window. The record then takes that process, and the run checks again that no bridge names that TIA.
 - `connect` follows, then `full_export`.
 
 What `connect` writes of its own goes back as committed before the export (the time of the connect in `tiabridge.json`). Two things of connect's stay: the lines it adds to `.gitignore`, and the logs it takes out of git's index. After the export the run commits when the repo holds a change outside `logs\`, and a line connect added is one, also when TIA holds no change: the commit then holds the line, with the logs taken out in that connect. With no such change the run ends `same` and commits nothing. An export that is not whole is not committed: failed objects, a stop, a git or mirror error, repos or uncommitted files left in the export folders, or a bridge that ended during it. Nor is a run that failed at `connect`, which may have written to the repo by then (`tiabridge.json`, the docs it makes when missing). The repo goes back with `reset --hard` and `clean`, keeping `logs\`: it held nothing else before the run. A whole export is committed with `add -A`, and `change_report` runs on that commit, with the commit's subject as the page's title, which says when TIA had unsaved edits.
+
+## VS Code jobs
+
+`vcjob.py` runs the version-control calls of the VS Code extension: `python -m TiaAgentStatus vc-job <job> --repo <repo>` (ADR 0005, the VS Code extension). Every job but `change-report` runs on the report run's core (`reportrun.run` with a `Job`): the same hold, the same record with `job` set to the job's name, and the same checks before and after `tia_status`. So a job, a report run and an agent's bridge keep off each other. A job also refuses while a report run or another job of any repo runs, and the other way round. An agent's `connect` names the job in its refusal. The job's bridge is `TiaBridge.ps1 -ClientMode vc-ui` ([its tools](tia-bridge.md#report-runs-and-vs-code-jobs)), and it minimizes TIA for an export as `minimizeTiaForExport` says.
+
+| Job | What it does after `connect` |
+|---|---|
+| `full-export [--full]` | `full_export` (with `full: true`) into the working tree, which may hold files not committed. Nothing is committed or put back. Ends `done`, `warnings` (failed objects, a git or mirror error, repos or uncommitted files kept in the export folders), or `failed` when the export stopped. The record adds `export` (the result's counts), `failed`, `keptUncommitted` and `warnings` |
+| `snapshot-report` | The report run's export, commit and `change_report`, with its clean tree and its way back; the commit's subject starts `TIA snapshot:` |
+| `selective-export --kind K --names N...` | `export` of those objects into the working tree; `warnings` names the ones that did not export |
+| `archive [--reason T]` | `archive`: a `.zap20` in `archives\` of the repo (reason default `vs-code`) |
+| `change-report [--rev1 A] [--rev2 B` or `--working-tree] [--title T]` | No TIA, no bridge, no record: `python -m TiaChangeReports` on the repo's git, the page in `changes\reports\` named as `change_report` names it, with `<date>_<A>-working-tree.html` for the working tree |
+
+In a job that allows files not committed, what `connect` writes of its own goes back as committed, except for files that were not committed before `connect`: those stay as they were.
+
+`progress` in the record is what the bridge's progress lines say so far (`reportrun.fold_progress`). It holds the part that runs (`part`, `device`, `since`) and its objects (`n` of `of`, the last one's `kind` and `name`, `skipped` and `failed` so far). It also holds how many `parts` have ended and the `last` one with its counts and `ms`, plus `step` for a step of a background session. An object's event reaches the record at most every half second, a part's at once. With `--jsonl` the job also writes JSON lines to stdout as they happen: `{"type": "step", "step": ...}`, `{"type": "progress", "event": <the bridge's event>, "progress": <as in the record>}`, and at the end `{"type": "result", ...}` with the record, or the change report's result. The command exits 0 when done or same, 2 with warnings, and 1 when refused or failed.

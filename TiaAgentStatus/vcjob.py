@@ -1,0 +1,236 @@
+"""A job of the VS Code extension (TiaVsCode) on a project: the version-control calls of TiaBridge, made without an agent
+(docs\\adr\\0005-vs-code-extension-for-tia-vc-and-status.md). The extension starts it as a process of its own, which
+outlives VS Code, and reads its record and, while it runs, its JSON lines on stdout (--jsonl).
+
+The jobs that attach to TIA run on the core of the dashboard's report run (reportrun.py): its hold and its record in
+<projectsRoot>\\_bridge\\report-runs\\<repo folder>.json, written before the job looks for a bridge on the same TIA or repo,
+so an agent's bridge refuses that TIA and repo while the job runs (TiaBridge\\Tools\\Session.ps1), and a job, a report run
+and an agent's bridge keep off each other. Their bridge runs as TiaBridge.ps1 -ClientMode vc-ui: tia_status, connect,
+list, full_export, export, change_report and archive, no write tool, no session archive, and TIA's window minimized for
+an export as minimizeTiaForExport says.
+
+full-export       full_export into the working tree, which may hold files not committed: nothing is committed or put
+                  back; outcome warnings when objects did not export or files were kept.
+snapshot-report   the report run's export, commit and change report, in a repo with every file committed, put back when
+                  the export does not hold the whole project.
+selective-export  export of objects of one kind by name into the working tree.
+archive           an archive of the project (.zap20) in archives\\ of the repo.
+change-report     the change report of two commits, or of a commit and the working tree, into changes\\reports\\: git
+                  only, no TIA, no bridge, no record.
+
+Each progress line of the bridge's stderr is in the record as progress (reportrun.fold_progress), and with --jsonl each
+step and progress event is a line on stdout as it happens, then the record as the result.
+"""
+import datetime
+import json
+import os
+import subprocess
+import sys
+
+from TiaAgentStatus import reportrun as rr
+from TiaAgentStatus import state as st
+from TiaAgentStatus import watch
+
+CLIENT_NAME = 'tia-vscode-job'       # the clientInfo name its bridge gets in initialize
+MODE = ('-ClientMode', rr.VC_CLIENT)
+REPORTS = 'changes/reports'          # the repo's folder of report pages, ignored by git as the bridge's change_report has it
+REPORT_MINUTES = 30                  # as the bridge's change_report: a report that takes longer hangs
+ARCHIVE_REASON = 'vs-code'           # an archive's reason, in its file name, when none is given
+EXIT = {'done': 0, 'same': 0, 'warnings': 2}     # any other outcome: 1
+
+
+class VcJob(rr.Job):
+    """A job of the VS Code extension that works in the working tree: it may hold files not committed, and nothing is
+    committed or put back."""
+    clean = False
+    again = 'run the job again'
+    no_project = 'A job works on a project an agent has connected to.'
+
+    def ended(self, rec, warnings, done):
+        """The job's outcome: done, or warnings that say what it did not reach, each in the record too."""
+        rec.write(warnings=warnings)
+        if warnings:
+            raise rr.Stop('warnings', f"{done}, with warnings: {'; '.join(w.rstrip('.') for w in warnings)}.")
+        raise rr.Stop('done', f'{done}.')
+
+
+class FullExport(VcJob):
+    name = 'full-export'
+
+    def __init__(self, full=False):
+        self.full = full
+
+    def work(self, bridge, rec, repo, unsaved):
+        rec.write(step='full_export')
+        r = rr.full_result(repo, bridge.call('full_export', {'full': True} if self.full else {}))
+        stop = rr.export_stop(r)
+        if stop:
+            raise rr.Stop('failed', f'Failed at full_export: {stop.rstrip(".")}. What it exported before stays in the working tree.')
+        rec.write(export={k: r[k] for k in ('exported', 'skipped', 'unchanged', 'failedCount', 'removedCount', 'keptCount', 'totalMs') if k in r},
+                  failed=[f for f in r.get('failed') or [] if isinstance(f, str)],
+                  keptUncommitted=[str(f) for f in r.get('keptUncommitted') or []])
+        warnings = rr.export_warnings(r) or ([rr.reason(r)] if r.get('ok') is False else [])
+        n = len(rr.uncommitted(repo))
+        self.ended(rec, warnings, f"Exported into the working tree{', unsaved edits included' if unsaved else ''}: "
+                                  f"{n} file{'s' if n != 1 else ''} differ{'s' if n == 1 else ''} from the last commit")
+
+
+class SelectiveExport(VcJob):
+    name = 'selective-export'
+
+    def __init__(self, kind, names):
+        self.kind, self.names = kind, list(names)
+
+    def work(self, bridge, rec, repo, unsaved):
+        rec.write(step='export')
+        r = rr.full_result(repo, bridge.call('export', {'kind': self.kind, 'names': self.names}))
+        stop = rr.export_stop(r)
+        items = [i for i in (r.get('items') if isinstance(r, dict) else None) or [] if isinstance(i, dict)]
+        if stop and not items:
+            raise rr.Stop('failed', f'Failed at export: {stop.rstrip(".")}.')
+        bad = [i for i in items if not i.get('ok')]
+        rec.write(exported=len(items) - len(bad), failed=[f"{i.get('name')}: {rr.reason(i)}" for i in bad])
+        warnings = ([stop] if stop else []) + [f"{i.get('name')} did not export: {rr.reason(i)}" for i in bad[:rr.FAILED_NAMED]]
+        if len(bad) > rr.FAILED_NAMED:
+            warnings.append(f'{len(bad) - rr.FAILED_NAMED} more did not export')
+        n = len(items) - len(bad)
+        self.ended(rec, warnings, f"Exported {n} {self.kind} object{'s' if n != 1 else ''} into the working tree")
+
+
+class Archive(VcJob):
+    name = 'archive'
+
+    def __init__(self, reason=ARCHIVE_REASON):
+        self.reason = reason or ARCHIVE_REASON
+
+    def work(self, bridge, rec, repo, unsaved):
+        rec.write(step='archive')
+        r = bridge.call('archive', {'reason': self.reason})
+        if not (isinstance(r, dict) and r.get('ok')):
+            raise rr.Stop('failed', f'Failed at archive: {rr.reason(r).rstrip(".")}.')
+        rec.write(archive=r.get('file'))
+        self.ended(rec, [], f"Archived: {r.get('file')}")
+
+
+class Snapshot(rr.Job):
+    """The report run's export, commit and change report (reportrun.Job), started from VS Code."""
+    name = 'snapshot-report'
+    title = 'TIA snapshot'
+    again = 'run the job again'
+    no_project = VcJob.no_project
+
+
+def start_bridge(root, folder, extra=(), settings=st.BRIDGE_SETTINGS):
+    """What starts the bridge of a job: TiaBridge.ps1 -ClientMode vc-ui, called as reportrun.run calls it."""
+    return lambda on_progress: rr.McpBridge(root, folder, extra, settings, on_progress=on_progress, mode=MODE, client=CLIENT_NAME)
+
+
+def short(repo, rev):
+    """The short hash of the commit rev names, None when the repo has none."""
+    r = rr.git(repo, 'rev-parse', '--verify', '-q', '--short', f'{rev}^{{commit}}', check=False)
+    return r.stdout.strip() if not r.returncode else None
+
+
+def ignore_reports(repo):
+    """changes/reports/ in the repo's .gitignore, as the bridge's change_report adds it: the pages are made again from git."""
+    gi = os.path.join(repo, '.gitignore')
+    try:
+        with open(gi, encoding='utf-8-sig') as f:
+            if REPORTS + '/' in f.read():
+                return
+    except OSError:
+        pass
+    with open(gi, 'a', encoding='utf-8', newline='\n') as f:
+        f.write(f'\n{REPORTS}/\n')
+
+
+def run_report(args):
+    """python -m TiaChangeReports <args> --json, its result; throws when it fails or prints no JSON."""
+    env = dict(rr.git_env(), PYTHONIOENCODING='utf-8')
+    p = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'TiaChangeReports', *args, '--json'], cwd=rr.TOOLS, env=env,
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=REPORT_MINUTES * 60,
+                       creationflags=watch.NO_WINDOW)
+    if p.returncode:
+        raise RuntimeError(f'python -m TiaChangeReports exited with {p.returncode}: {p.stderr.strip()}')
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        raise RuntimeError(f'python -m TiaChangeReports printed no JSON: {p.stderr.strip()}') from None
+
+
+def change_report(repo, rev1=None, rev2=None, title=None, working_tree=False, report=run_report):
+    """The change report of rev1 and rev2 of repo (rev2 default HEAD, rev1 default the commit before rev2), or of rev1
+    (default HEAD) and the working tree, as a page in changes\\reports\\ of the repo, named as the bridge's change_report
+    names it: <date>_<rev2>.html, <date>_<rev1>-<rev2>.html with rev1 given, <today>_<rev1>-working-tree.html. Reads git
+    only. Returns outcome (done, refused or failed), text, and the page relative to the repo with the report's result."""
+    try:
+        if working_tree and rev2:
+            return {'outcome': 'refused', 'text': 'Give rev2 or the working tree, not both.'}
+        after = None if working_tree else (short(repo, rev2 or 'HEAD'))
+        if not working_tree and not after:
+            return {'outcome': 'refused', 'text': f"No commit '{rev2 or 'HEAD'}' in the project repo {repo}."}
+        first = rev1 or ('HEAD' if working_tree else f"{rev2 or 'HEAD'}~1")
+        before = short(repo, first)
+        if not before:
+            if not rev1 and not working_tree and rr.git(repo, 'rev-list', '--count', after, check=False).stdout.strip() == '1':
+                return {'outcome': 'refused', 'text': f"The project repo has only one commit ({rev2 or 'HEAD'}): nothing before it to "
+                                                      'compare with. Commit the change after the export of the old state, or give rev1.'}
+            return {'outcome': 'refused', 'text': f"No commit '{first}' in the project repo {repo}."}
+        if working_tree:
+            name = f'{datetime.date.today().isoformat()}_{before}-working-tree.html'
+        else:
+            date = rr.git(repo, 'log', '-1', '--format=%cs', after).stdout.strip()
+            name = f'{date}_{before}-{after}.html' if rev1 else f'{date}_{after}.html'
+        page = os.path.join(repo, *REPORTS.split('/'), name)
+        ignore_reports(repo)
+        args = ['--git', repo, before] + ([] if working_tree else [after]) + ['-o', page]
+        if title:
+            args += ['--title', title]
+        res = report(args)
+    except Exception as e:      # the extension says it, whatever it was
+        return {'outcome': 'failed', 'text': f"Failed at change_report: {str(e).rstrip('.')}."}
+    rel = os.path.relpath(os.path.abspath(str(res.get('page') or page)), os.path.abspath(repo))
+    out = {'outcome': 'done', 'text': f"Done: {rel}.", 'page': rel, 'before': before, 'after': after or 'working tree'}
+    for k in ('blocks', 'plcTags', 'hmi', 'skipped', 'otherFiles', 'acrossFormats', 'unmatched'):
+        if res.get(k):
+            out[k] = res[k]
+    return out
+
+
+def job_of(a):
+    """The Job of the command line's subcommand."""
+    if a.job == 'full-export':
+        return FullExport(a.full)
+    if a.job == 'snapshot-report':
+        return Snapshot()
+    if a.job == 'selective-export':
+        return SelectiveExport(a.kind, a.names)
+    return Archive(a.reason)
+
+
+def jsonl(msg):
+    sys.stdout.write(json.dumps(msg) + '\n')
+    sys.stdout.flush()
+
+
+def main(a):
+    from TiaAgentStatus.procs import WinProcesses
+    if a.job == 'change-report':
+        r = change_report(a.repo, a.rev1, a.rev2, a.title, a.working_tree)
+    else:
+        try:
+            root = a.root or st.projects_root()
+        except st.SettingsUnreadable as e:
+            r = {'outcome': 'refused', 'text': rr.settings_unreadable(e)}
+        else:
+            r = rr.run(a.repo, root, start_bridge(root, rr.folder_of(a.repo)), WinProcesses(), job=job_of(a),
+                       stream=jsonl if a.jsonl else None)
+    if a.jsonl:
+        jsonl({'type': 'result', **r})
+    else:
+        print(r.get('text', ''), flush=True)
+    return EXIT.get(r.get('outcome'), 1)
+
+
+if __name__ == '__main__':
+    sys.exit('Run it as: python -m TiaAgentStatus vc-job <job> --repo <repo>')

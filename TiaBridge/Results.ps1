@@ -5,7 +5,8 @@
 
 # The clients that read the whole result: programs of this repo that drive the bridge over MCP and read fields
 # the short one leaves to the log (TiaArchiveCompare\runner\bridge.py: full_export details, background_open steps), by the
-# name their initialize sends. A report run of the TIA dashboard (TiaBridge.ps1 -ReportRun) reads the whole one too.
+# name their initialize sends. A report run of the TIA dashboard and a job of the VS Code extension (TiaBridge.ps1
+# -ClientMode report-run or vc-ui) read the whole one too.
 # Tests\Results.Tests.ps1 holds the names against the clients' code.
 $script:WholeResultClients = @('TiaArchiveCompare')
 
@@ -54,7 +55,7 @@ function New-OrdinalMap { New-Object System.Collections.Hashtable ([StringCompar
 # How many values a list holds, a null one not counted (@($null) holds one).
 function Get-ValueCount($List) { @($List | Where-Object { $null -ne $_ }).Count }
 
-function Test-WholeResultClient { [bool]($script:Bridge.reportRun -or $script:WholeResultClients -contains $script:McpClientName) }
+function Test-WholeResultClient { [bool]((Test-BridgeJobClient) -or $script:WholeResultClients -contains $script:McpClientName) }
 
 # Whether a value is the usual one of its field (UsualValues): null, a text compared as it is, true or false, or a list
 # with no value (null counts as one: a result without a list of its own may hold null).

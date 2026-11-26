@@ -99,7 +99,8 @@ function Enter-ExportWindow([int]$Count) {
     $script:ExportWindow = $s
     $step = [TiaBridgeTimes]::Enter('window')
     try {
-        if ($script:Bridge.reportRun) { $s.note = 'TIA left as it was: report run of the TIA dashboard.' }
+        # a job of the VS Code extension (vc-ui) goes by the setting, as an agent's bridge does
+        if ($script:Bridge.clientMode -eq 'report-run') { $s.note = 'TIA left as it was: report run of the TIA dashboard.' }
         elseif ($script:Bridge.settings.minimizeTiaForExport -eq $false) { $s.note = 'TIA left as it was: minimizeTiaForExport is false.' }
         elseif ($Count -ge 0 -and $Count -lt $script:ExportWindowFrom) { $s.note = "TIA left as it was: only $Count object(s) to export as .s7dcl." }
         else {

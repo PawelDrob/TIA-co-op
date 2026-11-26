@@ -115,7 +115,7 @@ function Get-BridgeStateDocument {
     $now = Get-BridgeStateTime
     [ordered]@{
         v = $script:BridgeStateVersion
-        pid = $PID; client = $(if ($b -and $b.reportRun) { 'report-run' } else { 'mcp' }); started = $st.started; updated = $now
+        pid = $PID; client = $(if ($b -and $b.clientMode) { [string]$b.clientMode } else { 'mcp' }); started = $st.started; updated = $now
         session = $st.session
         claude = $st.claude
         herdr = $st.herdr

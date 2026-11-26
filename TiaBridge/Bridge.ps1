@@ -14,7 +14,7 @@ function Initialize-BridgeContext([System.Collections.IDictionary]$Settings) {
         sessions = @{}                                      # .ap20 path (any case) -> session state (Rules.ps1)
         background = $null                                  # open background session (Tools\Background.ps1)
         tiaEnded = $null                                    # TIA ended (Set-TiaEnded): every TIA call refused until connect
-        reportRun = $false                                  # started by a report run of the TIA dashboard (TiaBridge.ps1 -ReportRun)
+        clientMode = 'mcp'                                  # who drives the bridge (TiaBridge.ps1 -ClientMode): mcp, report-run or vc-ui
         given = @{}                                         # project and repo as the last short result gave them (Results.ps1)
     }
 }
@@ -70,10 +70,33 @@ $script:BackgroundWriteTools = $script:BackgroundTools + $script:WriteTools + @(
 # The tools of a bridge a report run of the TIA dashboard starts (TiaAgentStatus\reportrun.py): it reads the project the
 # user has open and makes its change report; its connect makes no session archive (Tools\Session.ps1).
 $script:ReportRunTools = @('tia_status', 'connect', 'full_export', 'change_report')
+# The tools of a bridge a job of the VS Code extension starts (TiaAgentStatus\vcjob.py): it exports the project the user
+# has open into its repo, makes change reports and archives; no write tool. Its connect makes no session archive either,
+# its archive makes one when asked.
+$script:VcUiTools = @('tia_status', 'connect', 'list', 'full_export', 'export', 'change_report', 'archive')
+# client mode -> the tools it runs and the words of a refusal; mcp (an agent) runs every tool
+$script:ClientModeTools = @{
+    'report-run' = @{ tools = $script:ReportRunTools; who = 'a report run of the TIA dashboard' }
+    'vc-ui'      = @{ tools = $script:VcUiTools; who = 'a job of the VS Code extension (TiaBridge.ps1 -ClientMode vc-ui)' }
+}
 
-function Get-ReportRunToolRefusal([string]$Name) {
-    if (-not $script:Bridge.reportRun -or $script:ReportRunTools -contains $Name) { return $null }
-    "$Name is refused in a report run of the TIA dashboard: it runs $($script:ReportRunTools -join ', ') only."
+# The client mode of TiaBridge.ps1's parameters: -ReportRun is -ClientMode report-run; no mode is mcp. Throws on -ReportRun
+# with another mode.
+function Resolve-BridgeClientMode([string]$Mode, [switch]$ReportRun) {
+    if ($ReportRun -and $Mode -and $Mode -ne 'report-run') { throw "-ReportRun is -ClientMode report-run, not $Mode." }
+    if ($ReportRun) { return 'report-run' }
+    if ($Mode) { return $Mode }
+    'mcp'
+}
+
+# Whether the bridge runs for a program of this repo (a report run or a job of the VS Code extension), not an agent.
+function Test-BridgeJobClient { [bool]($script:Bridge -and $script:ClientModeTools.ContainsKey([string]$script:Bridge.clientMode)) }
+
+function Get-ClientModeToolRefusal([string]$Name) {
+    if (-not (Test-BridgeJobClient)) { return $null }
+    $mode = $script:ClientModeTools[[string]$script:Bridge.clientMode]
+    if ($mode.tools -contains $Name) { return $null }
+    "$Name is refused in $($mode.who): it runs $($mode.tools -join ', ') only."
 }
 
 # Tool arguments that carry a secret, passed in by a tool in a plain session (safety_login password; background_open
@@ -250,7 +273,7 @@ function Invoke-BridgeToolCall($Name, $Handler, $Arguments, [object[]]$Secrets) 
     $started = Get-Date
     if ($script:Bridge) { $script:Bridge.aliveProject = $null }   # each call asks TIA anew (Test-TiaAliveInCall)
     $script:CommittedFacts = $null
-    $refusal = Get-ReportRunToolRefusal $Name
+    $refusal = Get-ClientModeToolRefusal $Name
     if (-not $refusal) { $refusal = Get-BackgroundRefusal $Name $Arguments }
     if (-not $refusal) { $refusal = Get-ArchiveRefusal $Name }
     if (-not $refusal) { $refusal = Set-WriteUnderway $Name }

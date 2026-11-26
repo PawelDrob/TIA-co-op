@@ -65,6 +65,21 @@ Describe 'TIA''s window after an export: the export ran' {
         $note | Should Be $restored
     }
 
+    It 'in a job of the VS Code extension (vc-ui), minimizes as an agent''s bridge does: it goes by minimizeTiaForExport' {
+        Initialize-WindowSession
+        $script:Bridge.clientMode = 'vc-ui'
+        Enter-ExportWindow 100
+        $script:win.state | Should Be 'min'
+        $note = Exit-ExportWindow
+        ($script:win.shows -join ',') | Should Be '6,9'
+        $note | Should Be $restored
+        Initialize-WindowSession @{ minimizeTiaForExport = $false }
+        $script:Bridge.clientMode = 'vc-ui'
+        Enter-ExportWindow 100
+        Exit-ExportWindow | Should Be 'TIA left as it was: minimizeTiaForExport is false.'
+        $script:win.shows.Count | Should Be 0
+    }
+
     It 'exported all: a maximized window is maximized again after' {
         Initialize-WindowSession -State 'max'
         Enter-ExportWindow 100
@@ -241,15 +256,15 @@ Describe 'TIA''s window after an export: left as it was' {
     }
 
     It 'leaves the window as it is, and says why: <why>' -TestCases @(
-        @{ why = 'a report run'; count = 100; settings = @{}; reportRun = $true; windows = 1; says = 'TIA left as it was: report run of the TIA dashboard.' }
-        @{ why = 'the setting'; count = 100; settings = @{ minimizeTiaForExport = $false }; reportRun = $false; windows = 1; says = 'TIA left as it was: minimizeTiaForExport is false.' }
-        @{ why = 'few .s7dcl exports'; count = 19; settings = @{}; reportRun = $false; windows = 1; says = 'TIA left as it was: only 19 object(s) to export as .s7dcl.' }
-        @{ why = 'no main window'; count = 100; settings = @{}; reportRun = $false; windows = 0; says = 'TIA left as it was: 0 windows could be its main window.' }
-        @{ why = 'two main windows'; count = 100; settings = @{}; reportRun = $false; windows = 2; says = 'TIA left as it was: 2 windows could be its main window.' }
+        @{ why = 'a report run'; count = 100; settings = @{}; mode = 'report-run'; windows = 1; says = 'TIA left as it was: report run of the TIA dashboard.' }
+        @{ why = 'the setting'; count = 100; settings = @{ minimizeTiaForExport = $false }; mode = 'mcp'; windows = 1; says = 'TIA left as it was: minimizeTiaForExport is false.' }
+        @{ why = 'few .s7dcl exports'; count = 19; settings = @{}; mode = 'mcp'; windows = 1; says = 'TIA left as it was: only 19 object(s) to export as .s7dcl.' }
+        @{ why = 'no main window'; count = 100; settings = @{}; mode = 'mcp'; windows = 0; says = 'TIA left as it was: 0 windows could be its main window.' }
+        @{ why = 'two main windows'; count = 100; settings = @{}; mode = 'mcp'; windows = 2; says = 'TIA left as it was: 2 windows could be its main window.' }
     ) {
-        param($why, $count, $settings, $reportRun, $windows, $says)
+        param($why, $count, $settings, $mode, $windows, $says)
         Initialize-WindowSession $settings
-        $script:Bridge.reportRun = $reportRun
+        $script:Bridge.clientMode = $mode
         $script:windows = $windows
         Mock Get-TiaMainWindows { @([long]77, [long]78) | Select-Object -First $script:windows }
         Enter-ExportWindow $count; $note = Exit-ExportWindow

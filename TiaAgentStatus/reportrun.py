@@ -10,12 +10,18 @@ record's process runs and the record has not ended (TiaBridge\\Tools\\Session.ps
 
 Nothing is committed when the export did not hold the whole project: the repo goes back to its last commit, the logs of the
 run's calls kept, so a change no export reached is never in a report as no change.
+
+The jobs of the VS Code extension (vcjob.py) run on the same core: a Job says what a run does once connected. They share
+the hold, the record and its folder, so a report run and a job keep off each other as they keep off an agent's bridge.
 """
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
+import threading
+import time
 
 try:
     import msvcrt
@@ -39,11 +45,19 @@ LOGS = 'logs'               # the bridge's logs of its calls: set aside in git c
 NAMED = 5                   # files not committed named in a refusal
 FAILED_NAMED = 3            # objects that did not export named in a failure
 CLIENT = 'report-run'       # the client of a report run's bridge in its state file (TiaBridge\State.ps1)
+VC_CLIENT = 'vc-ui'         # the client of the bridge of a job of the VS Code extension (vcjob.py)
+JOB_CLIENTS = (CLIENT, VC_CLIENT)     # the bridges a program of this repo starts, not an agent
 BRIDGE_ON_IT = 'Not now: a bridge is connected to this TIA.'
 PUT_BACK = 'Nothing was committed; the repo is as it was.'
+# A progress line of the bridge's stderr (TiaBridge\Mcp.ps1, Write-BridgeProgress): its JSON on one line, ASCII only.
+PROGRESS_LINE = re.compile(r'^\[tiabridge [0-9:]+\] progress (\{.*\})\s*$')
+PROGRESS_EVERY = 0.5        # seconds: the record takes an object's progress at most this often; a part's at once
 
 
-def going(project):
+def going(project, job=None):
+    """The words for a run of project that is going on; job, its record's: a job of the VS Code extension."""
+    if job and job != CLIENT:
+        return f'Not now: the VS Code job {job} of {project} is going on.'
     return f'Not now: a report run of {project} is going on.'
 
 
@@ -117,21 +131,86 @@ def now_text():
     return datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
 
 
-class Record:
-    """The record of this run, written whole each time (temp file and rename: a reader never sees half of it)."""
+def parse_progress(line):
+    """The event of a progress line of the bridge's stderr, None for any other line."""
+    m = PROGRESS_LINE.match(line)
+    if not m:
+        return None
+    try:
+        e = json.loads(m.group(1))
+    except ValueError:
+        return None
+    return e if isinstance(e, dict) and isinstance(e.get('event'), str) else None
 
-    def __init__(self, root, folder, **fields):
+
+def fold_progress(view, e):
+    """The live progress of a run after event e: the part that runs (part, device, since), its objects (n of of, the
+    kind and name of the last, skipped and failed so far), parts how many parts have ended, last the part that ended
+    last (part, device, state, exported, count, failed, ms), step the background step that runs. view is not changed."""
+    v = dict(view or {})
+    v.setdefault('parts', 0)
+    kind = e.get('event')
+    if kind == 'part' and e.get('state') == 'start':
+        for k in ('device', 'n', 'of', 'kind', 'name'):
+            v.pop(k, None)
+        v.update(part=e.get('part'), since=now_text(), skipped=0, failed=0)
+        if e.get('device'):
+            v['device'] = e['device']
+    elif kind == 'part':
+        v['parts'] += 1
+        v['last'] = {k: e[k] for k in ('part', 'device', 'state', 'exported', 'count', 'failed', 'ms') if k in e}
+        for k in ('part', 'device', 'since', 'n', 'of', 'kind', 'name', 'skipped', 'failed'):
+            v.pop(k, None)
+    elif kind == 'object':
+        v.update({k: e[k] for k in ('n', 'of', 'kind', 'name') if k in e})
+        if e.get('skipped'):
+            v['skipped'] = v.get('skipped', 0) + 1
+        if e.get('ok') is False:
+            v['failed'] = v.get('failed', 0) + 1
+    elif kind == 'step':
+        if e.get('state') == 'start':
+            v['step'] = e.get('step')
+        else:
+            v.pop('step', None)
+    else:
+        return v
+    v['updated'] = now_text()
+    return v
+
+
+class Record:
+    """The record of this run, written whole each time (temp file and rename: a reader never sees half of it). stream,
+    when given, gets each change as a JSON-able dict as it happens: a step, a progress event."""
+
+    def __init__(self, root, folder, stream=None, **fields):
         self.path = record_path(root, folder)
+        self.stream = stream
+        self.lock = threading.Lock()      # the bridge's progress comes from the thread that reads its stderr
+        self.written = 0.0
         self.data = {'v': 1, 'started': now_text(), 'ended': None, 'step': 'checks', 'outcome': None, 'text': '', **fields}
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         self.write()
 
     def write(self, **fields):
-        self.data.update(fields)
-        tmp = self.path + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(self.data, f, indent=1)
-        os.replace(tmp, self.path)
+        with self.lock:
+            self.data.update(fields)
+            tmp = self.path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(self.data, f, indent=1)
+            os.replace(tmp, self.path)
+            self.written = time.monotonic()
+        if self.stream and 'step' in fields:
+            self.stream({'type': 'step', 'step': fields['step']})
+
+    def progress(self, e):
+        """A progress event of the bridge: in the record as progress, an object's at most every PROGRESS_EVERY seconds."""
+        with self.lock:
+            self.data['progress'] = view = fold_progress(self.data.get('progress'), e)
+            due = e.get('event') != 'object' or time.monotonic() - self.written >= PROGRESS_EVERY
+        if due:
+            self.write()
+        if self.stream:
+            self.stream({'type': 'progress', 'event': e, 'progress': view})
 
 
 class Stop(Exception):
@@ -156,12 +235,13 @@ def uncommitted(repo):
     return sorted(e[3:] for e in out.split('\0') if len(e) > 3)
 
 
-def undo_bookkeeping(repo):
-    """What connect wrote of its own in a clean repo, its time in tiabridge.json among it, back as committed. .gitignore
-    stays, and the logs connect took out of git's index: lines connect adds there keep the bridge's own files out of git.
-    A line added is a change the run commits, also when TIA holds no change."""
+def undo_bookkeeping(repo, keep=()):
+    """What connect wrote of its own in the repo, its time in tiabridge.json among it, back as committed; keep, the files
+    not committed before connect, stay as they are. .gitignore stays, and the logs connect took out of git's index: lines
+    connect adds there keep the bridge's own files out of git. A line added is a change the run commits, also when TIA
+    holds no change."""
     changed = git(repo, 'diff', '--name-only', '-z', 'HEAD', '--', '.', f':(exclude){LOGS}', ':(exclude).gitignore').stdout
-    paths = [p for p in changed.split('\0') if p]
+    paths = [p for p in changed.split('\0') if p and p not in keep]
     if paths:
         git(repo, 'checkout', '-q', 'HEAD', '--', *paths)
 
@@ -197,25 +277,42 @@ def full_result(repo, r):
     return r
 
 
-def export_problem(r):
-    """Why an export does not hold the whole project as TIA has it, or '': then it may be committed."""
+def export_stop(r):
+    """Why an export ended before it ran through, in its words, or '': it stopped, failed or was refused."""
     if not isinstance(r, dict):
         return 'no answer'
     if r.get('stopped') or r.get('error') or r.get('refused'):
         return reason(r)
+    return ''
+
+
+def export_warnings(r):
+    """What a full_export that ran through left out of the project as TIA has it: each a sentence without its full stop."""
+    out = []
     failed = [f for f in r.get('failed') or [] if isinstance(f, str)]
     if failed:
         more = f' (+{len(failed) - FAILED_NAMED} more)' if len(failed) > FAILED_NAMED else ''
         n = len(failed)
-        return f"{n} object{'s' if n != 1 else ''} did not export: {'; '.join(failed[:FAILED_NAMED])}{more}"
+        out.append(f"{n} object{'s' if n != 1 else ''} did not export: {'; '.join(failed[:FAILED_NAMED])}{more}")
     if r.get('gitError'):
-        return r['gitError']
+        out.append(r['gitError'])
     if r.get('removeErrors'):
-        return 'files of objects no longer in TIA could not be removed: ' + '; '.join(map(str, r['removeErrors'][:FAILED_NAMED]))
+        out.append('files of objects no longer in TIA could not be removed: ' + '; '.join(map(str, r['removeErrors'][:FAILED_NAMED])))
     if r.get('keptRepos'):
-        return 'git repos stand in the export folders: ' + ', '.join(map(str, r['keptRepos']))
+        out.append('git repos stand in the export folders: ' + ', '.join(map(str, r['keptRepos'])))
     if r.get('keptUncommitted'):
-        return 'files not committed stand in the export folders: ' + ', '.join(map(str, r['keptUncommitted'][:NAMED]))
+        out.append('files not committed stand in the export folders: ' + ', '.join(map(str, r['keptUncommitted'][:NAMED])))
+    return out
+
+
+def export_problem(r):
+    """Why an export does not hold the whole project as TIA has it, or '': then it may be committed."""
+    stop = export_stop(r)
+    if stop:
+        return stop
+    warnings = export_warnings(r)
+    if warnings:
+        return warnings[0]
     if r.get('ok') is False:
         return reason(r)
     return ''
@@ -232,10 +329,10 @@ def bridge_on(root, repo, tia, procs, mine):
 
 
 def other_run(root, folder, procs, pid):
-    """The words for a report run but this one that runs, '' when none does."""
+    """The words for a report run or job but this one that runs, '' when none does."""
     for other, r in records(root).items():
         if other.casefold() != folder.casefold() and r.get('pid') != pid and is_running(r, procs):
-            return going(r.get('project') or other)
+            return going(r.get('project') or other, r.get('job'))
     return ''
 
 
@@ -250,36 +347,74 @@ def folder_of(repo):
     return os.path.basename(os.path.normpath(repo))
 
 
-def run(repo, root, start_bridge, procs, pid=None):
-    """One report run of the project of repo; how it ended is in its record. start_bridge: the bridge to call, started.
-    A run of the same repo that runs, or holds it (hold), keeps its record; a run of another is looked for once this
-    one's record stands, so two that start at once both refuse."""
+class Job:
+    """What a run does once its bridge is connected to the user's TIA, and its words. This one is the dashboard's report
+    run: export, commit, change report, in a repo with every file committed, put back when it cannot commit the whole
+    project. The jobs of the VS Code extension are in vcjob.py."""
+    name = CLIENT           # the record's job; the bridge's client mode is the report run's, else vc-ui
+    clean = True            # refuses a repo with files not committed, and puts it back after a failed connect, export or commit
+    title = 'TIA dashboard'     # the commit's subject starts so
+    again = 'press again'       # what the user does once a refusal's cause is gone
+    no_project = 'The button works on a project an agent has connected to.'
+
+    def work(self, bridge, rec, repo, unsaved):
+        """The job's calls after connect; it ends by raising Stop."""
+        rec.write(step='full_export')
+        problem = export_problem(full_result(repo, bridge.call('full_export', {})))
+        if problem:
+            raise Stop('failed', f'Failed at full_export: {problem.rstrip(".")}. {PUT_BACK}')
+        if not uncommitted(repo):
+            raise Stop('same', 'TIA holds what the last commit holds: nothing to report.')
+        rec.write(step='commit')
+        title = f"{self.title}: {rec.data['project']} as TIA holds it{', unsaved edits included' if unsaved else ''}"
+        git(repo, 'add', '-A')
+        git(repo, 'commit', '-q', '-m', title)
+        sha = git(repo, 'rev-parse', '--short', 'HEAD').stdout.strip()
+        rec.write(step='change_report', commit=sha)
+        r = bridge.call('change_report', {'rev2': sha, 'title': title})
+        if not r.get('ok'):
+            raise Stop('failed', f'Committed {sha}, but the change report failed: {reason(r)}')
+        page = str(r.get('page') or '').replace('\\', '/').rsplit('/', 1)[-1]
+        rec.write(page=page)
+        raise Stop('done', f"Done: TIA as it stood{', unsaved edits included' if unsaved else ''}. Committed {sha}.")
+
+
+REPORT_RUN = Job()
+
+
+def run(repo, root, start_bridge, procs, pid=None, job=REPORT_RUN, stream=None):
+    """One run of job (the dashboard's report run by default) on the project of repo; how it ended is in its record.
+    start_bridge(on_progress): the bridge to call, started, which passes each progress event of its stderr to
+    on_progress. stream: what gets each change of the record as it happens (Record). A run of the same repo that runs,
+    or holds it (hold), keeps its record; a run of another is looked for once this one's record stands, so two that
+    start at once both refuse."""
     folder = folder_of(repo)
     held = hold(root, folder)
     if not held:
-        return {'outcome': 'refused', 'text': going((read_record(root, folder) or {}).get('project') or folder)}
+        r = read_record(root, folder) or {}
+        return {'outcome': 'refused', 'text': going(r.get('project') or folder, r.get('job'))}
     try:
-        return run_held(repo, root, start_bridge, procs, pid)
+        return run_held(repo, root, start_bridge, procs, pid, job, stream)
     finally:
         held.close()
 
 
-def run_held(repo, root, start_bridge, procs, pid):
+def run_held(repo, root, start_bridge, procs, pid, job, stream):
     folder = folder_of(repo)
     pid = pid or os.getpid()
     mine = read_record(root, folder)
     if mine and mine.get('pid') != pid and is_running(mine, procs):
-        return {'outcome': 'refused', 'text': going(mine.get('project') or folder)}
+        return {'outcome': 'refused', 'text': going(mine.get('project') or folder, mine.get('job'))}
     try:
         with open(os.path.join(repo, 'tiabridge.json'), encoding='utf-8-sig') as f:
             path = json.load(f).get('projectPath')
     except (OSError, ValueError, AttributeError):
         path = None
-    rec = Record(root, folder, pid=pid, project=folder, repo=repo, projectPath=path, tia=None, bridge=None)
+    rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None)
     bridge = None
     try:
         if not isinstance(path, str) or not path:
-            raise Stop('refused', f'Not run: {folder} records no TIA project. The button works on a project an agent has connected to.')
+            raise Stop('refused', f'Not run: {folder} records no TIA project. {job.no_project}')
         rec.write(project=os.path.splitext(os.path.basename(path))[0])
         why = other_run(root, folder, procs, pid)
         if why:
@@ -287,19 +422,19 @@ def run_held(repo, root, start_bridge, procs, pid):
         if bridge_on(root, repo, None, procs, None):
             raise Stop('refused', BRIDGE_ON_IT)
         dirty = uncommitted(repo)
-        if dirty:
+        if dirty and job.clean:
             more = f' (+{len(dirty) - NAMED} more)' if len(dirty) > NAMED else ''
             raise Stop('refused', f"Not run: the repo has files not committed: {', '.join(dirty[:NAMED])}{more}. "
                                   'Commit or remove them first: the report would hold them.')
         rec.write(step='tia_status')
-        bridge = start_bridge()
+        bridge = start_bridge(rec.progress)
         rec.write(bridge=bridge.pid)
         r = bridge.call('tia_status', {})
         if not r.get('ok'):
             raise Stop('failed', f'Failed at tia_status: {reason(r)}')
         holding = [p for p in r.get('processes') or [] if isinstance(p, dict) and st.same_path(p.get('path'), path)]
         if not holding:
-            raise Stop('refused', f'Not now: {path} is not open in TIA. Open it in TIA, then press again.')
+            raise Stop('refused', f'Not now: {path} is not open in TIA. Open it in TIA, then {job.again}.')
         tia = holding[0]
         if tia.get('mode') == 'WithoutUserInterface':
             raise Stop('refused', f'Not now: {path} is open in a TIA without a window, a session of an agent.')
@@ -311,26 +446,11 @@ def run_held(repo, root, start_bridge, procs, pid):
         if not r.get('ok'):
             why = reason(r)
             raise Stop('refused', why) if why.startswith('Not now:') else Stop('failed', f'Failed at connect: {why}')
-        undo_bookkeeping(repo)
+        undo_bookkeeping(repo, dirty)
         unsaved = bool(r.get('unsavedChanges'))
-        rec.write(step='full_export', unsaved=unsaved)
-        problem = export_problem(full_result(repo, bridge.call('full_export', {})))
-        if problem:
-            raise Stop('failed', f'Failed at full_export: {problem.rstrip(".")}. {PUT_BACK}')
-        if not uncommitted(repo):
-            raise Stop('same', 'TIA holds what the last commit holds: nothing to report.')
-        rec.write(step='commit')
-        title = f"TIA dashboard: {rec.data['project']} as TIA holds it{', unsaved edits included' if unsaved else ''}"
-        git(repo, 'add', '-A')
-        git(repo, 'commit', '-q', '-m', title)
-        sha = git(repo, 'rev-parse', '--short', 'HEAD').stdout.strip()
-        rec.write(step='change_report', commit=sha)
-        r = bridge.call('change_report', {'rev2': sha, 'title': title})
-        if not r.get('ok'):
-            raise Stop('failed', f'Committed {sha}, but the change report failed: {reason(r)}')
-        page = str(r.get('page') or '').replace('\\', '/').rsplit('/', 1)[-1]
-        rec.write(page=page)
-        raise Stop('done', f"Done: TIA as it stood{', unsaved edits included' if unsaved else ''}. Committed {sha}.")
+        rec.write(unsaved=unsaved)
+        job.work(bridge, rec, repo, unsaved)
+        raise Stop('failed', f'{job.name} ended without an outcome')
     except Stop as s:
         outcome, text = s.outcome, s.text
     except st.SettingsUnreadable as e:     # no bridge was started
@@ -345,7 +465,7 @@ def run_held(repo, root, start_bridge, procs, pid):
                 pass
     # a connect, export or commit that did not end as a commit leaves nothing: the repo was clean but for logs\ before
     # connect, which writes to it (tiabridge.json, the docs it makes when missing) before it can still fail
-    if outcome == 'failed' and rec.data['step'] in ('connect', 'full_export', 'commit'):
+    if job.clean and outcome == 'failed' and rec.data['step'] in ('connect', 'full_export', 'commit'):
         try:
             put_back(repo)
             text = text if text.endswith(PUT_BACK) else f'{text} {PUT_BACK}'
@@ -356,26 +476,44 @@ def run_held(repo, root, start_bridge, procs, pid):
 
 
 class McpBridge:
-    """TiaBridge.ps1 -ReportRun as a process of this run, called over its standard input and output as an MCP client
-    does. Its stderr goes to <projectsRoot>\\_bridge\\report-runs\\<repo folder>.log."""
+    """TiaBridge.ps1 as a process of this run, in the report run's mode (-ReportRun) or another (mode: the arguments
+    that set it), called over its standard input and output as an MCP client does. Its stderr goes to
+    <projectsRoot>\\_bridge\\report-runs\\<repo folder>.log as it comes, and each progress line in it to on_progress."""
 
-    def __init__(self, root, folder, extra=(), settings=st.BRIDGE_SETTINGS):
+    def __init__(self, root, folder, extra=(), settings=st.BRIDGE_SETTINGS, on_progress=None, mode=('-ReportRun',),
+                 client='tia-dashboard-report-run'):
         passed = st.bridge_settings(settings)      # the bridge's settings, with this run's projects root under the
         passed[st.spelled(passed, 'projectsRoot')] = root      # name as they spell it: the bridge refuses a second spelling
         os.makedirs(runs_dir(root), exist_ok=True)
         copy = os.path.join(runs_dir(root), 'settings.json')
         with open(copy, 'w', encoding='utf-8') as f:
             json.dump(passed, f)
-        self.err = open(os.path.join(runs_dir(root), folder + '.log'), 'w', encoding='utf-8')
+        self.err = open(os.path.join(runs_dir(root), folder + '.log'), 'wb')
+        self.on_progress = on_progress
         env = git_env()
         self.p = subprocess.Popen([POWERSHELL, '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT,
-                                   '-ReportRun', '-SettingsPath', copy, *extra],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=env,
+                                   *mode, '-SettingsPath', copy, *extra],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                                   creationflags=watch.NO_WINDOW)
+        self.reader = threading.Thread(target=self.tee, daemon=True)
+        self.reader.start()
         self.pid, self.n = self.p.pid, 0
         self.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
-                                    'clientInfo': {'name': 'tia-dashboard-report-run', 'version': '1'}})
+                                    'clientInfo': {'name': client, 'version': '1'}})
         self.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+
+    def tee(self):
+        """The bridge's stderr into the log, line by line as it comes; a progress line to on_progress too. A callback
+        that fails costs the progress, never the log."""
+        for line in iter(self.p.stderr.readline, b''):
+            self.err.write(line)
+            self.err.flush()
+            e = parse_progress(line.decode('ascii', 'replace')) if self.on_progress else None
+            if e:
+                try:
+                    self.on_progress(e)
+                except Exception:
+                    pass
 
     def send(self, msg):
         self.p.stdin.write((json.dumps(msg) + '\n').encode('utf-8'))
@@ -403,7 +541,9 @@ class McpBridge:
         except subprocess.TimeoutExpired:
             self.p.kill()
         finally:
+            self.reader.join(10)
             self.p.stdout.close()
+            self.p.stderr.close()
             self.err.close()
 
 
@@ -415,7 +555,7 @@ def main(a):
         print(settings_unreadable(e), flush=True)
         return 1
     folder = folder_of(a.repo)
-    r = run(a.repo, root, lambda: McpBridge(root, folder), WinProcesses())
+    r = run(a.repo, root, lambda on_progress: McpBridge(root, folder, on_progress=on_progress), WinProcesses())
     print(r.get('text', ''), flush=True)
     return 0 if r.get('outcome') in ('done', 'same') else 1
 

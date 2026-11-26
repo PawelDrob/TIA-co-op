@@ -534,13 +534,13 @@ class Dashboard:
         (the run itself checks the TIA too, and an agent's bridge on it)."""
         for k, r in runs.items():
             if reportrun.is_running(r, self.procs) or self.just_started(k, r):
-                return reportrun.going(r.get('project') or k)
+                return reportrun.going(r.get('project') or k, r.get('job'))
         for k in self.starting:
             if self.just_started(k, None) and k not in runs:
                 return reportrun.going(k)
         for r in rows:
             s = r['state']
-            if not r.get('orphan') and s.get('client') != reportrun.CLIENT and st.same_path(s.get('repo'), path):
+            if not r.get('orphan') and s.get('client') not in reportrun.JOB_CLIENTS and st.same_path(s.get('repo'), path):
                 return reportrun.BRIDGE_ON_IT
         return ''
 
@@ -618,7 +618,7 @@ class Dashboard:
                 'time': statusline.elapsed(op.get('since'), now) if op and not r.get('orphan') else '',
                 'since': when_text(since, now) if since else '',
                 'note': '' if r.get('orphan') else self.agent_note(r), 'ended': bool(r.get('orphan')), 'tia': tia_words, 'gone': bool(tia and not info),
-                'run': s.get('client') == reportrun.CLIENT,
+                'run': s.get('client') in reportrun.JOB_CLIENTS,
                 'tia_project': project if project and project.casefold() != folder_of(s.get('repo')).casefold() else '',
                 'prompt': '' if state['what'].startswith(TIA_ASKS) else table.prompt_text(s.get('lastPrompt'))}
 

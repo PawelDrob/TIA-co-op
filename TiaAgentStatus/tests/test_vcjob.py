@@ -1,0 +1,348 @@
+"""The jobs of the VS Code extension on made-up project repos (real git), against a stand-in for the bridge they start,
+and once against TiaBridge.ps1 -ClientMode vc-ui with stand-ins for its tools: what each job leaves in the working tree,
+what its record says, how it keeps off a report run and an agent's bridge, and the bridge's progress lines in the
+record and on stdout."""
+import datetime
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+from TiaAgentStatus import reportrun as rr
+from TiaAgentStatus import state as st
+from TiaAgentStatus import vcjob
+from TiaAgentStatus.tests.fakes import FakeProcesses, state, tempdir, write
+from TiaAgentStatus.tests.test_reportrun import BRIDGE, PROJECT, RUNNER, TIA, FakeBridge, git, make_repo, put
+
+
+def progress_line(e):
+    """A progress line as the bridge writes it on stderr (TiaBridge\\Mcp.ps1, Write-BridgeProgress)."""
+    return f'[tiabridge 12:00:01] progress {json.dumps(e, separators=(",", ":"))}'
+
+
+class VcFakeBridge(FakeBridge):
+    """The bridge in its vc-ui mode as a job talks to it: also export and archive, and progress lines on its stderr."""
+
+    def __init__(self, repo, on_progress, progress=(), selective=None, archive=None, **more):
+        super().__init__(repo, **more)
+        self.on_progress, self.progress = on_progress, progress
+        self.selective = selective or (lambda args: put(repo, 'plc/blocks/Pump.s7dcl', 'pump') or
+                                       {'ok': True, 'kind': args['kind'], 'items': [{'name': 'Pump', 'ok': True}]})
+        self.archive = archive or {'ok': True, 'file': 'archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20'}
+
+    def call(self, name, args):
+        if name in ('full_export', 'export'):
+            for e in self.progress:     # as the bridge's reader thread passes them on, during the call
+                self.on_progress(rr.parse_progress(progress_line(e)))
+        if name == 'export':
+            self.calls.append((name, args))
+            return self.selective(args)
+        if name == 'archive':
+            self.calls.append((name, args))
+            return self.archive
+        return super().call(name, args)
+
+
+class Jobs(unittest.TestCase):
+    def setUp(self):
+        self.root = tempdir(self)
+        self.repo = make_repo(self.root)
+        self.procs = FakeProcesses().add(RUNNER, 1, 'python.exe').add(BRIDGE, RUNNER, 'powershell.exe').add(TIA, 1, 'Siemens.Automation.Portal.exe')
+        self.bridge, self.stream = None, []
+
+    def run_job(self, job, **bridge):
+        def start(on_progress):
+            self.bridge = VcFakeBridge(self.repo, on_progress, **bridge)
+            return self.bridge
+        rr.run(self.repo, self.root, start, self.procs, pid=RUNNER, job=job, stream=self.stream.append)
+        return rr.read_record(self.root, 'zzLine')
+
+    def head(self):
+        return git(self.repo, 'log', '-1', '--format=%h %s')
+
+    def names(self):
+        return [c[0] for c in self.bridge.calls]
+
+    def test_full_export_lands_in_a_dirty_working_tree_and_commits_nothing(self):
+        put(self.repo, 'docs/notes.md', 'mine')
+        put(self.repo, 'plc/blocks/Main.s7dcl', 'edited by hand')
+        before = self.head()
+        r = self.run_job(vcjob.FullExport(), export=lambda: put(self.repo, 'plc/blocks/Main.s7dcl', 'new') or {'ok': True, 'exported': 1})
+        self.assertEqual(r['outcome'], 'done')
+        self.assertEqual(r['job'], 'full-export')
+        self.assertEqual(r['text'], 'Exported into the working tree: 2 files differ from the last commit.')
+        self.assertEqual(r['warnings'], [])
+        self.assertEqual(r['export'], {'exported': 1})
+        self.assertEqual(self.names(), ['tia_status', 'connect', 'full_export'])
+        self.assertEqual(self.bridge.calls[2][1], {})
+        self.assertEqual(self.head(), before)
+        self.assertEqual(rr.uncommitted(self.repo), ['docs/notes.md', 'plc/blocks/Main.s7dcl'])
+        with open(os.path.join(self.repo, 'docs', 'notes.md')) as f:
+            self.assertEqual(f.read(), 'mine')
+        self.assertTrue(self.bridge.closed)
+
+    def test_full_export_puts_back_what_connect_writes_of_its_own_and_keeps_what_was_not_committed(self):
+        put(self.repo, '.gitignore', 'changes/reports/\nmine/\n')      # the user's edit, not committed, of a file connect also writes
+        self.run_job(vcjob.FullExport(), export=lambda: {'ok': True})
+        self.assertEqual(rr.uncommitted(self.repo), ['.gitignore'])     # tiabridge.json back as committed
+        with open(os.path.join(self.repo, '.gitignore')) as f:
+            self.assertIn('mine/', f.read())
+
+    def test_full_export_with_full_passes_full(self):
+        self.run_job(vcjob.FullExport(full=True))
+        self.assertEqual(self.bridge.calls[2], ('full_export', {'full': True}))
+
+    def test_full_export_that_left_objects_out_or_kept_files_ends_with_warnings_and_keeps_the_export(self):
+        def export():
+            put(self.repo, 'plc/blocks/Main.s7dcl', 'new')
+            return {'ok': False, 'exported': 1, 'failedCount': 1, 'keptCount': 1,
+                    'failed': ['blocks@PLC_1: Pumps/Pump_1: Inconsistent blocks cannot be exported.'],
+                    'keptUncommitted': ['plc/blocks/Old.s7dcl']}
+        before = self.head()
+        r = self.run_job(vcjob.FullExport(), export=export)
+        self.assertEqual(r['outcome'], 'warnings')
+        self.assertEqual(r['text'], 'Exported into the working tree: 1 file differs from the last commit, with warnings: '
+                                    '1 object did not export: blocks@PLC_1: Pumps/Pump_1: Inconsistent blocks cannot be exported; '
+                                    'files not committed stand in the export folders: plc/blocks/Old.s7dcl.')
+        self.assertEqual(r['failed'], ['blocks@PLC_1: Pumps/Pump_1: Inconsistent blocks cannot be exported.'])
+        self.assertEqual(r['keptUncommitted'], ['plc/blocks/Old.s7dcl'])
+        self.assertEqual(len(r['warnings']), 2)
+        self.assertEqual(self.head(), before)
+        self.assertEqual(git(self.repo, 'diff', '--name-only'), 'plc/blocks/Main.s7dcl')
+
+    def test_full_export_that_stopped_fails_and_leaves_what_it_exported(self):
+        def export():
+            put(self.repo, 'plc/blocks/Main.s7dcl', 'half')
+            return {'ok': False, 'tiaEnded': True, 'stopped': 'The export stopped at part blocks, and no folder was mirrored.'}
+        r = self.run_job(vcjob.FullExport(), export=export)
+        self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at full_export: The export stopped at part blocks, and no '
+                                                                'folder was mirrored. What it exported before stays in the working tree.'))
+        self.assertEqual(rr.uncommitted(self.repo), ['plc/blocks/Main.s7dcl'])
+
+    def test_snapshot_report_keeps_the_report_runs_rules(self):
+        r = self.run_job(vcjob.Snapshot())
+        sha, subject = self.head().split(' ', 1)
+        self.assertEqual((r['outcome'], r['job'], r['commit']), ('done', 'snapshot-report', sha))
+        self.assertEqual(subject, 'TIA snapshot: zzLine as TIA holds it')
+        self.assertEqual(self.names(), ['tia_status', 'connect', 'full_export', 'change_report'])
+        self.assertEqual(self.bridge.calls[3][1], {'rev2': sha, 'title': 'TIA snapshot: zzLine as TIA holds it'})
+
+    def test_snapshot_report_refuses_a_dirty_tree_and_puts_a_failed_export_back(self):
+        put(self.repo, 'docs/notes.md', 'mine')
+        r = self.run_job(vcjob.Snapshot())
+        self.assertEqual(r['outcome'], 'refused')
+        self.assertTrue(r['text'].startswith('Not run: the repo has files not committed: docs/notes.md.'), r['text'])
+        self.assertEqual(self.bridge, None)
+        os.remove(os.path.join(self.repo, 'docs', 'notes.md'))
+        before = self.head()
+        r = self.run_job(vcjob.Snapshot(), export=lambda: put(self.repo, 'plc/blocks/Main.s7dcl', 'new') or {'ok': False, 'failed': ['blocks@PLC_1: A: x']})
+        self.assertEqual(r['outcome'], 'failed')
+        self.assertTrue(r['text'].endswith(rr.PUT_BACK), r['text'])
+        self.assertEqual(self.head(), before)
+        self.assertEqual(rr.uncommitted(self.repo), [])
+
+    def test_selective_export_exports_the_objects_named_into_the_working_tree(self):
+        put(self.repo, 'docs/notes.md', 'mine')
+        r = self.run_job(vcjob.SelectiveExport('block', ['Pump', 'Valve*']))
+        self.assertEqual(self.bridge.calls[2], ('export', {'kind': 'block', 'names': ['Pump', 'Valve*']}))
+        self.assertEqual((r['outcome'], r['text']), ('done', 'Exported 1 block object into the working tree.'))
+        self.assertEqual(rr.uncommitted(self.repo), ['docs/notes.md', 'plc/blocks/Pump.s7dcl'])
+
+    def test_selective_export_names_the_objects_that_did_not_export(self):
+        items = [{'name': 'Pump', 'ok': True}, {'name': 'Valve*', 'ok': False, 'error': {'type': 'TiaBridge.NotFound', 'message': "No block matches 'Valve*'."}}]
+        r = self.run_job(vcjob.SelectiveExport('block', ['Pump', 'Valve*']), selective=lambda a: {'ok': False, 'items': items})
+        self.assertEqual(r['outcome'], 'warnings')
+        self.assertEqual(r['text'], "Exported 1 block object into the working tree, with warnings: Valve* did not export: "
+                                    "TiaBridge.NotFound: No block matches 'Valve*'.")
+        self.assertEqual(r['failed'], ["Valve*: TiaBridge.NotFound: No block matches 'Valve*'."])
+
+    def test_selective_export_refused_fails(self):
+        r = self.run_job(vcjob.SelectiveExport('nothing', ['*']), selective=lambda a: {'ok': False, 'refused': 'Kind nothing cannot be exported.'})
+        self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at export: Kind nothing cannot be exported.'))
+
+    def test_archive_makes_the_archive_with_its_reason(self):
+        r = self.run_job(vcjob.Archive('before release'))
+        self.assertEqual(self.bridge.calls[2], ('archive', {'reason': 'before release'}))
+        self.assertEqual(r['outcome'], 'done')
+        self.assertEqual(r['archive'], 'archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20')
+        self.assertEqual(r['text'], 'Archived: archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20.')
+        self.assertEqual(vcjob.Archive(None).reason, 'vs-code')
+
+    def test_archive_that_tia_refuses_fails_in_its_words(self):
+        r = self.run_job(vcjob.Archive(), archive={'ok': False, 'error': {'type': 'TiaBridge.Refused', 'message': 'The project has unsaved changes.'}})
+        self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at archive: TiaBridge.Refused: The project has unsaved changes.'))
+
+    def test_a_job_refuses_a_project_not_open_in_tia_in_its_own_words(self):
+        r = self.run_job(vcjob.FullExport(), processes=[])
+        self.assertEqual(r['text'], f'Not now: {PROJECT} is not open in TIA. Open it in TIA, then run the job again.')
+        self.assertEqual(self.names(), ['tia_status'])
+
+    def test_a_job_refuses_a_tia_or_repo_a_bridge_is_connected_to_before_connect(self):
+        self.procs.add(4100, 4000, 'powershell.exe')
+        write(st.sessions_dir(self.root), state(4100, 4000, tia=TIA))
+        r = self.run_job(vcjob.FullExport())
+        self.assertEqual((r['outcome'], r['text']), ('refused', rr.BRIDGE_ON_IT))
+        self.assertNotIn('connect', self.names())
+
+    def test_a_job_and_a_report_run_keep_off_each_other(self):
+        other = make_repo(self.root, 'zzOther', r'C:\P\zzOther\zzOther.ap20')
+        self.procs.add(6000, 1, 'python.exe')
+        rr.Record(self.root, 'zzOther', pid=6000, job='report-run', project='zzOther', repo=other)
+        r = self.run_job(vcjob.FullExport())
+        self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: a report run of zzOther is going on.'))
+        rr.Record(self.root, 'zzOther', pid=6000, job='full-export', project='zzOther', repo=other)
+        r = rr.run(self.repo, self.root, lambda _: FakeBridge(self.repo), self.procs, pid=RUNNER)
+        self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: the VS Code job full-export of zzOther is going on.'))
+        self.assertEqual(rr.read_record(self.root, 'zzOther')['pid'], 6000)
+
+    def test_the_bridges_progress_is_in_the_record_and_the_stream(self):
+        events = [{'event': 'part', 'part': 'blocks', 'device': 'PLC_1', 'state': 'start'},
+                  {'event': 'object', 'part': 'blocks', 'device': 'PLC_1', 'kind': 'block', 'n': 1, 'of': 3, 'name': 'Main', 'ok': True, 'skipped': True},
+                  {'event': 'object', 'part': 'blocks', 'device': 'PLC_1', 'kind': 'block', 'n': 2, 'of': 3, 'name': 'Pump', 'ok': False},
+                  {'event': 'part', 'part': 'blocks', 'device': 'PLC_1', 'state': 'done', 'exported': 1, 'count': 3, 'failed': 1, 'ms': 900},
+                  {'event': 'part', 'part': 'tags', 'device': 'PLC_1', 'state': 'start'}]
+        r = self.run_job(vcjob.FullExport(), progress=events)
+        p = r['progress']
+        self.assertEqual((p['part'], p['device'], p['parts'], p['skipped'], p['failed']), ('tags', 'PLC_1', 1, 0, 0))
+        self.assertEqual(p['last'], {'part': 'blocks', 'device': 'PLC_1', 'state': 'done', 'exported': 1, 'count': 3, 'failed': 1, 'ms': 900})
+        lines = [m for m in self.stream if m['type'] == 'progress']
+        self.assertEqual([m['event'] for m in lines], events)
+        self.assertEqual({k: lines[2]['progress'][k] for k in ('part', 'n', 'of', 'name', 'skipped', 'failed')},
+                         {'part': 'blocks', 'n': 2, 'of': 3, 'name': 'Pump', 'skipped': 1, 'failed': 1})
+        self.assertEqual([m['step'] for m in self.stream if m['type'] == 'step'], ['tia_status', 'connect', 'full_export'])
+        self.assertEqual(json.loads(json.dumps(self.stream)), self.stream)
+
+
+class Progress(unittest.TestCase):
+    def test_a_progress_line_reads_as_its_event_and_any_other_line_as_none(self):
+        self.assertEqual(rr.parse_progress('[tiabridge 09:15:02] progress {"event":"object","n":3,"of":10,"name":"Pump\\u00e4"}\r\n'),
+                         {'event': 'object', 'n': 3, 'of': 10, 'name': 'Pump\u00e4'})
+        for line in ('[tiabridge 09:15:02] full_export blocks @ PLC_1 ...', '[tiabridge 09:15:02] progress {not json}',
+                     '[tiabridge 09:15:02] progress [1]', '[tiabridge 09:15:02] progress {"n":1}', 'progress {"event":"x"}'):
+            self.assertIsNone(rr.parse_progress(line), line)
+
+    def test_a_step_of_a_background_session_comes_and_goes(self):
+        v = rr.fold_progress(None, {'event': 'step', 'step': 'open', 'state': 'start'})
+        self.assertEqual(v['step'], 'open')
+        self.assertNotIn('step', rr.fold_progress(v, {'event': 'step', 'step': 'open', 'state': 'done'}))
+        self.assertEqual(rr.fold_progress(v, {'event': 'tia', 'pid': 1}), v)
+
+    def test_a_record_writes_an_objects_progress_at_most_every_half_second_and_a_parts_at_once(self):
+        root = tempdir(self)
+        rec = rr.Record(root, 'zzLine', pid=1)
+        rec.progress({'event': 'object', 'n': 1, 'of': 2})
+        self.assertNotIn('progress', rr.read_record(root, 'zzLine'))
+        rec.progress({'event': 'part', 'part': 'blocks', 'state': 'start'})
+        self.assertEqual(rr.read_record(root, 'zzLine')['progress']['part'], 'blocks')
+
+
+class ChangeReport(unittest.TestCase):
+    def setUp(self):
+        self.root = tempdir(self)
+        self.repo = make_repo(self.root)
+        put(self.repo, 'plc/blocks/Main.s7dcl', 'new')
+        git(self.repo, 'commit', '-q', '-am', 'second')
+        self.args = []
+
+    def report(self, args):
+        self.args.append(args)
+        page = args[args.index('-o') + 1]
+        os.makedirs(os.path.dirname(page), exist_ok=True)
+        with open(page, 'w') as f:
+            f.write('page')
+        return {'page': page, 'before': 'b', 'after': 'a', 'blocks': [{'name': 'Main', 'change': 'changed'}]}
+
+    def sha(self, rev):
+        return git(self.repo, 'rev-parse', '--short', rev)
+
+    def test_of_a_commit_and_the_one_before_by_default_named_as_the_bridges(self):
+        r = vcjob.change_report(self.repo, report=self.report)
+        date = git(self.repo, 'log', '-1', '--format=%cs')
+        self.assertEqual(r['outcome'], 'done')
+        self.assertEqual(r['page'], os.path.join('changes', 'reports', f"{date}_{self.sha('HEAD')}.html"))
+        self.assertEqual(self.args[0][:4], ['--git', self.repo, self.sha('HEAD~1'), self.sha('HEAD')])
+        self.assertEqual(r['blocks'], [{'name': 'Main', 'change': 'changed'}])
+        self.assertTrue(os.path.exists(os.path.join(self.repo, r['page'])))
+        self.assertEqual(rr.uncommitted(self.repo), [])      # the page is ignored, as connect leaves the repo
+
+    def test_of_two_commits_given_with_a_title(self):
+        r = vcjob.change_report(self.repo, 'HEAD~1', 'HEAD', 'Pumps', report=self.report)
+        self.assertTrue(r['page'].endswith(f"_{self.sha('HEAD~1')}-{self.sha('HEAD')}.html"), r['page'])
+        self.assertEqual(self.args[0][-2:], ['--title', 'Pumps'])
+
+    def test_of_the_working_tree_gives_the_report_no_second_revision(self):
+        put(self.repo, 'plc/blocks/Main.s7dcl', 'edited')
+        r = vcjob.change_report(self.repo, working_tree=True, report=self.report)
+        self.assertEqual(r['page'], os.path.join('changes', 'reports', f"{datetime.date.today().isoformat()}_{self.sha('HEAD')}-working-tree.html"))
+        self.assertEqual(self.args[0][:4], ['--git', self.repo, self.sha('HEAD'), '-o'])
+        self.assertEqual(r['after'], 'working tree')
+
+    def test_refuses_what_names_no_commit_and_a_repo_of_one_commit(self):
+        self.assertEqual(vcjob.change_report(self.repo, rev2='nothing', report=self.report),
+                         {'outcome': 'refused', 'text': f"No commit 'nothing' in the project repo {self.repo}."})
+        one = make_repo(self.root, 'zzOne')
+        r = vcjob.change_report(one, report=self.report)
+        self.assertEqual(r['outcome'], 'refused')
+        self.assertTrue(r['text'].startswith('The project repo has only one commit (HEAD)'), r['text'])
+        self.assertEqual(vcjob.change_report(self.repo, rev2='HEAD', working_tree=True, report=self.report)['outcome'], 'refused')
+        self.assertEqual(self.args, [])
+
+    def test_a_report_that_fails_says_so(self):
+        def fails(args):
+            raise RuntimeError('python -m TiaChangeReports exited with 1: no')
+        self.assertEqual(vcjob.change_report(self.repo, report=fails),
+                         {'outcome': 'failed', 'text': 'Failed at change_report: python -m TiaChangeReports exited with 1: no.'})
+
+    def test_the_command_runs_the_report_and_prints_its_result_as_a_json_line(self):
+        """TiaChangeReports itself, on two commits of a file it does not read: a page that names it."""
+        p = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job', 'change-report', '--repo', self.repo,
+                            '--jsonl'], cwd=rr.TOOLS, capture_output=True, text=True, encoding='utf-8', env=rr.git_env(), timeout=300)
+        lines = [json.loads(line) for line in p.stdout.splitlines()]
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual((lines[-1]['type'], lines[-1]['outcome']), ('result', 'done'))
+        self.assertTrue(os.path.exists(os.path.join(self.repo, lines[-1]['page'])))
+
+
+class RealBridge(unittest.TestCase):
+    """TiaBridge.ps1 -ClientMode vc-ui (stand-ins for its tools, no TIA) as a job starts and calls it."""
+
+    def test_a_job_talks_to_the_bridge_in_its_vc_ui_mode_and_reads_its_progress(self):
+        root = tempdir(self)
+        repo = make_repo(root)
+        tools = os.path.join(root, 'tools.ps1')
+        with open(tools, 'w', encoding='utf-8') as f:
+            f.write(STAND_INS)
+        r = rr.run(repo, root, vcjob.start_bridge(root, 'zzLine', ('-NoTools', '-ToolScript', tools)), FakeProcesses(), job=vcjob.FullExport())
+        self.assertEqual(r['outcome'], 'failed')
+        # import is no tool of a job: the bridge refuses it before its handler would write the file
+        self.assertEqual(r['text'], 'Failed at full_export: import is refused in a job of the VS Code extension (TiaBridge.ps1 '
+                                    '-ClientMode vc-ui): it runs tia_status, connect, list, full_export, export, change_report, '
+                                    'archive only. What it exported before stays in the working tree.')
+        self.assertFalse(os.path.exists(os.path.join(root, 'imported')))
+        self.assertEqual(r['progress']['last'], {'part': 'blocks', 'device': 'PLC_1', 'state': 'done', 'exported': 1, 'count': 1, 'failed': 0, 'ms': 5})
+        with open(os.path.join(rr.runs_dir(root), 'zzLine.log'), encoding='utf-8') as f:
+            log = f.read()
+        self.assertIn('progress {"event":"part","part":"blocks","device":"PLC_1","state":"start"}', log)
+
+
+# Stand-ins for the bridge's tools: tia_status names the project open, connect binds it in vc-ui mode only, and
+# full_export writes its progress lines, then calls import through the bridge's own dispatch, which a job refuses.
+STAND_INS = r"""
+Register-McpTool -Name 'tia_status' -Description 'x' -Schema @{ type = 'object' } -Handler {
+    param($a) @{ ok = $true; processes = @(@{ processId = 7000; path = 'C:\P\zzLine\zzLine.ap20'; mode = 'WithUserInterface' }) } }
+Register-McpTool -Name 'connect' -Description 'x' -Schema @{ type = 'object' } -Handler {
+    param($a) @{ ok = ($script:Bridge.clientMode -eq 'vc-ui') } }
+Register-McpTool -Name 'import' -Description 'x' -Schema @{ type = 'object' } -Handler {
+    param($a) Set-Content (Join-Path $script:Bridge.settings.projectsRoot 'imported') 'x'; @{ ok = $true } }
+Register-McpTool -Name 'full_export' -Description 'x' -Schema @{ type = 'object' } -Handler {
+    param($a)
+    Write-BridgeProgress ([ordered]@{ event = 'part'; part = 'blocks'; device = 'PLC_1'; state = 'start' })
+    Write-BridgeProgress ([ordered]@{ event = 'object'; part = 'blocks'; device = 'PLC_1'; kind = 'block'; n = 1; of = 1; name = 'Main'; ok = $true })
+    Write-BridgeProgress ([ordered]@{ event = 'part'; part = 'blocks'; device = 'PLC_1'; state = 'done'; exported = 1; count = 1; failed = 0; ms = 5 })
+    (Invoke-BridgeTool 'import' $script:McpTools['import'].handler $a).result }
+"""
+
+
+if __name__ == '__main__':
+    unittest.main()

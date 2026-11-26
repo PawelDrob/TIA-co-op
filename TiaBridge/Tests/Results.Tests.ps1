@@ -343,7 +343,7 @@ Describe 'The short result of a tool' {
         (Get-ShortResult 'background_open' ([ordered]@{ ok = $false; step = 'open'; error = @{ type = 'T'; message = 'm' } }) @{}).step | Should Be 'open'
     }
 
-    It 'gives a program of this repo, and a report run, the whole result' {
+    It 'gives a program of this repo, a report run and a job of the VS Code extension the whole result' {
         $script:TestResult = [ordered]@{ ok = $true; parts = @('a: 0/0, 0 s'); failed = @(); limits = @('x'); details = @((New-TestPartRecord 'a' 0)) }
         $script:McpClientName = 'TiaArchiveCompare'
         $a = (Invoke-Short 'full_export').text | ConvertFrom-Json
@@ -351,9 +351,11 @@ Describe 'The short result of a tool' {
         $a.limits | Should Be 'x'
         $a.project | Should Be 'P1'
         $script:McpClientName = 'claude-code'
-        $script:Bridge.reportRun = $true
-        @(((Invoke-Short 'full_export').text | ConvertFrom-Json).details).Count | Should Be 1
-        $script:Bridge.reportRun = $false
+        foreach ($mode in 'report-run', 'vc-ui') {
+            $script:Bridge.clientMode = $mode
+            @(((Invoke-Short 'full_export').text | ConvertFrom-Json).details).Count | Should Be 1
+        }
+        $script:Bridge.clientMode = 'mcp'
         ((Invoke-Short 'full_export').text | ConvertFrom-Json).PSObject.Properties['details'] | Should BeNullOrEmpty
     }
 

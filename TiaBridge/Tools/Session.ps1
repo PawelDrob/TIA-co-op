@@ -168,8 +168,8 @@ function Invoke-ConnectTool($a) {
     elseif ($dropped.Count) {
         $r.droppedWrites = "No longer counted for save, since the project has no such device any more (renamed or deleted in TIA) and no compile could clear them: $($dropped -join ', '). If the device was renamed, compile it under its new name before save."
     }
-    # a report run reads and writes nothing to TIA: no archive to return to
-    if (-not ($s.archived -or $s.archiveSkipped -or $script:Bridge.reportRun)) {
+    # a report run or a job of the VS Code extension writes nothing to TIA: no archive to return to
+    if (-not ($s.archived -or $s.archiveSkipped -or (Test-BridgeJobClient))) {
         try { $r.archive = Invoke-ProjectArchive 'session' }
         catch {
             Set-SessionArchiveFailure $r $_ $(if ($s.unreadable) { 'The session archive failed, and writes are refused by the session record: session.recordUnreadable says what ends that.' }
@@ -181,10 +181,11 @@ function Invoke-ConnectTool($a) {
 }
 
 # Why an agent's bridge may not attach to TIA process Tia for the repo at Repo, or $null: a report run of the TIA dashboard
-# (TiaAgentStatus\reportrun.py) is on that TIA or that repo, as its record in <projectsRoot>\_bridge\report-runs\ says,
-# the record not ended, and its process alive (not started after the record: a pid taken again) or its bridge alive (started
-# after it: a run killed leaves its bridge in the call it is in). As TiaAgentStatus\reportrun.py is_running reads it. A
-# record that cannot be read says nothing.
+# (TiaAgentStatus\reportrun.py) or a job of the VS Code extension (TiaAgentStatus\vcjob.py) is on that TIA or that repo,
+# as its record in <projectsRoot>\_bridge\report-runs\ says, the record not ended, and its process alive (not started
+# after the record: a pid taken again) or its bridge alive (started after it: a run killed leaves its bridge in the call
+# it is in). As TiaAgentStatus\reportrun.py is_running reads it. A record that cannot be read says nothing; one without
+# job, or with job report-run, is the dashboard's.
 function Get-ReportRunRefusal([string]$ProjectsRoot, [int]$Tia, [string]$Repo) {
     $want = $(if ($Repo) { [System.IO.Path]::GetFullPath($Repo).TrimEnd('\') } else { '' })
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $ProjectsRoot '_bridge\report-runs') -Filter '*.json' -ErrorAction SilentlyContinue)) {
@@ -200,7 +201,11 @@ function Get-ReportRunRefusal([string]$ProjectsRoot, [int]$Tia, [string]$Repo) {
         }
         catch { continue }
         if ($same) {
-            return "The TIA dashboard is making a change report of $($r.project) on this TIA, since $(([DateTime]$r.started).ToString('HH:mm')): connect after it ends; the dashboard shows when. Two programs on one TIA have hung it."
+            $since = ([DateTime]$r.started).ToString('HH:mm')
+            if ($r.job -and $r.job -ne 'report-run') {
+                return "VS Code runs the job $($r.job) of $($r.project) on this TIA, since ${since}: connect after it ends; VS Code shows when. Two programs on one TIA have hung it."
+            }
+            return "The TIA dashboard is making a change report of $($r.project) on this TIA, since ${since}: connect after it ends; the dashboard shows when. Two programs on one TIA have hung it."
         }
     }
     $null
@@ -215,11 +220,12 @@ function Get-TiaAttachedPrograms([int]$ProcessId) {
 }
 
 # Why connect may not attach to the selected TIA for the repo folder RepoName, or $null: two programs on one TIA have
-# hung it (docs\agent\openness-failures.md). A report run of the TIA dashboard refuses a TIA another program is attached to;
-# an agent's bridge refuses the TIA and the repo of a report run. Each first says which TIA it is about to attach to (the
-# bridge in its state file, the report run in its record), then looks for the other: two at once both refuse.
+# hung it (docs\agent\openness-failures.md). A report run of the TIA dashboard or a job of the VS Code extension refuses a
+# TIA another program is attached to; an agent's bridge refuses the TIA and the repo of either. Each first says which TIA
+# it is about to attach to (the bridge in its state file, the run or job in its record), then looks for the other: two
+# at once both refuse.
 function Get-OtherAttachRefusal($Selected, [string]$RepoName) {
-    if ($script:Bridge.reportRun) {
+    if (Test-BridgeJobClient) {
         $others = @(Get-TiaAttachedPrograms $Selected.processId)
         if (-not $others.Count) { return $null }
         return "Not now: a program is connected to this TIA: $(@($others | ForEach-Object { "$($_.path) (process $($_.pid))" }) -join ', '). Two programs on one TIA have hung it."

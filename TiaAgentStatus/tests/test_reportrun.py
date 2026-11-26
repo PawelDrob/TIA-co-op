@@ -91,7 +91,7 @@ class Run(unittest.TestCase):
 
     def run_it(self, **bridge):
         self.bridge = FakeBridge(self.repo, **bridge)
-        reportrun.run(self.repo, self.root, lambda: self.bridge, self.procs, pid=RUNNER)
+        reportrun.run(self.repo, self.root, lambda _: self.bridge, self.procs, pid=RUNNER)
         return reportrun.read_record(self.root, 'zzLine')
 
     def head(self):
@@ -276,7 +276,7 @@ class Run(unittest.TestCase):
         self.addCleanup(other.wait, 30)
         self.assertEqual(other.stdout.readline().strip(), 'held')
         self.bridge = FakeBridge(self.repo)
-        r = reportrun.run(self.repo, self.root, lambda: self.bridge, self.procs, pid=RUNNER)
+        r = reportrun.run(self.repo, self.root, lambda _: self.bridge, self.procs, pid=RUNNER)
         self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: a report run of zzLine is going on.'))
         self.assertIsNone(reportrun.read_record(self.root, 'zzLine'))     # none written over the other's
         self.assertEqual(self.bridge.calls, [])
@@ -291,7 +291,7 @@ class Run(unittest.TestCase):
         os.makedirs(reportrun.runs_dir(self.root), exist_ok=True)
         reportrun.Record(self.root, 'zzOther', pid=6000, project='zzOther', repo=other)
         self.bridge = FakeBridge(self.repo)
-        r = reportrun.run(self.repo, self.root, lambda: self.bridge, self.procs, pid=RUNNER)
+        r = reportrun.run(self.repo, self.root, lambda _: self.bridge, self.procs, pid=RUNNER)
         self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: a report run of zzOther is going on.'))
         self.assertEqual(self.bridge.calls, [])
         self.assertEqual(reportrun.read_record(self.root, 'zzOther')['pid'], 6000)
@@ -340,7 +340,7 @@ class RealBridge(unittest.TestCase):
         tools = os.path.join(root, 'tools.ps1')
         with open(tools, 'w', encoding='utf-8') as f:
             f.write(STAND_INS)
-        r = reportrun.run(repo, root, lambda: reportrun.McpBridge(root, 'zzLine', ('-NoTools', '-ToolScript', tools)), FakeProcesses())
+        r = reportrun.run(repo, root, lambda p: reportrun.McpBridge(root, 'zzLine', ('-NoTools', '-ToolScript', tools), on_progress=p), FakeProcesses())
         self.assertEqual(r['outcome'], 'failed')
         # import is no tool of a report run: the bridge refuses it before its handler would write the file
         self.assertEqual(r['text'], 'Failed at full_export: import is refused in a report run of the TIA dashboard: it runs '
@@ -358,7 +358,7 @@ class RealBridge(unittest.TestCase):
         settings = os.path.join(root, 'settings.json')
         with open(settings, 'w') as f:
             json.dump({'ProjectsRoot': os.path.join(root, 'elsewhere'), 'ARCHIVESKEPT': 3}, f)
-        r = reportrun.run(repo, root, lambda: reportrun.McpBridge(root, 'zzLine', ('-NoTools', '-ToolScript', tools), settings), FakeProcesses())
+        r = reportrun.run(repo, root, lambda p: reportrun.McpBridge(root, 'zzLine', ('-NoTools', '-ToolScript', tools), settings, on_progress=p), FakeProcesses())
         self.assertIn('Failed at full_export: import is refused in a report run', r['text'])
         with open(os.path.join(reportrun.runs_dir(root), 'settings.json'), encoding='utf-8') as f:
             self.assertEqual(json.load(f), {'ProjectsRoot': root, 'ARCHIVESKEPT': 3})
@@ -370,7 +370,7 @@ class RealBridge(unittest.TestCase):
         settings = os.path.join(root, 'settings.json')
         with open(settings, 'w') as f:
             f.write("{'tiaRoot': 'D:/Portal V20'}")
-        r = reportrun.run(repo, root, lambda: reportrun.McpBridge(root, 'zzLine', settings=settings), FakeProcesses())
+        r = reportrun.run(repo, root, lambda p: reportrun.McpBridge(root, 'zzLine', settings=settings, on_progress=p), FakeProcesses())
         self.assertEqual(r['outcome'], 'refused')
         self.assertTrue(r['text'].startswith(f'Not run: {settings} is not strict JSON'), r['text'])
         self.assertTrue(r['text'].endswith('Fix the file first.'), r['text'])
@@ -381,7 +381,7 @@ STAND_INS = r"""
 Register-McpTool -Name 'tia_status' -Description 'x' -Schema @{ type = 'object' } -Handler {
     param($a) @{ ok = $true; processes = @(@{ processId = 7000; path = 'C:\P\zzLine\zzLine.ap20'; mode = 'WithUserInterface' }) } }
 Register-McpTool -Name 'connect' -Description 'x' -Schema @{ type = 'object' } -Handler {
-    param($a) @{ ok = ($script:Bridge.reportRun -eq $true) } }
+    param($a) @{ ok = ($script:Bridge.clientMode -eq 'report-run') } }
 Register-McpTool -Name 'import' -Description 'x' -Schema @{ type = 'object' } -Handler {
     param($a) Set-Content (Join-Path $script:Bridge.settings.projectsRoot 'imported') 'x'; @{ ok = $true } }
 Register-McpTool -Name 'full_export' -Description 'x' -Schema @{ type = 'object' } -Handler {

@@ -4,7 +4,7 @@ title: TiaBridge internals
 description: How the MCP server is built, its files and tools, the rules it enforces (archive gate, save rules, guards), its error contract and the project repo it writes.
 tags: [dev, tia-bridge, openness]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-23T00:46:27-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T12:54:26-05:00 }
 ---
 
 # TiaBridge internals
@@ -117,11 +117,16 @@ A TIA with no window that the bridge starts, only when the person asks. A projec
 
 Nobody can see a message box of such a TIA, so a compiled C# guard answers each prompt with the first of Cancel, Abort, No, NoToAll or Ok, and the result lists it (`prompts`). `background_close` never saves. In write mode, with unsaved changes, it needs `discard: true`, and a bridge whose stdin closes discards by itself: nobody is left to save.
 
-## Report runs
+## Report runs and VS Code jobs
 
-`TiaBridge.ps1 -ReportRun` is the bridge a report run of the TIA dashboard starts (`TiaAgentStatus\reportrun.py`, [ADR 0004](../../adr/0004-the-tia-dashboard-starts-a-report-run.md)). It allows `$script:ReportRunTools` only: `tia_status`, `connect`, `full_export`, `change_report`. Its `connect` makes no session archive, and refuses a TIA that lists another program attached to it (`AttachedSessions`, read with no attach). Its state file says `client: report-run`.
+`TiaBridge.ps1 -ClientMode` says who drives the bridge: `mcp`, an agent (the default), or a program of this repo (`$script:ClientModeTools` in `Bridge.ps1`). `-ReportRun` is `-ClientMode report-run`, and given with another mode it stops the bridge.
 
-An agent's `connect` refuses a TIA or repo that a running report run names in `<projectsRoot>\_bridge\report-runs\<repo>.json`. It first writes the TIA it is about to attach to into its state file, and only then reads the records. The run does the same the other way round, so two that start at once both refuse.
+- **`report-run`** is the bridge a report run of the TIA dashboard starts (`TiaAgentStatus\reportrun.py`, [ADR 0004](../../adr/0004-the-tia-dashboard-starts-a-report-run.md)). It allows `$script:ReportRunTools` only: `tia_status`, `connect`, `full_export`, `change_report`. It leaves TIA's window as it is for an export.
+- **`vc-ui`** is the bridge of a job of the VS Code extension (`TiaAgentStatus\vcjob.py`). It allows `$script:VcUiTools` only: `tia_status`, `connect`, `list`, `full_export`, `export`, `change_report`, `archive`, so no write tool. It minimizes TIA for an export as `minimizeTiaForExport` says, as an agent's bridge does.
+
+In both, the dispatch refuses any other tool before its handler runs, a tool added later included. `connect` makes no session archive (an `archive` the job asks for makes one), and refuses a TIA that lists another program attached to it (`AttachedSessions`, read with no attach). The answer is the whole result, as for `$script:WholeResultClients`, and the state file says the mode in `client`.
+
+An agent's `connect` refuses a TIA or repo that a running report run or job names in `<projectsRoot>\_bridge\report-runs\<repo>.json`, and names the job when the record's `job` is not `report-run`. It first writes the TIA it is about to attach to into its state file, and only then reads the records. The run or job does the same the other way round, so two that start at once both refuse.
 
 ## The error contract
 
