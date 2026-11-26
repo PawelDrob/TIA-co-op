@@ -372,19 +372,19 @@ class Jobs(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(self.stream)), self.stream)
 
 
-NOT_NOW = f'Not now: a program is connected to this TIA: {PROJECT} (process 1). Two programs on one TIA have hung it.'
+NOT_NOW = r'Not now: a program is connected to this TIA: C:\Tools\zzOther\zzOther.exe (process 4242). Two programs on one TIA have hung it.'
 
 
 class ConnectAsItWrites(VcFakeBridge):
     """connect as Initialize-ProjectRepo writes a repo with a commit, after TIA's "allow access": tiabridge.json anew from
     what it reads there, each doc of DOCS that is missing as its stub, and the lines of IGNORES a .gitignore lacks. The
-    person's act comes between the checks and connect (gap: at tia_status) or while connect waits (wait). fails: connect
-    fails after its write; 'refused': the bridge refuses connect before the attach (Get-OtherAttachRefusal), writing
-    nothing."""
+    person's act comes between the checks and connect (gap: at tia_status) or while connect waits (wait). ends: how
+    connect ends, 'ok' after its write, 'fails' after its write, or 'refused' before the attach as Get-OtherAttachRefusal
+    refuses it, in New-Refusal's shape, writing nothing."""
 
-    def __init__(self, repo, on_progress, act, when, fails, **more):
+    def __init__(self, repo, on_progress, act, when, ends, **more):
         super().__init__(repo, on_progress, **more)
-        self.act, self.when, self.fails = act, when, fails
+        self.act, self.when, self.ends = act, when, ends
 
     def call(self, name, args):
         if name == 'tia_status' and self.when == 'gap':
@@ -394,8 +394,8 @@ class ConnectAsItWrites(VcFakeBridge):
         self.calls.append((name, args))
         if self.when == 'wait':
             self.act()
-        if self.fails == 'refused':
-            return {'ok': False, 'error': {'message': NOT_NOW}}
+        if self.ends == 'refused':
+            return {'ok': False, 'refused': NOT_NOW}
         own = rr.in_repo(self.repo, rr.OWN)
         cfg = json.loads(rr.read_bytes(own) or b'{}')
         cfg.update(projectPath=PROJECT, lastConnect='2026-11-26T12:00:00')
@@ -409,7 +409,7 @@ class ConnectAsItWrites(VcFakeBridge):
             with open(gitignore, 'r+', newline='\n') as f:
                 have = [line.strip().lstrip('/') for line in f.read().split('\n')]
                 f.write(''.join(f'\n{line}\n' for line in rr.IGNORES if line not in have))
-        return {'ok': False, 'error': {'message': 'TIA refused the attach.'}} if self.fails else {'ok': True}
+        return {'ok': False, 'error': {'message': 'TIA refused the attach.'}} if self.ends == 'fails' else {'ok': True}
 
 
 class WhatConnectLeaves(unittest.TestCase):
@@ -427,18 +427,19 @@ class WhatConnectLeaves(unittest.TestCase):
     before connect, unnamed; a removed doc, its removal not staged, whose stub, as connect writes it, reads as HEAD has
     it comes back, unnamed; and a doc written as connect's stub, in a text HEAD does not have, is removed, and a clean
     run says so only when HEAD has the doc. A doc that reads as HEAD has it, at the checks or after connect, stays, but
-    for one whose removal the person staged: connect wrote it again. A connect refused writes no doc, so a doc removed
-    stays removed. Two cases the run gets wrong, both where HEAD at the checks has the doc as connect's stub for this
-    project; the first is no row, the second the rows that write the doc back after staging its removal. An index.md a
-    checkout or pull removes after the checks comes back as connect's stub and stays: a clean run names it as left as
-    it is, a job that allows files not committed says nothing. A doc whose removal the person staged, and which the
-    person wrote back as HEAD at the checks has it after the checks, is removed as connect's stub, its text still in
-    that commit: a clean run names it as removed, a job that allows files not committed says nothing."""
+    for one whose removal the person staged: connect wrote it again. A connect that ends before the attach, refused or
+    failed, writes no doc, so a doc removed meanwhile stays removed. Two cases the run gets wrong, both where HEAD at
+    the checks has the doc as connect's stub for this project; the first is no row, the second the rows that write the
+    doc back after staging its removal. An index.md a checkout or pull removes after the checks comes back as connect's
+    stub and stays: a clean run names it as left as it is, a job that allows files not committed says nothing. A doc
+    whose removal the person staged, and which the person wrote back as HEAD at the checks has it after the checks, is
+    removed as connect's stub, its text still in that commit: a clean run names it as removed, a job that allows files
+    not committed says nothing."""
 
     COMMITTED_AT = '2026-11-20T09:00:00+01:00'      # the docs' stubs as connect wrote them when it made the repo
     PULLED_AT = '2026-11-24T10:00:00+01:00'         # a doc's stub in a commit the person checks out while connect waits
 
-    ENDS = {'clean': False, 'dirty': False, 'fails': True, 'refused': 'refused'}     # ConnectAsItWrites' fails, by run
+    ENDS = {'clean': 'ok', 'dirty': 'ok', 'fails': 'fails', 'refused': 'refused'}     # ConnectAsItWrites' ends, by run
 
     def rows(self):
         """(run, file, act, when); a row without a file is a run nobody touches the repo in."""
