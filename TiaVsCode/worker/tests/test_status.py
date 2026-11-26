@@ -31,6 +31,7 @@ class Bridges(unittest.TestCase):
     def test_projects_root_from_the_bridges_settings(self):
         with mock.patch.object(state, 'projects_root', return_value=self.root):
             self.assertEqual(2, len(ask(self.w, 'status_snapshot')['result']['bridges']))
+            self.assertEqual(2, len(ask(self.w, 'status_snapshot', {'projectsRoot': None})['result']['bridges']))
 
     def test_settings_that_cannot_be_read_say_why(self):
         with mock.patch.object(state, 'projects_root', side_effect=state.SettingsUnreadable('settings.json is not JSON')):

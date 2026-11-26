@@ -43,9 +43,9 @@ def code_hash(root=CLONE, folders=DRAWING_CODE):
 RENDERER = code_hash()      # of the code as this process loaded it
 
 
-def key(parts, renderer=None):
-    """The key of a fragment drawn from parts (anything JSON holds) by the code of hash renderer (default RENDERER)."""
-    text = json.dumps([renderer or RENDERER, parts], sort_keys=True, ensure_ascii=False, separators=(',', ':'))
+def key(parts):
+    """The key of a fragment drawn from parts (anything JSON holds) by the code of hash RENDERER."""
+    text = json.dumps([RENDERER, parts], sort_keys=True, ensure_ascii=False, separators=(',', ':'))
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 

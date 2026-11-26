@@ -260,6 +260,25 @@ class Cache(Repo):
         _put(self.repo, {DOOR: screen('Door', 11, rect('door', left=99))})
         self.assertTrue(self.diff(self.manifest(), A)['cached'])
 
+    def test_a_tag_table_of_a_folder_of_exports_is_drawn_with_the_other_tables(self):
+        self.repo = os.path.join(self.tmp, 'Exports')            # no project repo: a table may stand anywhere
+        os.makedirs(self.repo)
+        _git(self.repo, 'init', '-q')
+        _git(self.repo, 'config', 'core.autocrlf', 'false')
+        one, other = 'tags/A.xml', 'tags/B.xml'
+        commit(self.repo, {one: table('A', tag('run', '%M1.0'), tag('stop', '%M1.1')), other: table('B', tag('jog'))})
+        _put(self.repo, {one: table('A', tag('stop', '%M1.1'))})
+        m = self.manifest()
+        moved = {other: table('B', tag('jog'), tag('run', '%M1.0'))}
+        _put(self.repo, moved)
+        self.assert_stale(m, one)
+        _put(self.repo, {other: table('B', tag('jog'))})
+        self.assertNotIn('moved to table', self.diff(self.manifest(), one)['html'])
+        _put(self.repo, moved)
+        again = self.diff(self.manifest(), one)
+        self.assertFalse(again['cached'])
+        self.assertIn('moved to table B', again['html'])
+
     def test_another_language_draws_again(self):
         _put(self.repo, {A: CHANGED_A})
         self.diff(self.manifest(), A)
@@ -351,6 +370,14 @@ class Manifests(Repo):
             return drawn
         with mock.patch.object(changes, 'compare_snapshots', write_after_drawing):
             self.assert_stale(m, A)
+
+    def test_the_files_of_commits_are_kept_as_the_manifests_are(self):
+        for n in range(3):
+            commit(self.repo, {'library/README.txt': 'no types yet, %d\n' % n})
+        with mock.patch.object(changes, 'KEPT', 1):
+            for n in range(3):
+                self.manifest('HEAD~%d' % (n + 1), 'HEAD~%d' % n)
+        self.assertEqual(2, len(self.w.changes._rev_ids))
 
     def test_named_revisions_are_drawn_as_they_named_when_the_manifest_was_made(self):
         commit(self.repo, {MAIN: MAIN_XML})                    # SimaticML: its kind is read by the revision

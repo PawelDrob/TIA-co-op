@@ -1,11 +1,14 @@
 """The worker's JSON-RPC 2.0 over lines: Worker.handle answers one request, serve() reads requests from a stream and
 writes the answers to another, one at a time in the order they came.
 
-A request is one line of JSON, an answer one line of JSON, UTF-8. A request with no id is a notification and gets no
-answer. A batch (a JSON list) is an invalid request. params is an object of named parameters, or left out. The errors:
+A request is one line of JSON in UTF-8 (a byte of none is read as U+FFFD), an answer one line of JSON in ASCII (every
+other character escaped, a lone surrogate too). A request with no id is a notification and gets no answer. A batch (a
+JSON list) is an invalid request. params is an object of named parameters, or left out; a parameter is of the type its
+method's annotation names. The errors:
 
   -32700  the line is no JSON                    -32600  a request of another form
-  -32601  no method of that name                 -32602  a parameter the method does not take, or one it needs left out
+  -32601  no method of that name                 -32602  a parameter the method does not take, one of another type,
+                                                         or one it needs left out
   -32000  the request cannot be met: its message says why (no commit of that name, a folder that is none, ...)
   -32001  diff_object: no manifest of that id (the worker started again since; ask diff_manifest again)
   -32002  diff_object: the working tree changed since the manifest (ask diff_manifest again)
@@ -15,9 +18,11 @@ import inspect
 import json
 import sys
 import traceback
+import typing
 
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, INTERNAL = -32700, -32600, -32601, -32602, -32603
 FAILED, UNKNOWN_MANIFEST, STALE_MANIFEST = -32000, -32001, -32002
+JSON_TYPES = {str: 'a string', int: 'an integer', bool: 'true or false', type(None): 'null'}
 
 
 class RequestError(Exception):
@@ -33,7 +38,7 @@ class Worker:
     the process table status_snapshot reads (None: this machine's)."""
 
     def __init__(self, cache_dir=None, procs=None):
-        from . import cache, changes, history, objects, status
+        from . import cache, changes, history, objects
         self.cache = cache.Cache(cache_dir)
         self.changes = changes.Changes(self.cache)
         self.methods = {
@@ -41,8 +46,13 @@ class Worker:
             'diff_manifest': self.changes.manifest,
             'diff_object': self.changes.diff_object,
             'commits': history.commits,
-            'status_snapshot': lambda projectsRoot=None: status.snapshot(projectsRoot, procs),
+            'status_snapshot': self._status_snapshot,
         }
+        self._procs = procs
+
+    def _status_snapshot(self, projectsRoot: str | None = None):
+        from . import status
+        return status.snapshot(projectsRoot, self._procs)
 
     def close(self):
         self.cache.close()
@@ -64,16 +74,20 @@ class Worker:
         answer = self._call(req['method'], params)
         if 'id' not in req:
             return None
-        return json.dumps({'jsonrpc': '2.0', 'id': rid, **answer}, ensure_ascii=False)
+        return json.dumps({'jsonrpc': '2.0', 'id': rid, **answer})
 
     def _call(self, name, params):
         method = self.methods.get(name)
         if method is None:
             return _fault(NO_METHOD, 'no method %s' % name)
+        signature = inspect.signature(method)
         try:
-            inspect.signature(method).bind(**params)
+            signature.bind(**params)
         except TypeError as ex:
             return _fault(INVALID_PARAMS, '%s: %s' % (name, ex))
+        wrong = _wrong_type(signature, params)
+        if wrong:
+            return _fault(INVALID_PARAMS, '%s: %s' % (name, wrong))
         try:
             return {'result': method(**params)}
         except RequestError as ex:
@@ -85,12 +99,24 @@ class Worker:
             return _fault(INTERNAL, '%s: %s' % (type(ex).__name__, ex))
 
 
+def _wrong_type(signature, params):
+    """What a parameter of params is that is not of the type its annotation in signature names, else None."""
+    for name, value in params.items():
+        want = getattr(signature.parameters.get(name), 'annotation', inspect.Parameter.empty)
+        if want is inspect.Parameter.empty:
+            continue
+        types = typing.get_args(want) or (want,)
+        if not isinstance(value, types) or (isinstance(value, bool) and bool not in types):
+            return '%s is %s' % (name, ' or '.join(JSON_TYPES.get(t, t.__name__) for t in types))
+    return None
+
+
 def _fault(code, message):
     return {'error': {'code': code, 'message': message}}
 
 
 def _error(rid, code, message):
-    return json.dumps({'jsonrpc': '2.0', 'id': rid, **_fault(code, message)}, ensure_ascii=False)
+    return json.dumps({'jsonrpc': '2.0', 'id': rid, **_fault(code, message)})
 
 
 def serve(worker, lines, out):
@@ -100,5 +126,5 @@ def serve(worker, lines, out):
             continue
         answer = worker.handle(line)
         if answer is not None:
-            out.write(answer.encode('utf-8') + b'\n')
+            out.write(answer.encode('ascii') + b'\n')
             out.flush()

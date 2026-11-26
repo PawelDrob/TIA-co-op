@@ -24,7 +24,7 @@ FIELDS = ('%H', '%h', '%s', '%an', '%aI', '%D', '%P', '%cI')
 MAX_LIMIT = 500
 
 
-def commits(repo, skip=0, limit=50, rev='HEAD'):
+def commits(repo: str, skip: int = 0, limit: int = 50, rev: str = 'HEAD'):
     if not (isinstance(skip, int) and isinstance(limit, int) and skip >= 0 and 0 < limit <= MAX_LIMIT):
         raise ValueError('skip is 0 or more and limit 1 to %d' % MAX_LIMIT)
     top = toplevel(repo)

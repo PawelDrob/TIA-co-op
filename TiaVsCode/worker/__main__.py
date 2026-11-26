@@ -22,7 +22,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     out = sys.stdout.buffer
     sys.stdout = sys.stderr              # stdout carries the answers alone: a print anywhere goes to stderr
-    sys.stdin.reconfigure(encoding='utf-8')
+    sys.stdin.reconfigure(encoding='utf-8', errors='replace')     # a byte that is no UTF-8 ends no line: U+FFFD
     worker = Worker(cache_dir=a.cache_dir)
     try:
         serve(worker, sys.stdin, out)

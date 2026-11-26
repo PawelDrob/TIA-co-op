@@ -31,9 +31,9 @@ other objects of the repo.
 
 The cache key (cache.key) holds: the manifest's language and the two sides' labels (the page names them), the object's
 kind, the paths and blob ids of its own files on both sides, and, per side, a hash of the blob ids of every file its kind
-is drawn with (a block: every .s7dcl, .s7res, .libinfo and .xml but the HMI's, where the calls' interfaces come from,
-Callees; a table:
-every .xml under plc/; an HMI object: hmi/ and project/graphics/), and cache.RENDERER. A cached fragment is answered from
+is drawn with (Manifest.drawn_with: a block every .s7dcl, .s7res, .libinfo and .xml but the HMI's, where the calls'
+interfaces come from, Callees; a table every .xml but the HMI's, as a table is drawn with the others; an HMI object hmi/
+and project/graphics/), and cache.RENDERER. A cached fragment is answered from
 memory and the cache, with no git. The manifest reads each side by its commit, resolved when it is made, and hashes the
 working tree before it reads it; before drawing an object of WORKTREE and before storing it the worker hashes the working
 tree again: a file the object is drawn with that changed since the manifest is STALE_MANIFEST, so no fragment is stored
@@ -130,11 +130,10 @@ def rev_ids(top, commit):
     return out
 
 
-def work_ids(top, paths=None):
-    """{path: blob id} of the files of the working tree that a drawing reads (paths: of those alone), as git would store
-    them (its filters applied); a file gone is left out."""
-    if paths is None:
-        paths = _names(git(top, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'))
+def work_ids(top):
+    """{path: blob id} of the files of the working tree that a drawing reads, as git would store them (its filters
+    applied); a file gone is left out."""
+    paths = _names(git(top, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'))
     paths = [p for p in dict.fromkeys(paths) if drawn(p) and os.path.isfile(os.path.join(top, p))]
     if not paths:
         return {}
@@ -142,37 +141,41 @@ def work_ids(top, paths=None):
     return dict(zip(paths, ids.decode().split()))
 
 
-def _drawn_with(kind, path):
-    """Is a file one that an object of kind is drawn with."""
-    if kind == 'block':
-        return path.endswith(LOADED) and not path.startswith(HMI_ROOTS)
-    if kind == 'plcTags':
-        return path.startswith('plc/') and path.endswith('.xml')
-    return path.startswith(HMI_ROOTS)
-
-
-def drawn_with_hash(kind, ids):
-    """The hash of the blob ids of the files of a side (ids) that an object of kind is drawn with."""
-    return hashlib.sha256(json.dumps(sorted((p, i) for p, i in ids.items() if _drawn_with(kind, p))).encode()).hexdigest()
+def drawn_with_hash(ids, drawn_with):
+    """The hash of the blob ids of the files of a side (ids) that drawn_with(path) takes."""
+    return hashlib.sha256(json.dumps(sorted((p, i) for p, i in ids.items() if drawn_with(p))).encode()).hexdigest()
 
 
 class Manifest:
     """What diff_object draws from: the two sides as the report reads them (before, after: source.GitSnapshot), the
-    blob ids of their files (ids_b, ids_a), the blocks as paired, the HMI part's comparison (hmi_changes, None
-    without), the files not compared, and the objects: {id: (what the answer holds, what drawing it takes)}."""
+    blob ids of their files (ids_b, ids_a), the blocks as paired, the tag tables the sides list (tables), the HMI
+    part's comparison (hmi_changes, None without), the files not compared, and the objects: {id: (what the answer
+    holds, what drawing it takes)}."""
 
-    def __init__(self, top, rev2, lang, before, after, ids_b, ids_a, blocks, hmi_changes, files_not_compared):
+    def __init__(self, top, rev2, lang, before, after, ids_b, ids_a, blocks, tables, hmi_changes, files_not_compared):
         self.id = uuid.uuid4().hex
         self.top, self.rev2, self.lang = top, rev2, lang
         self.before, self.after, self.ids_b, self.ids_a = before, after, ids_b, ids_a
-        self.blocks, self.hmi_changes, self.not_compared = blocks, hmi_changes, files_not_compared
+        self.blocks, self.tables, self.hmi_changes, self.not_compared = blocks, tables, hmi_changes, files_not_compared
         self.objects = {}
         self._hashes = {}
+
+    def drawn_with(self, kind, path):
+        """Is a file one that an object of kind is drawn with. A block: every file of a block export but the HMI's,
+        where the calls' interfaces come from (Callees). A tag table: every .xml but the HMI's, and the tables the
+        sides list there: a folder that is no project repo holds tables anywhere, and a table is drawn with the others
+        (a tag moved between them). An HMI object: hmi/ and project/graphics/."""
+        if kind == 'block':
+            return path.endswith(LOADED) and not path.startswith(HMI_ROOTS)
+        if kind == 'plcTags':
+            return path.endswith('.xml') and (not path.startswith(HMI_ROOTS) or path in self.tables)
+        return path.startswith(HMI_ROOTS)
 
     def drawn_with_hashes(self, kind):
         """[before, after]: the drawn_with_hash of kind of each side."""
         if kind not in self._hashes:
-            self._hashes[kind] = [drawn_with_hash(kind, ids) for ids in (self.ids_b, self.ids_a)]
+            self._hashes[kind] = [drawn_with_hash(ids, lambda p: self.drawn_with(kind, p))
+                                  for ids in (self.ids_b, self.ids_a)]
         return self._hashes[kind]
 
 
@@ -182,16 +185,20 @@ class Changes:
     def __init__(self, cache):
         self.cache = cache
         self._manifests = collections.OrderedDict()
-        self._rev_ids = {}           # (top, commit) -> rev_ids: a commit never changes
+        self._rev_ids = collections.OrderedDict()   # (top, commit) -> rev_ids, of the newest 2 * KEPT commits used
 
     def _ids(self, top, commit):
         if commit is None:
             return work_ids(top)
-        if (top, commit) not in self._rev_ids:
-            self._rev_ids[(top, commit)] = rev_ids(top, commit)
-        return self._rev_ids[(top, commit)]
+        k = (top, commit)
+        if k not in self._rev_ids:
+            self._rev_ids[k] = rev_ids(top, commit)     # a commit never changes
+            while len(self._rev_ids) > 2 * KEPT:
+                self._rev_ids.popitem(last=False)
+        self._rev_ids.move_to_end(k)
+        return self._rev_ids[k]
 
-    def manifest(self, repo, rev1, rev2=WORKTREE, lang='en-US'):
+    def manifest(self, repo: str, rev1: str, rev2: str = WORKTREE, lang: str = 'en-US'):
         if rev1 == WORKTREE:
             raise ValueError('rev1 is a commit or STAGED: the working tree is only ever the after side (rev2)')
         top = toplevel(repo)
@@ -209,7 +216,8 @@ class Changes:
         tables = plctags.compare(before, after)
         hmi_changes = hmi.compare([pair])[0] if pair else None
         hmi_skipped = hmi_changes.skipped if hmi_changes else []
-        m = Manifest(top, rev2, lang, before, after, ids_b, ids_a, blocks, hmi_changes,
+        m = Manifest(top, rev2, lang, before, after, ids_b, ids_a, blocks,
+                     set(before.tag_tables()) | set(after.tag_tables()), hmi_changes,
                      not_compared(before, after) + hmi_skipped)
         named = {path for path, _ in m.not_compared}
         others = other_files(before, after, hmi.read_paths([pair], 'tia', 'tia') if pair else set(),
@@ -242,7 +250,7 @@ class Changes:
                  'after': {'path': files_a[0], 'files': files_a} if files_a else None, **more}
         m.objects[oid] = (shown, source)
 
-    def diff_object(self, manifest, object):
+    def diff_object(self, manifest: str, object: str):
         m = self._manifests.get(manifest)
         if m is None:
             raise RequestError(UNKNOWN_MANIFEST, 'no manifest %s: ask diff_manifest again' % manifest)
@@ -301,7 +309,8 @@ def label(top, rev, commit):
 
 def _same_working_tree(m, kind):
     """STALE_MANIFEST when a manifest of WORKTREE has a file an object of kind is drawn with changed since."""
-    if m.rev2 == WORKTREE and drawn_with_hash(kind, work_ids(m.top)) != m.drawn_with_hashes(kind)[1]:
+    if (m.rev2 == WORKTREE
+            and drawn_with_hash(work_ids(m.top), lambda p: m.drawn_with(kind, p)) != m.drawn_with_hashes(kind)[1]):
         raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest again' % m.id)
 
 

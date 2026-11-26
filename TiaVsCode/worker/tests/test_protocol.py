@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from TiaVsCode.worker.server import Worker
+from TiaVsCode.worker.server import Worker, serve
 
 CLONE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -61,6 +61,16 @@ class Lines(unittest.TestCase):
         self.assertEqual(-32602, ask(w, 'one', {'b': 1})['error']['code'])
         self.assertEqual(-32602, ask(w, 'one', {})['error']['code'])
 
+    def test_a_parameter_of_another_type(self):
+        w = worker(self)
+        for method, params in (('diff_manifest', {'repo': None, 'rev1': 'HEAD'}),
+                               ('status_snapshot', {'projectsRoot': 5}),
+                               ('commits', {'repo': CLONE, 'skip': '1'}), ('commits', {'repo': CLONE, 'limit': True}),
+                               ('view_object', {'path': ['README.md']}),
+                               ('diff_object', {'manifest': 1, 'object': 'x'})):
+            with self.subTest(method=method, params=params):
+                self.assertEqual(-32602, ask(w, method, params)['error']['code'])
+
     def test_a_request_that_cannot_be_met_says_why(self):
         def fails():
             raise ValueError('no commit zz in the repo')
@@ -74,25 +84,37 @@ class Lines(unittest.TestCase):
         self.assertIn('ZeroDivisionError', err.getvalue())
         self.assertEqual({}, ask(w, 'echo', {})['result'])
 
+    def test_an_answer_that_is_no_utf_8_ends_nothing(self):
+        out = io.BytesIO()
+        lines = [r'{"jsonrpc": "2.0", "id": 1, "method": "\ud800"}',
+                 json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'echo'})]
+        serve(worker(self, echo=lambda **p: p), lines, out)
+        got = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertEqual([(1, -32601), (2, {})], [(x['id'], x['result'] if 'result' in x else x['error']['code'])
+                                                  for x in got])
+
 
 class TheProcess(unittest.TestCase):
     """python -m TiaVsCode.worker as the extension starts it: what a method prints goes to stderr, not into the
     answers."""
 
     def test_answers_in_order_and_ends_with_its_input(self):
+        """Lines that are no UTF-8 too: a byte of none is read as U+FFFD."""
         cache = tempfile.TemporaryDirectory(prefix='tiavscode-test-')
         self.addCleanup(cache.cleanup)
-        lines = [{'jsonrpc': '2.0', 'id': 1, 'method': 'view_object', 'params': {'path': os.path.join(CLONE, 'README.md')}},
-                 {'jsonrpc': '2.0', 'id': 2, 'method': 'nothing'}]
+        lines = [json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'view_object',
+                             'params': {'path': os.path.join(CLONE, 'README.md')}}).encode(),
+                 b'{"jsonrpc": "2.0", "id": 2, "method": "\xff"}', b'\xff{',
+                 json.dumps({'jsonrpc': '2.0', 'id': 3, 'method': 'nothing'}).encode()]
         p = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'TiaVsCode.worker', '--cache-dir', cache.name],
-                           input=''.join(json.dumps(x) + '\n' for x in lines), capture_output=True, text=True,
-                           encoding='utf-8', cwd=CLONE, timeout=120,
+                           input=b''.join(x + b'\n' for x in lines), capture_output=True, cwd=CLONE, timeout=120,
                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        self.assertEqual(0, p.returncode, p.stderr)
-        got = [json.loads(x) for x in p.stdout.splitlines()]
-        self.assertEqual([1, 2], [x['id'] for x in got])
+        self.assertEqual(0, p.returncode, p.stderr.decode('utf-8', 'replace'))
+        got = [json.loads(x) for x in p.stdout.decode('utf-8').splitlines()]
+        self.assertEqual([1, 2, None, 3], [x['id'] for x in got])
         self.assertEqual('raw_fallback', got[0]['result']['kind'])
-        self.assertEqual(-32601, got[1]['error']['code'])
+        self.assertEqual(('no method \ufffd', -32700, -32601),
+                         (got[1]['error']['message'], got[2]['error']['code'], got[3]['error']['code']))
 
 
 if __name__ == '__main__':

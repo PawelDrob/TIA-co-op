@@ -32,7 +32,7 @@ ONE_SIDE_CSS = '.ldiff .hps>.hp.before{display:none}'
 DRAWN_WITH = ('template', 'textlist', 'graphiclist')
 
 
-def view_object(path, lang='en-US'):
+def view_object(path: str, lang: str = 'en-US'):
     path = os.path.abspath(path)
     s7dcl.LANG = lang
     if not os.path.isfile(path):
