@@ -266,6 +266,34 @@ class Run(unittest.TestCase):
         self.assertEqual(reportrun.uncommitted(self.repo), [])
         self.assertEqual(self.run_it()['outcome'], 'done')      # the next press is not refused over what the run wrote
 
+    def test_a_connect_that_fails_after_the_wait_keeps_what_the_user_saved_or_made_meanwhile_and_names_it(self):
+        """The user answers No to TIA's "allow access", or it times out: a file saved or made meanwhile is the user's."""
+        def connect():      # connect wrote tiabridge.json (the fake's own) and a doc it makes when missing; the user two files
+            put(self.repo, 'docs/project.md', 'made by connect')
+            put(self.repo, 'plc/blocks/Main.s7dcl', 'saved during connect')
+            put(self.repo, 'plc/blocks/Pump.s7dcl', 'made during connect')
+            return {'ok': False, 'error': {'type': 'EngineeringTargetInvocationException', 'message': 'TIA refused the attach.'}}
+        before = self.head()
+        r = self.run_it(connect=connect)
+        self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: EngineeringTargetInvocationException: '
+                                                                'TIA refused the attach. Nothing was committed; files changed or made '
+                                                                'while connect ran are left as they are: plc/blocks/Main.s7dcl, '
+                                                                'plc/blocks/Pump.s7dcl.'))
+        self.assertEqual(self.head(), before)
+        self.assertEqual(reportrun.uncommitted(self.repo), ['plc/blocks/Main.s7dcl', 'plc/blocks/Pump.s7dcl'])
+        with open(os.path.join(self.repo, 'plc', 'blocks', 'Main.s7dcl')) as f:
+            self.assertEqual(f.read(), 'saved during connect')
+
+    def test_a_bridge_that_ends_during_connect_keeps_what_the_user_saved_meanwhile(self):
+        def connect():
+            put(self.repo, 'plc/blocks/Main.s7dcl', 'saved during connect')
+            raise RuntimeError('the bridge ended (exit 1)')
+        r = self.run_it(connect=connect)
+        self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: the bridge ended (exit 1). Nothing was committed; '
+                                                                'files changed or made while connect ran are left as they are: '
+                                                                'plc/blocks/Main.s7dcl.'))
+        self.assertEqual(reportrun.uncommitted(self.repo), ['plc/blocks/Main.s7dcl'])     # tiabridge.json back
+
     def test_a_refusal_of_connect_is_a_refusal_in_its_own_words(self):
         r = self.run_it(connect={'ok': False, 'refused': 'Not now: a program is connected to this TIA: C:\\x.exe (process 9). Two programs on one TIA have hung it.'})
         self.assertEqual(r['outcome'], 'refused')

@@ -115,13 +115,46 @@ class Jobs(unittest.TestCase):
         before = self.head()
         r = self.run_job(vcjob.Snapshot(), connect=connect)
         self.assertEqual(r['outcome'], 'refused')
-        self.assertEqual(r['text'], 'Not run: the repo has files changed while connect waited on TIA: plc/blocks/Main.s7dcl. '
-                                    'They are left as they are: commit them or put them back, then run the job again.')
+        self.assertEqual(r['text'], 'Not run: the repo has files changed or made while connect waited on TIA: '
+                                    'plc/blocks/Main.s7dcl. They are left as they are: commit them or undo them, then run the job again.')
         self.assertEqual(self.names(), ['tia_status', 'connect'])
         self.assertEqual(self.head(), before)
         self.assertEqual(rr.uncommitted(self.repo), ['plc/blocks/Main.s7dcl'])     # tiabridge.json back
         with open(os.path.join(self.repo, 'plc', 'blocks', 'Main.s7dcl')) as f:
             self.assertEqual(f.read(), 'saved during connect')
+
+    def test_snapshot_report_stops_before_the_export_at_a_file_the_user_makes_while_connect_waits_and_keeps_it(self):
+        def connect():
+            put(self.repo, 'plc/blocks/Pump.s7dcl', 'made during connect')
+            return {'ok': True}
+        before = self.head()
+        r = self.run_job(vcjob.Snapshot(), connect=connect)
+        self.assertEqual(r['outcome'], 'refused')
+        self.assertIn('while connect waited on TIA: plc/blocks/Pump.s7dcl. They are left as they are', r['text'])
+        self.assertEqual(self.names(), ['tia_status', 'connect'])
+        self.assertEqual(self.head(), before)
+        self.assertEqual(rr.uncommitted(self.repo), ['plc/blocks/Pump.s7dcl'])
+
+    def test_snapshot_report_puts_back_the_docs_connect_makes_when_missing_and_commits_the_export_only(self):
+        def connect():      # Initialize-ProjectDocs: each of docs\project.md, index.md and log.md that is missing
+            for name in ('project', 'index', 'log'):
+                put(self.repo, f'docs/{name}.md', 'made by connect')
+            return {'ok': True}
+        r = self.run_job(vcjob.Snapshot(), connect=connect, ignore_logs=True)
+        self.assertEqual(r['outcome'], 'done', r['text'])
+        self.assertEqual(git(self.repo, 'show', '--format=', '--name-only', 'HEAD').split('\n'), ['.gitignore', 'plc/blocks/Main.s7dcl'])
+        self.assertEqual(rr.missing_docs(self.repo), list(rr.DOCS))
+        self.assertEqual(rr.uncommitted(self.repo), [])
+
+    def test_a_job_that_fails_at_connect_puts_back_what_connect_writes_of_its_own_and_keeps_the_rest(self):
+        put(self.repo, 'docs/notes.md', 'mine')
+        def connect():
+            put(self.repo, 'docs/project.md', 'made by connect')
+            put(self.repo, 'plc/blocks/Main.s7dcl', 'saved during connect')
+            return {'ok': False, 'error': {'message': 'TIA refused the attach.'}}
+        r = self.run_job(vcjob.FullExport(), connect=connect)
+        self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: TIA refused the attach.'))
+        self.assertEqual(rr.uncommitted(self.repo), ['docs/notes.md', 'plc/blocks/Main.s7dcl'])     # tiabridge.json, the doc back
 
     def test_full_export_with_full_passes_full(self):
         self.run_job(vcjob.FullExport(full=True))
@@ -259,8 +292,14 @@ class Jobs(unittest.TestCase):
         r = rr.run(self.repo, self.root, start, self.procs, pid=RUNNER, job=vcjob.Snapshot(), stream=gone)
         self.assertEqual(r['outcome'], 'done', r['text'])
         self.assertEqual(self.names(), ['tia_status', 'connect', 'full_export', 'change_report'])
-        self.assertEqual(self.stream, [{'type': 'step', 'step': 'tia_status'}])
+        self.assertEqual(self.stream, [{'type': 'step', 'step': 'checks'}])
         self.assertEqual(r['progress']['part'], 'blocks')
+
+    def test_the_stream_starts_with_the_checks_and_a_job_refused_there_sends_them(self):
+        put(self.repo, 'docs/notes.md', 'mine')
+        r = self.run_job(vcjob.Snapshot())
+        self.assertEqual(r['outcome'], 'refused')
+        self.assertEqual(self.stream, [{'type': 'step', 'step': 'checks'}])
 
     def test_the_bridges_progress_is_in_the_record_and_the_stream(self):
         events = [{'event': 'part', 'part': 'blocks', 'device': 'PLC_1', 'state': 'start'},
@@ -276,7 +315,7 @@ class Jobs(unittest.TestCase):
         self.assertEqual([m['event'] for m in lines], events)
         self.assertEqual({k: lines[2]['progress'][k] for k in ('part', 'n', 'of', 'name', 'skipped', 'failed')},
                          {'part': 'blocks', 'n': 2, 'of': 3, 'name': 'Pump', 'skipped': 1, 'failed': 1})
-        self.assertEqual([m['step'] for m in self.stream if m['type'] == 'step'], ['tia_status', 'connect', 'full_export'])
+        self.assertEqual([m['step'] for m in self.stream if m['type'] == 'step'], ['checks', 'tia_status', 'connect', 'full_export'])
         self.assertEqual(json.loads(json.dumps(self.stream)), self.stream)
 
 
@@ -309,7 +348,7 @@ class Progress(unittest.TestCase):
         for i in range(50):
             rec.write(step=f's{i}')
         reader.join()
-        self.assertEqual((most[0], len(got)), (1, 100))
+        self.assertEqual((most[0], len(got)), (1, 101))     # the checks, then 50 each
 
     def test_a_log_that_fails_costs_the_log_and_the_bridges_stderr_is_read_to_its_end(self):
         """A bridge whose stderr nobody reads blocks on its next line (disk full, the log file held)."""

@@ -45,6 +45,8 @@ GIT_CONTEXT = ('GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PAR
                'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR')
 LOGS = 'logs'               # the bridge's logs of its calls: set aside in git calls, for a repo whose .gitignore lacks logs/
 OWN = 'tiabridge.json'      # the file connect writes anew in a repo it made before, its time of this connect in it
+DOCS = ('docs/project.md', 'docs/index.md', 'docs/log.md')     # connect writes each that is missing (TiaBridge\Repo.ps1,
+                                                                # Initialize-ProjectDocs)
 NAMED = 5                   # files not committed named in a refusal
 FAILED_NAMED = 3            # objects that did not export named in a failure
 CLIENT = 'report-run'       # the client of a report run's bridge in its state file (TiaBridge\State.ps1)
@@ -208,7 +210,7 @@ class Record:
         self.written = 0.0
         self.data = {'v': 1, 'started': now_text(), 'ended': None, 'step': 'checks', 'outcome': None, 'text': '', **fields}
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.write()
+        self.write(step='checks')
 
     def write(self, **fields):
         with self.lock:
@@ -266,23 +268,31 @@ def uncommitted(repo):
     return sorted(e[3:] for e in out.split('\0') if len(e) > 3)
 
 
-def undo_bookkeeping(repo, keep=()):
-    """tiabridge.json back as committed, which connect writes anew with its time of this connect in it, unless keep (the
-    files not committed before connect) holds it. Every other file stays: connect can wait minutes on TIA's "allow
-    access", and a change to one may be an edit the user saved meanwhile (edited_meanwhile). So do .gitignore and the
-    logs connect took out of git's index: lines connect adds there keep the bridge's own files out of git. A line added
-    is a change the run commits, also when TIA holds no change."""
+def missing_docs(repo):
+    """Those of DOCS the repo lacks, which connect writes."""
+    return [d for d in DOCS if not os.path.lexists(os.path.join(repo, *d.split('/')))]
+
+
+def undo_bookkeeping(repo, keep=(), made=()):
+    """After connect, a failed one too, what it writes of its own goes back: tiabridge.json as committed, which connect
+    writes anew with its time of this connect in it, unless keep (the files not committed before connect) holds it; and
+    the docs of made (missing_docs before connect) that stand now. Every other file stays: connect can wait minutes on
+    TIA's "allow access", and a file changed or made meanwhile may be the user's (changed_meanwhile). So do .gitignore
+    and the logs connect took out of git's index: lines connect adds there keep the bridge's own files out of git. A
+    line added is a change the run commits, also when TIA holds no change."""
     if OWN not in keep and git(repo, 'diff', '--name-only', 'HEAD', '--', OWN).stdout.strip():
         git(repo, 'checkout', '-q', 'HEAD', '--', OWN)
+    for d in made:
+        path = os.path.join(repo, *d.split('/'))
+        if os.path.isfile(path):
+            os.remove(path)
 
 
-def edited_meanwhile(repo):
-    """In a repo with every file committed before connect, the tracked files changed since but what connect changes of
-    its own (tiabridge.json, .gitignore, logs\\): edits saved while connect waited, which a run neither commits nor
-    puts back."""
-    out = git(repo, 'diff', '--name-only', '-z', 'HEAD', '--', '.', f':(exclude){LOGS}', ':(exclude).gitignore',
-              f':(exclude){OWN}').stdout
-    return [p for p in out.split('\0') if p]
+def changed_meanwhile(repo):
+    """In a repo with every file committed before connect, after undo_bookkeeping, the files changed or new since but
+    .gitignore, where connect adds lines, and logs\\: files the user saved or made while connect waited, which a run
+    neither commits nor puts back."""
+    return [f for f in uncommitted(repo) if f != '.gitignore']
 
 
 def named(files):
@@ -291,7 +301,8 @@ def named(files):
 
 
 def put_back(repo):
-    """The repo as at its last commit, the logs of the run's calls kept: it held nothing else before the run."""
+    """The repo as at its last commit, the logs of the run's calls kept: after connect it held nothing else. What the
+    export wrote goes, and with it what the user saved or made during the export."""
     git(repo, 'reset', '-q', '--hard', 'HEAD')
     git(repo, 'clean', '-fdq', '-e', f'/{LOGS}/')
 
@@ -396,8 +407,8 @@ class Job:
     run: export, commit, change report, in a repo with every file committed, put back when it cannot commit the whole
     project. The jobs of the VS Code extension are in vcjob.py."""
     name = CLIENT           # the record's job; the bridge's client mode is the report run's, else vc-ui
-    clean = True            # refuses a repo with files not committed or edited during connect, and puts it back after
-                            # a failed connect, export or commit
+    clean = True            # refuses a repo with files not committed, stops at files changed or made during connect,
+                            # and puts the repo back after a failed export or commit
     title = 'TIA dashboard'     # the commit's subject starts so
     again = 'press again'       # what the user does once a refusal's cause is gone
     no_project = 'The button works on a project an agent has connected to.'
@@ -451,7 +462,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     if mine and mine.get('pid') != pid and is_running(mine, procs):
         return {'outcome': 'refused', 'text': going(mine.get('project') or folder, mine.get('job'))}
     try:
-        with open(os.path.join(repo, 'tiabridge.json'), encoding='utf-8-sig') as f:
+        with open(os.path.join(repo, OWN), encoding='utf-8-sig') as f:
             path = json.load(f).get('projectPath')
     except (OSError, ValueError, AttributeError):
         path = None
@@ -460,7 +471,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     kept = {'reportRun': last} if last else {}
     rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,
                  **kept)
-    bridge = None
+    bridge = made = None
     try:
         if not isinstance(path, str) or not path:
             raise Stop('refused', f'Not run: {folder} records no TIA project. {job.no_project}')
@@ -490,15 +501,16 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
         if bridge_on(root, repo, tia.get('processId'), procs, bridge.pid):
             raise Stop('refused', BRIDGE_ON_IT)
         rec.write(step='connect')
+        made = missing_docs(repo)
         r = bridge.call('connect', {'project': path, 'repo': folder})
+        undo_bookkeeping(repo, dirty, made)
         if not r.get('ok'):
             why = reason(r)
             raise Stop('refused', why) if why.startswith('Not now:') else Stop('failed', f'Failed at connect: {why}')
-        undo_bookkeeping(repo, dirty)
-        edited = edited_meanwhile(repo) if job.clean else []
-        if edited:     # before the export, which would commit them, or put them back when it fails
-            raise Stop('refused', f'Not run: the repo has files changed while connect waited on TIA: {named(edited)}. '
-                                  f'They are left as they are: commit them or put them back, then {job.again}.')
+        changed = changed_meanwhile(repo) if job.clean else []
+        if changed:     # before the export, which would commit them, or put them back when it fails
+            raise Stop('refused', f'Not run: the repo has files changed or made while connect waited on TIA: {named(changed)}. '
+                                  f'They are left as they are: commit them or undo them, then {job.again}.')
         unsaved = bool(r.get('unsavedChanges'))
         rec.write(unsaved=unsaved)
         job.work(bridge, rec, repo, unsaved)
@@ -515,9 +527,19 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
                 bridge.close()
             except Exception:
                 pass
-    # a connect, export or commit that did not end as a commit leaves nothing: the repo was clean but for logs\ before
-    # connect, which writes to it (tiabridge.json, the docs it makes when missing) before it can still fail
-    if job.clean and outcome == 'failed' and rec.data['step'] in ('connect', 'full_export', 'commit'):
+    step = rec.data['step']
+    if made is not None and step == 'connect' and outcome == 'failed':
+        # connect's own back, also when the bridge ended in it; any other file left, as the user may have saved or made it
+        try:
+            undo_bookkeeping(repo, dirty, made)
+            if job.clean:
+                left = uncommitted(repo)
+                text += (f' Nothing was committed; files changed or made while connect ran are left as they are: {named(left)}.'
+                         if left else f' {PUT_BACK}')
+        except Exception as e:
+            text = f'{text} What connect wrote of its own could not be put back: {e}'
+    # an export or commit that did not end as a commit leaves nothing: after connect the repo held only what it commits
+    if job.clean and outcome == 'failed' and step in ('full_export', 'commit'):
         try:
             put_back(repo)
             text = text if text.endswith(PUT_BACK) else f'{text} {PUT_BACK}'
