@@ -13,8 +13,8 @@
 //   dispose()    ends the worker: its stdin is closed, which ends it, and it is killed if it has not ended in a while
 //
 // Started as <clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker [--cache-dir FOLDER] in the clone's folder,
-// with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start, so
-// a changed tiaCoop.clonePath takes effect with the next worker. Each request has an id of its own and its answer is
+// with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start and by
+// cloneChanged(), which the extension calls when tiaCoop.clonePath or the workspace's folders change. Each request has an id of its own and its answer is
 // matched by it. The worker answers one request at a time in the order they came, so a request's time runs only
 // while it is the oldest one waiting: the time the worker spends on it, not the time it waits behind others
 // (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the worker, busy with it, is ended and
