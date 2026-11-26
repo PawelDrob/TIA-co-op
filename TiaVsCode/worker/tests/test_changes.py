@@ -239,14 +239,22 @@ class Cache(Repo):
         self.assertTrue(self.diff(self.manifest('HEAD~1', 'HEAD', w=other), A, w=other)['cached'])
         self.assertFalse(first['cached'])
 
-    def test_a_change_of_a_called_blocks_interface_draws_the_caller_again(self):
-        commit(self.repo, {CALLER_PATH: CALLER.replace('END_FUNCTION_BLOCK', '// two\nEND_FUNCTION_BLOCK')})
-        m1 = self.manifest('HEAD~1', 'HEAD')
-        first = self.diff(m1, CALLER_PATH)
-        _put(self.repo, {DRIVE: CALLEE.replace('VAR_INPUT', 'VAR_INPUT\n        added : Bool;', 1)})
-        second = self.diff(self.manifest('HEAD~1', 'WORKTREE'), CALLER_PATH)
+    def assert_the_caller_drawn_again(self, drive):
+        """The caller's fragment of one pair, before and after its callee at drive changed the order of its pins."""
+        _put(self.repo, {CALLER_PATH: CALLER.replace('Contact( #a )', 'Contact( #b )', 1)})    # the call is drawn
+        first = self.diff(self.manifest(), CALLER_PATH)
+        _put(self.repo, {drive: CALLEE.replace('start : Bool;\n        speed : Int;', 'speed : Int;\n        start : Bool;')})
+        second = self.diff(self.manifest(), CALLER_PATH)
         self.assertFalse(second['cached'])
         self.assertNotEqual(first['html'], second['html'])
+
+    def test_a_change_of_a_called_blocks_interface_draws_the_caller_again(self):
+        self.assert_the_caller_drawn_again(DRIVE)
+
+    def test_a_called_block_in_a_folder_of_exports_named_hmi(self):
+        """A block of a folder of exports may stand anywhere, under hmi/ too."""
+        commit(self.repo, {DRIVE: None, 'hmi/Drives/Drive.s7dcl': CALLEE})
+        self.assert_the_caller_drawn_again('hmi/Drives/Drive.s7dcl')
 
     def test_a_called_block_changed_since_the_manifest(self):
         _put(self.repo, {CALLER_PATH: CALLER.replace('END_FUNCTION_BLOCK', '// two\nEND_FUNCTION_BLOCK')})
@@ -255,9 +263,11 @@ class Cache(Repo):
         self.assert_stale(m, CALLER_PATH)
 
     def test_a_change_no_block_is_drawn_with_leaves_a_blocks_fragment_cached(self):
+        logo = 'project/graphics/Logo.png'
+        commit(self.repo, {logo: 'one'})
         _put(self.repo, {A: CHANGED_A})
         self.diff(self.manifest(), A)
-        _put(self.repo, {DOOR: screen('Door', 11, rect('door', left=99))})
+        _put(self.repo, {logo: 'two'})
         self.assertTrue(self.diff(self.manifest(), A)['cached'])
 
     def test_a_tag_table_of_a_folder_of_exports_is_drawn_with_the_other_tables(self):
@@ -278,6 +288,77 @@ class Cache(Repo):
         again = self.diff(self.manifest(), one)
         self.assertFalse(again['cached'])
         self.assertIn('moved to table B', again['html'])
+
+    def test_a_repo_that_stops_being_a_project_repo_draws_again(self):
+        readme = os.path.join(self.repo, 'library', 'README.txt')
+        _put(self.repo, {TAGS: table('Plant'), 'tags/Extra.xml': table('Extra', tag('run', '%M1.0'))})
+        m = self.manifest()                                     # a project repo: tags/ is no folder of its exports
+        os.remove(readme)
+        self.assert_stale(m, TAGS)
+        _put(self.repo, {'library/README.txt': 'no types yet\n'})
+        self.assertNotIn('moved to table', self.diff(self.manifest(), TAGS)['html'])
+        os.remove(readme)                                       # now a folder of exports: tags/Extra.xml is read
+        again = self.diff(self.manifest(), TAGS)
+        self.assertEqual((False, True), (again['cached'], 'moved to table Extra' in again['html']))
+        _put(self.repo, {'library/README.txt': 'no types yet\n'})
+        _git(self.repo, 'add', '-A')
+        self.assertNotIn('moved to table', self.diff(self.manifest('HEAD', 'STAGED'), TAGS)['html'])
+        _git(self.repo, 'rm', '-q', '--cached', 'library/README.txt')
+        staged = self.diff(self.manifest('HEAD', 'STAGED'), TAGS)
+        self.assertEqual((False, True), (staged['cached'], 'moved to table Extra' in staged['html']))
+
+    def test_the_objects_drawn_together_are_in_the_key(self):
+        """The tables compared and the blocks of one name are those with a changed file, of any kind."""
+        commit(self.repo, {'plc/tags/Spare.xml': table('Spare', tag('jog', '%M2.0')), BLOCK: SRC, LIB: SRC,
+                           LIB[:-6] + '.libinfo': libinfo('1.0.0')})
+        _put(self.repo, {TAGS: table('Plant'), LIB: CHANGED_A, LIB[:-6] + '.libinfo': libinfo('1.0.1')})
+        self.diff(self.manifest(), TAGS)
+        self.diff(self.manifest(), LIB)
+        _put(self.repo, {'plc/tags/Spare.txt': 'notes\n', 'plc/blocks/T.txt': 'notes\n'})
+        m = self.manifest()
+        self.assertEqual((False, False), (self.diff(m, TAGS)['cached'], self.diff(m, LIB)['cached']))
+
+    def test_code_that_changes_while_it_draws_stores_nothing(self):
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        with mock.patch.object(cache, 'code_hash', return_value='edited'):
+            self.assertFalse(self.diff(m, A)['cached'])
+        self.assertEqual(0, len(self.w.cache))
+        self.assertFalse(self.diff(m, A)['cached'])
+        self.assertTrue(self.diff(m, A)['cached'])
+
+    def test_python_and_its_packages_are_of_the_code_that_draws(self):
+        with mock.patch.object(cache, 'runtime', return_value='another'):
+            self.assertNotEqual(cache.RENDERER, cache.renderer())
+        self.assertEqual(cache.RENDERER, cache.renderer())
+
+    def test_a_cache_file_that_is_no_database_is_set_aside(self):
+        folder = os.path.join(self.tmp, 'bad')
+        _put(folder, {cache.FILE: 'not a database ' * 300})
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            c = cache.Cache(folder)
+        self.addCleanup(c.close)
+        c.put('a', 'x')
+        self.assertEqual('x', c.get('a'))
+        self.assertTrue(os.path.isfile(os.path.join(folder, cache.FILE + '.unreadable')))
+        self.assertIn('set aside', said.getvalue())
+
+    def test_a_cache_that_fails_draws_without_it(self):
+        folder = os.path.join(self.tmp, 'bad')
+        _put(folder, {cache.FILE: 'not a database ' * 300})
+        with mock.patch('os.replace', side_effect=OSError('in use')), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            c = cache.Cache(folder)
+        c.put('a', 'x')
+        self.assertEqual((None, 0), (c.get('a'), len(c)))
+        self.assertIn('without a cache', said.getvalue())
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        self.w.cache._db.close()                                # every get and put now fails
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            got = [self.diff(m, A) for _ in range(2)]
+        self.assertEqual([False, False], [g['cached'] for g in got])
+        self.assertIn('the diff cache', said.getvalue())
 
     def test_another_language_draws_again(self):
         _put(self.repo, {A: CHANGED_A})
