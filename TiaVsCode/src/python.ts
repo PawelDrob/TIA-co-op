@@ -1,0 +1,96 @@
+// The clone's Python: which clone the extension runs on, the interpreter of its .venv, and the environment a process
+// of it starts with.
+//
+//   findClone(setting, places)  -> the clone: the setting tiaCoop.clonePath when given, else the first of places (the
+//                                  extension's folder, the workspace's folders) that lies in a clone, else undefined
+//   isClone(folder)             -> whether a folder is a TIA-co-op clone: it holds the worker and the change report
+//   interpreter(clone)          -> <clone>\.venv\Scripts\python.exe, checked: SetupError when the clone or its .venv
+//                                  is missing, with what to do
+//   processEnv(env)             -> env without the names git reads a repo from (GIT_CONTEXT)
+//
+// A worktree of the clone is a clone too, with a .venv of its own.
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+// Every name git reads a repo from, as git rev-parse --local-env-vars lists them, and as TiaAgentStatus\reportrun.py
+// strips them (a test holds this list to git's). Left by a parent (VS Code started from a git hook or alias), git
+// prefers them to -C and would read the parent's repo.
+export const GIT_CONTEXT = [
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
+    'GIT_OBJECT_DIRECTORY', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_GRAFT_FILE', 'GIT_INDEX_FILE',
+    'GIT_NO_REPLACE_OBJECTS', 'GIT_REPLACE_REF_BASE', 'GIT_PREFIX', 'GIT_SHALLOW_FILE', 'GIT_COMMON_DIR',
+];
+
+// What a clone holds: the worker and the change report it draws with
+const MARKS = [path.join('TiaVsCode', 'worker', '__main__.py'), path.join('TiaChangeReports', 'vscode_theme.py')];
+export const SETUP = 'powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1';
+
+export type SetupProblem = 'noClone' | 'notAClone' | 'noVenv';
+
+// A clone or its .venv that is not there: message says what to do; problem tells the three apart
+export class SetupError extends Error {
+    constructor(readonly problem: SetupProblem, message: string) {
+        super(message);
+        this.name = 'SetupError';
+    }
+}
+
+export function isClone(folder: string): boolean {
+    return MARKS.every((m) => fs.existsSync(path.join(folder, m)));
+}
+
+// The clone a folder lies in: the folder or the nearest folder above it that is one
+function cloneAbove(folder: string): string | undefined {
+    let f = path.resolve(folder);
+    for (;;) {
+        if (isClone(f)) {
+            return f;
+        }
+        const up = path.dirname(f);
+        if (up === f) {
+            return undefined;
+        }
+        f = up;
+    }
+}
+
+export function findClone(setting: string | undefined, places: readonly string[]): string | undefined {
+    if (setting && setting.trim()) {
+        return path.resolve(setting.trim());
+    }
+    for (const p of places) {
+        const c = cloneAbove(p);
+        if (c) {
+            return c;
+        }
+    }
+    return undefined;
+}
+
+export function interpreter(clone: string | undefined): string {
+    if (!clone) {
+        throw new SetupError('noClone', 'No TIA-co-op clone found: set tiaCoop.clonePath to the folder of your clone, '
+            + 'or open a folder inside it.');
+    }
+    if (!isClone(clone)) {
+        throw new SetupError('notAClone', `tiaCoop.clonePath is ${clone}, which is no TIA-co-op clone `
+            + '(it has no TiaVsCode\\worker): set it to the folder of your clone.');
+    }
+    const py = path.join(clone, '.venv', 'Scripts', 'python.exe');
+    if (!fs.existsSync(py)) {
+        throw new SetupError('noVenv', `The clone ${clone} has no Python environment (.venv): run first setup there, `
+            + `${SETUP}, or uv sync.`);
+    }
+    return py;
+}
+
+export function processEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const drop = new Set(GIT_CONTEXT);
+    const out: NodeJS.ProcessEnv = {};
+    for (const [k, v] of Object.entries(env)) {
+        if (!drop.has(k.toUpperCase())) {          // Windows: a name in any case is the same name
+            out[k] = v;
+        }
+    }
+    return out;
+}

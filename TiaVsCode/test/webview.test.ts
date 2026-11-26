@@ -1,0 +1,83 @@
+// The page of a webview: its policy, the nonce on the fragment's scripts, and its script keeping up with the theme
+// (run here on a stand-in of the page's document, as no test opens VS Code).
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as vm from 'node:vm';
+import { csp, shellHtml, THEME_MESSAGE, themeMessage, withNonce } from '../src/webview';
+
+const SOURCE = 'https://file+.vscode-resource.vscode-cdn.net';
+
+test('the policy fetches nothing and runs only scripts with the nonce', () => {
+    const p = csp(SOURCE, 'N1');
+    assert.ok(p.startsWith("default-src 'none'; "));
+    assert.match(p, /script-src 'nonce-N1'$/);
+    assert.ok(!/script-src[^;]*unsafe/.test(p), 'no inline script without the nonce, no eval');
+    assert.match(p, /style-src https:\/\/file\+\S+ 'unsafe-inline'/, "a fragment's <style> and style attributes");
+    assert.match(p, /img-src \S+ data: blob:/);
+    assert.ok(!/connect-src|frame-src/.test(p));
+});
+
+test("the nonce goes on every <script> tag and nothing inside a script's text", () => {
+    const html = '<div class="ldiff"><style>.ldiff{}</style><SCRIPT>var s = "<script>x<\\/script>";</SCRIPT>'
+        + '<script type="application/octet-stream" class="hmidata">H4sI</script><scripts></scripts>'
+        + '<p>&lt;script&gt;</p><script>\nf()</script ></div>';
+    assert.equal(withNonce(html, 'N'),
+        '<div class="ldiff"><style>.ldiff{}</style><script nonce="N">var s = "<script>x<\\/script>";</SCRIPT>'
+        + '<script nonce="N" type="application/octet-stream" class="hmidata">H4sI</script><scripts></scripts>'
+        + '<p>&lt;script&gt;</p><script nonce="N">\nf()</script ></div>');
+});
+
+test('the page: the policy, the title, the theme block after the head, the fragment and the script, all with the nonce',
+    () => {
+        const html = shellHtml({ cspSource: SOURCE, nonce: 'N2', title: 'FB_<Motor> & "Pump"',
+            themeCss: '@media screen{.ldiff{--page:rgba(1,2,3,1);}}</style>',
+            body: '<div class="ldiff"><script>a()</script></div>' });
+        assert.ok(html.includes(`content="${csp(SOURCE, 'N2')}"`));
+        assert.ok(html.includes('<title>FB_&lt;Motor&gt; &amp; &quot;Pump&quot;</title>'));
+        assert.ok(html.includes('<style id="tia-theme">@media screen{.ldiff{--page:rgba(1,2,3,1);}}<\\/style></style>'),
+            'a </ in the block does not end its element');
+        const scripts = html.match(/<script[^>]*>/g)!;
+        assert.equal(scripts.length, 2);
+        assert.ok(scripts.every((s) => s.includes('nonce="N2"')));
+    });
+
+// The page's script on a stand-in of its document: what it reads and sets
+function runShell(page: string) {
+    const html = shellHtml({ cspSource: SOURCE, nonce: 'N', title: 't', themeCss: '', body: '' });
+    const script = html.match(/<script nonce="N">([\s\S]*?)<\/script><\/body>/)![1];
+    const style = { textContent: '' };
+    const root = { style: { background: 'unset' } }, body = { style: { background: 'unset' } };
+    let onMessage: (e: { data: unknown }) => void = () => undefined;
+    const api = { postMessage: () => undefined };
+    const window: Record<string, unknown> = {
+        addEventListener: (type: string, f: typeof onMessage) => { if (type === 'message') onMessage = f; },
+    };
+    const sandbox = {
+        window, acquireVsCodeApi: () => api,
+        document: {
+            getElementById: (id: string) => (id === 'tia-theme' ? style : null),
+            querySelector: (sel: string) => (sel === '.ldiff' && page ? {} : null),
+            documentElement: root, body,
+        },
+        getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--page' ? ` ${page} ` : '') }),
+    };
+    vm.runInNewContext(script, sandbox);
+    return { style, root, body, window, api, send: (data: unknown) => onMessage({ data }) };
+}
+
+test("a theme message lays the new block over the page, and the page around the fragment takes its --page", () => {
+    const s = runShell('rgba(30,30,30,1)');
+    assert.equal(s.window.tiaVsCode, s.api, "the webview's API for the page's other scripts");
+    assert.equal(s.body.style.background, 'rgba(30,30,30,1)');
+    assert.equal(s.root.style.background, 'rgba(30,30,30,1)');
+    s.send(themeMessage('@media screen{.ldiff{--page:rgba(9,9,9,1);}}'));
+    assert.equal(s.style.textContent, '@media screen{.ldiff{--page:rgba(9,9,9,1);}}');
+    s.send({ type: 'other', css: 'x' });
+    s.send({ type: THEME_MESSAGE, css: 7 });
+    assert.equal(s.style.textContent, '@media screen{.ldiff{--page:rgba(9,9,9,1);}}', 'other messages change nothing');
+});
+
+test('a page with no fragment keeps the background VS Code gives it', () => {
+    const s = runShell('');
+    assert.equal(s.body.style.background, '');
+});

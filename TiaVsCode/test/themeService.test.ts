@@ -1,0 +1,182 @@
+// ThemeService and Shells on the stand-in of VS Code's API (vscodeStub.ts) and the real change report: the block of
+// the theme chosen, kept up as VS Code's theme and the settings change, and pages that follow it.
+import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { test } from 'node:test';
+import type * as vscode from 'vscode';
+import { Shells, type ShellHost } from '../src/shells';
+import { ThemeService } from '../src/themeService';
+import { DARK, LIGHT } from '../src/theme';
+import { THEME_MESSAGE } from '../src/webview';
+import { CLONE, delay, logs, PYTHON, tempDir } from './support';
+import { EventEmitter, stub } from './vscodeStub';
+
+type T = Parameters<typeof tempDir>[0];
+const THEMES = path.join(CLONE, 'TiaChangeReports', 'tests', 'fixtures', 'themes');
+const EXTENSION = { extensionPath: THEMES, packageJSON: { contributes: { themes: [
+    { id: 'Night', label: 'Night', uiTheme: 'vs-dark', path: './night.json' },
+    { id: 'Paper', label: 'Paper', uiTheme: 'vs', path: './paper.json' },
+] } } };
+
+function service(t: T) {
+    stub.reset();
+    stub.extensions = [EXTENSION];
+    stub.config['workbench.colorTheme'] = 'Night';
+    const storage = tempDir(t);
+    const l = logs();
+    const s = new ThemeService({ fsPath: storage } as vscode.Uri, () => CLONE, l.log);
+    t.after(() => s.dispose());
+    return { s, storage, ...l };
+}
+
+function changed(s: ThemeService): Promise<string> {
+    return new Promise((resolve) => {
+        const d = s.onDidChange((css) => {
+            d.dispose();
+            resolve(css);
+        });
+    });
+}
+
+const page = (css: string) => /--page:(rgba\([^)]*\))/.exec(css)?.[1];
+
+test("follows the theme VS Code runs, and its next one, read once for the setting and the theme told together",
+    async (t) => {
+        const { s } = service(t);
+        const night = await s.css();
+        assert.equal(night, execFileSync(PYTHON, ['-X', 'utf8', '-m', 'TiaChangeReports.vscode_theme',
+            path.join(THEMES, 'night.json')], { cwd: CLONE, encoding: 'utf8' }));
+        let fired = 0;
+        s.onDidChange(() => fired++);
+        const next = changed(s);
+        stub.setTheme('Paper', LIGHT);
+        const paper = await next;
+        assert.notEqual(page(paper), page(night));
+        assert.equal(s.latest, paper);
+        await delay(300);
+        assert.equal(fired, 1, 'one read for the two events');
+    });
+
+test('workbench.colorCustomizations reach the block, through a theme file that includes the running one',
+    async (t) => {
+        const { s, storage } = service(t);
+        await s.css();
+        const next = changed(s);
+        stub.set('workbench.colorCustomizations', { '[Night]': { 'editor.background': '#102030' } });
+        assert.equal(page(await next), 'rgba(16,32,48,1)');
+        const written = JSON.parse(fs.readFileSync(path.join(storage, 'vscode-theme.json'), 'utf8'));
+        assert.equal(written.include, path.join(THEMES, 'night.json'));
+    });
+
+test("tia: no block, the fragment's own colours; and back to VS Code's", async (t) => {
+    const { s } = service(t);
+    const night = await s.css();
+    let next = changed(s);
+    stub.set('tiaCoop.theme', 'tia');
+    assert.equal(await next, '');
+    next = changed(s);
+    stub.set('tiaCoop.theme', 'vscode');
+    assert.equal(await next, night);
+});
+
+test("file: the theme file set, watched; with none set the report's own, else TIA's", async (t) => {
+    const { s } = service(t);
+    const mine = path.join(tempDir(t), 'mine.json');
+    fs.writeFileSync(mine, JSON.stringify({ include: path.join(THEMES, 'night.json'),
+        colors: { 'editor.background': '#405060' } }));
+    stub.config['tiaCoop.theme'] = 'file';
+    stub.config['tiaCoop.themeFile'] = mine;
+    assert.equal(page(await s.css()), 'rgba(64,80,96,1)');
+    const w = stub.watchers.at(-1)!;
+    assert.equal(path.join(w.pattern.base.fsPath, w.pattern.pattern), mine);
+    let next = changed(s);
+    fs.writeFileSync(mine, JSON.stringify({ include: path.join(THEMES, 'night.json'),
+        colors: { 'editor.background': '#708090' } }));
+    w.changed.fire(undefined);
+    assert.equal(page(await next), 'rgba(112,128,144,1)', 'the file written again is read again');
+
+    const saved = process.env.TIA_CR_USER_THEME;
+    t.after(() => { process.env.TIA_CR_USER_THEME = saved; });
+    process.env.TIA_CR_USER_THEME = path.join(tempDir(t), 'theme.json');
+    next = changed(s);
+    stub.set('tiaCoop.themeFile', '');
+    assert.equal(await next, '', "no theme file of the report's: TIA's colours");
+    assert.ok(w.disposed);
+    assert.equal(path.join(stub.watchers.at(-1)!.pattern.base.fsPath, stub.watchers.at(-1)!.pattern.pattern),
+        process.env.TIA_CR_USER_THEME, 'the file is watched for when it is made');
+});
+
+test("a theme the report refuses is said once, and drawn in TIA's colours", async (t) => {
+    const { s, lines } = service(t);
+    const bad = path.join(tempDir(t), 'bad.json');
+    fs.writeFileSync(bad, '{"colors": {"editor.background": "red"}}');
+    stub.config['tiaCoop.theme'] = 'file';
+    stub.config['tiaCoop.themeFile'] = bad;
+    assert.equal(await s.css(), '');
+    s.refresh();
+    await delay(150);
+    assert.equal(await s.css(), '');
+    assert.equal(stub.errors.length, 1);
+    assert.match(stub.errors[0], /^TIA objects are drawn in TIA's colours: .*bad\.json/s);
+    assert.equal(lines.filter((l) => l.level === 'error').length, 2, 'the log has each');
+});
+
+test("a theme whose file no extension has is drawn in TIA's colours, said in the log", async (t) => {
+    const { s, lines } = service(t);
+    stub.config['workbench.colorTheme'] = 'Gone';
+    stub.kind = DARK;
+    assert.equal(await s.css(), '');
+    assert.ok(lines.some((l) => l.level === 'warn' && /Gone was not found/.test(l.text)));
+    assert.deepEqual(stub.errors, []);
+});
+
+// A webview host as Shells sees one: the html set, the messages posted, whether a message is delivered
+function host(delivered = true) {
+    const disposed = new EventEmitter<void>();
+    const posted: unknown[] = [];
+    const webview = {
+        html: '', cspSource: 'vscode-resource:', posted,
+        postMessage: async (m: unknown) => {
+            posted.push(m);
+            return h.delivered;
+        },
+    };
+    const h = { webview, onDidDispose: disposed.event, delivered, dispose: () => disposed.fire() };
+    return h as typeof h & ShellHost;
+}
+
+test('a page is in the theme it is shown in, and follows the next by a message', async (t) => {
+    const { s } = service(t);
+    const shells = new Shells(s);
+    t.after(() => shells.dispose());
+    const h = host();
+    await shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+    const night = await s.css();
+    assert.ok(h.webview.html.includes(`<style id="tia-theme">${night}</style>`));
+    const html = h.webview.html;
+    const next = changed(s);
+    stub.setTheme('Paper', LIGHT);
+    const paper = await next;
+    await delay(10);
+    assert.deepEqual(h.webview.posted, [{ type: THEME_MESSAGE, css: paper }]);
+    assert.equal(h.webview.html, html, 'the page stays where it stands');
+});
+
+test('a page that drops the message gets its html again in the new theme; a page disposed gets nothing', async (t) => {
+    const { s } = service(t);
+    const shells = new Shells(s);
+    t.after(() => shells.dispose());
+    const hidden = host(false), gone = host();
+    await shells.show(hidden, 'A', '<div class="ldiff">a</div>');
+    await shells.show(gone, 'B', '<div class="ldiff">b</div>');
+    gone.dispose();
+    const next = changed(s);
+    stub.setTheme('Paper', LIGHT);
+    const paper = await next;
+    await delay(10);
+    assert.ok(hidden.webview.html.includes(`<style id="tia-theme">${paper}</style>`));
+    assert.ok(hidden.webview.html.includes('<div class="ldiff">a</div>'));
+    assert.deepEqual(gone.webview.posted, []);
+});

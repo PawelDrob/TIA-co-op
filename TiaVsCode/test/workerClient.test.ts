@@ -1,0 +1,246 @@
+// WorkerClient on a worker that is no process (support.FakeWorker): ids, times, ends, setup errors, the environment.
+import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import * as path from 'node:path';
+import { test } from 'node:test';
+import { GIT_CONTEXT, SetupError } from '../src/python';
+import {
+    INVALID_PARAMS, WorkerClient, WorkerError, WorkerStopped, WorkerTimeout, type WorkerClientOptions,
+} from '../src/workerClient';
+import { delay, fakeClone, fakeSpawn, logs, tempDir, type FakeWorker } from './support';
+
+function client(t: Parameters<typeof fakeClone>[0], more: Partial<WorkerClientOptions> = {},
+    onRequest?: (w: FakeWorker, r: { id: number; method: string }) => void) {
+    const clone = fakeClone(t);
+    const f = fakeSpawn(onRequest);
+    const l = logs();
+    const c = new WorkerClient({ clone: () => clone, log: l.log, spawn: f.spawn, backoff: [10, 10, 10], ...more });
+    t.after(() => c.dispose());
+    return { c, clone, ...f, ...l };
+}
+
+test('a request is a line of JSON-RPC 2.0 with an id of its own, and its answer is matched by the id', async (t) => {
+    const { c, workers } = client(t);
+    const a = c.request('commits', { repo: 'R' });
+    const b = c.request('view_object', { path: 'P' });
+    await delay(5);
+    const w = workers[0];
+    assert.equal(w.received.length, 2);
+    assert.deepEqual(w.received[0], { jsonrpc: '2.0', id: w.received[0].id, method: 'commits', params: { repo: 'R' } });
+    assert.notEqual(w.received[0].id, w.received[1].id);
+    w.reply(w.received[1].id, 'b');               // in another order than asked: each to its own
+    w.reply(w.received[0].id, 'a');
+    assert.deepEqual(await Promise.all([a, b]), ['a', 'b']);
+    assert.equal(workers.length, 1);
+});
+
+test('a refusal is a WorkerError with the code and the method', async (t) => {
+    const { c, workers } = client(t, {}, (w, r) => w.refuse(r.id, INVALID_PARAMS, 'skip is 0 or more'));
+    const e = await c.request('commits', { skip: -1 }).catch((x) => x);
+    assert.ok(e instanceof WorkerError);
+    assert.equal(e.code, INVALID_PARAMS);
+    assert.equal(e.method, 'commits');
+    assert.equal(e.message, 'skip is 0 or more');
+    assert.equal(workers.length, 1, 'the worker goes on after a refusal');
+});
+
+test('the methods send their parameters by name, the language of the setting with them', async (t) => {
+    const { c, workers } = client(t, { language: () => 'de-DE' }, (w, r) => w.reply(r.id, {}));
+    await c.viewObject('C:/x/A.s7dcl');
+    await c.diffManifest('C:/repo', 'HEAD');
+    await c.diffObject('m1', 'block:a>b');
+    await c.commits('C:/repo', 50, 10, 'main');
+    await c.statusSnapshot();
+    assert.deepEqual(workers[0].received.map((r) => [r.method, r.params]), [
+        ['view_object', { path: 'C:/x/A.s7dcl', lang: 'de-DE' }],
+        ['diff_manifest', { repo: 'C:/repo', rev1: 'HEAD', rev2: 'WORKTREE', lang: 'de-DE' }],
+        ['diff_object', { manifest: 'm1', object: 'block:a>b' }],
+        ['commits', { repo: 'C:/repo', skip: 50, limit: 10, rev: 'main' }],
+        ['status_snapshot', {}],
+    ]);
+});
+
+test('the worker is started from the clone, with -X utf8, the cache folder and no git context', async (t) => {
+    const env = { PATH: 'C:\\bin', GIT_DIR: 'C:\\parent\\.git', git_index_file: 'x', GIT_AUTHOR_NAME: 'kept' };
+    const { c, clone, workers } = client(t, { env, cacheDir: 'C:\\cache' }, (w, r) => w.reply(r.id, 1));
+    await c.request('commits');
+    const w = workers[0];
+    assert.equal(w.command, path.join(clone, '.venv', 'Scripts', 'python.exe'));
+    assert.deepEqual(w.args, ['-X', 'utf8', '-m', 'TiaVsCode.worker', '--cache-dir', 'C:\\cache']);
+    assert.equal(w.options.cwd, clone);
+    assert.deepEqual(w.options.env, { PATH: 'C:\\bin', GIT_AUTHOR_NAME: 'kept' });
+    assert.equal(w.options.windowsHide, true);
+});
+
+test("the names stripped are those git reads a repo from, as git lists them", () => {
+    const listed = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split(/\r?\n/)
+        .filter(Boolean);
+    assert.deepEqual([...GIT_CONTEXT].sort(), listed.sort());
+});
+
+test("a request's time runs only while it is the oldest waiting: the time the worker spends on it", async (t) => {
+    const { c, workers } = client(t, { timeouts: { slow: 150 } });
+    const a = c.request('slow');
+    const b = c.request('slow');
+    await delay(100);
+    const w = workers[0];
+    w.reply(w.received[0].id, 'a');
+    await delay(100);                             // b has waited 200 ms, 100 of them as the oldest
+    w.reply(w.received[1].id, 'b');
+    assert.deepEqual(await Promise.all([a, b]), ['a', 'b']);
+});
+
+test('a request out of time is refused, and a new worker answers the others', async (t) => {
+    const { c, workers, lines } = client(t, { timeouts: { hangs: 40, other: 1000 } });
+    const a = c.request('hangs');
+    const b = c.request('other');
+    const e = await a.catch((x) => x);
+    assert.ok(e instanceof WorkerTimeout, String(e));
+    assert.equal(e.method, 'hangs');
+    await delay(5);
+    assert.ok(workers[0].killed || workers[0].exitCode !== null, 'the worker busy with it is ended');
+    assert.equal(workers.length, 2);
+    const again = workers[1].received;
+    assert.deepEqual(again.map((r) => r.method), ['other']);
+    workers[1].reply(again[0].id, 'b');
+    assert.equal(await b, 'b');
+    assert.ok(lines.some((l) => l.level === 'warn' && /hangs/.test(l.text)));
+});
+
+test('a worker that ends unasked: the request it answered is refused with what it said, the others go to the next',
+    async (t) => {
+        const { c, workers, lines } = client(t);
+        const a = c.request('first');
+        const b = c.request('second');
+        await delay(5);
+        workers[0].stderr.write('Traceback (most recent call last):\nMemoryError\n');
+        await delay(5);
+        workers[0].end(1, null);
+        const e = await a.catch((x) => x);
+        assert.ok(e instanceof WorkerStopped, String(e));
+        assert.match(e.message, /exit code 1 while answering first/);
+        assert.match(e.message, /MemoryError/);
+        await delay(40);                              // the backoff, 10 ms
+        assert.equal(workers.length, 2);
+        assert.deepEqual(workers[1].received.map((r) => r.method), ['second']);
+        workers[1].reply(workers[1].received[0].id, 'b');
+        assert.equal(await b, 'b');
+        assert.ok(lines.some((l) => l.level === 'info' && l.text === 'worker: MemoryError'), 'stderr goes to the log');
+        assert.ok(lines.some((l) => l.level === 'error' && /exit code 1/.test(l.text)));
+    });
+
+test('a new worker starts after an end unasked though nothing waits, after the backoff', async (t) => {
+    const { c, workers } = client(t, { backoff: [60] }, (w, r) => w.reply(r.id, 1));
+    await c.request('x');
+    workers[0].end(3, null);
+    await delay(20);
+    assert.equal(workers.length, 1, 'not before the backoff');
+    await delay(80);
+    assert.equal(workers.length, 2);
+    assert.ok(c.running);
+});
+
+test('after as many ends in a row as the backoff has steps the client gives up, until restart', async (t) => {
+    const f = fakeSpawn();
+    const workers = f.workers;
+    const c = new WorkerClient({
+        clone: () => clone, log: () => undefined, backoff: [5, 5],
+        spawn: (...a) => {
+            const p = f.spawn(...a);
+            setImmediate(() => (p as unknown as FakeWorker).end(1, null));      // each ends as it starts
+            return p;
+        },
+    });
+    const clone = fakeClone(t);
+    t.after(() => c.dispose());
+    const e = await c.request('x').catch((x) => x);
+    assert.ok(e instanceof WorkerStopped);
+    await delay(60);
+    assert.equal(workers.length, 3, 'the first and two more');
+    const refused = await c.request('y').catch((x) => x);
+    assert.ok(refused instanceof WorkerStopped);
+    assert.match(refused.message, /ended 2 times in a row.*Restart the worker/s);
+    assert.equal(workers.length, 3, 'no worker for a request after it gave up');
+    c.restart();
+    assert.equal(workers.length, 4, 'restart tries again');
+});
+
+test('an answer between two ends starts the count again', async (t) => {
+    let n = 0;
+    const { c, workers } = client(t, { backoff: [5] }, (w, r) => {
+        if (n++ % 2) {
+            w.end(1, null);
+        } else {
+            w.reply(r.id, 'ok');
+        }
+    });
+    for (let i = 0; i < 3; i++) {
+        assert.equal(await c.request('a'), 'ok');
+        await c.request('b').catch(() => undefined);
+        await delay(30);
+    }
+    assert.equal(workers.length, 4);
+    assert.equal(await c.request('a'), 'ok', 'never gave up');
+});
+
+test('restart sends every request waiting to a new worker, of the clone as it is then', async (t) => {
+    const first = fakeClone(t), second = fakeClone(t);
+    let clone = first;
+    const f = fakeSpawn();
+    const c = new WorkerClient({ clone: () => clone, log: () => undefined, spawn: f.spawn });
+    t.after(() => c.dispose());
+    const a = c.request('a');
+    await delay(5);
+    clone = second;
+    c.restart();
+    await delay(5);
+    assert.equal(f.workers.length, 2);
+    assert.equal(f.workers[1].options.cwd, second);
+    assert.deepEqual(f.workers[1].received.map((r) => r.method), ['a']);
+    f.workers[1].reply(f.workers[1].received[0].id, 'A');
+    assert.equal(await a, 'A');
+    await delay(5);
+    assert.ok(f.workers[0].exitCode !== null, 'the old worker ended');
+});
+
+test('a clone that is missing, no clone or has no .venv is a SetupError that says what to do, and no process starts',
+    async (t) => {
+        const cases: [string | undefined, string, RegExp][] = [
+            [undefined, 'noClone', /set tiaCoop\.clonePath/],
+            [tempDir(t), 'notAClone', /no TIA-co-op clone/],
+            [fakeClone(t, false), 'noVenv', /setup\.ps1/],
+        ];
+        for (const [clone, problem, says] of cases) {
+            const f = fakeSpawn();
+            const c = new WorkerClient({ clone: () => clone, log: () => undefined, spawn: f.spawn });
+            const e = await c.request('x').catch((x) => x);
+            assert.ok(e instanceof SetupError, String(e));
+            assert.equal(e.problem, problem);
+            assert.match(e.message, says);
+            assert.equal(f.workers.length, 0);
+            await c.dispose();
+        }
+    });
+
+test('dispose closes the worker\'s stdin, refuses what waits and what comes after', async (t) => {
+    const { c, workers } = client(t);
+    const a = c.request('a');
+    await delay(5);
+    const done = c.dispose();
+    assert.ok((await a.catch((x) => x)) instanceof WorkerStopped);
+    await done;
+    assert.equal(workers[0].exitCode, 0, 'it ended as stdin ended, not killed');
+    assert.equal(workers[0].killed, false);
+    assert.ok((await c.request('b').catch((x) => x)) instanceof WorkerStopped);
+    assert.equal(workers.length, 1);
+});
+
+test('a line that is no JSON, or answers nothing waiting, is logged and the client goes on', async (t) => {
+    const { c, workers, lines } = client(t);
+    const a = c.request('a');
+    await delay(5);
+    workers[0].stdout.write('not json\n{"jsonrpc":"2.0","id":999,"result":1}\n');
+    workers[0].reply(workers[0].received[0].id, 'A');
+    assert.equal(await a, 'A');
+    assert.equal(lines.filter((l) => l.level === 'warn').length, 2);
+});

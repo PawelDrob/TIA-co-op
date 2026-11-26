@@ -1,0 +1,71 @@
+// The extension's start: the TIA Bridge output, the worker, the theme and the webview shells, for the views and editors
+// that show TIA objects. activate returns them (Services) to those and to tests.
+//
+// The clone (tiaCoop.clonePath, else the one the extension or a workspace folder lies in) is asked for at each start
+// of the worker; a changed tiaCoop.clonePath starts a worker that runs again. showWorkerError says what went wrong with
+// a request in a message, with the action that helps: the setting when the clone is missing or wrong, the output
+// otherwise, a new worker after the client gave up.
+import * as vscode from 'vscode';
+import { findClone, SetupError } from './python';
+import { Shells } from './shells';
+import { ThemeService } from './themeService';
+import { WorkerClient, WorkerStopped, type Log } from './workerClient';
+
+export const OUTPUT = 'TIA Bridge';
+
+export interface Services {
+    output: vscode.LogOutputChannel;
+    worker: WorkerClient;
+    themes: ThemeService;
+    shells: Shells;
+    clone: () => string | undefined;
+    showWorkerError: (e: unknown) => Promise<void>;
+}
+
+export function activate(context: vscode.ExtensionContext): Services {
+    const output = vscode.window.createOutputChannel(OUTPUT, { log: true });
+    const settings = () => vscode.workspace.getConfiguration('tiaCoop');
+    const clone = () => findClone(settings().get<string>('clonePath'),
+        [context.extensionPath, ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)]);
+    const log: Log = (level, text) => output[level](text);
+    const worker = new WorkerClient({ clone, log, language: () => settings().get<string>('language', 'en-US') });
+    const themes = new ThemeService(context.globalStorageUri, clone, log);
+    const shells = new Shells(themes);
+
+    const showWorkerError = async (e: unknown) => {
+        const message = e instanceof Error ? e.message : String(e);
+        if (e instanceof SetupError && e.problem !== 'noVenv') {
+            if (await vscode.window.showErrorMessage(message, 'Open Settings') === 'Open Settings') {
+                await vscode.commands.executeCommand('workbench.action.openSettings', 'tiaCoop.clonePath');
+            }
+        } else if (e instanceof WorkerStopped && !worker.running) {
+            if (await vscode.window.showErrorMessage(message, 'Restart the worker', 'Show Output')
+                === 'Restart the worker') {
+                worker.restart();
+            } else {
+                output.show(true);
+            }
+        } else if (await vscode.window.showErrorMessage(message, 'Show Output') === 'Show Output') {
+            output.show(true);
+        }
+    };
+
+    context.subscriptions.push(
+        output, themes, shells, { dispose: () => void worker.dispose() },
+        vscode.commands.registerCommand('tiaCoop.restartWorker', () => worker.restart()),
+        vscode.commands.registerCommand('tiaCoop.showOutput', () => output.show()),
+        vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('tiaCoop.clonePath')) {
+                if (worker.running) {
+                    worker.restart();
+                }
+                themes.refresh();
+            }
+        }),
+    );
+    return { output, worker, themes, shells, clone, showWorkerError };
+}
+
+export function deactivate(): void {
+    // context.subscriptions end the worker
+}

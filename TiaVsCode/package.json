@@ -1,0 +1,87 @@
+{
+  "name": "tia-vscode",
+  "displayName": "TIA co-op",
+  "description": "TIA Portal V20 exports in VS Code: their blocks, tables and HMI objects drawn as the change report draws them.",
+  "version": "0.1.0",
+  "publisher": "tia-co-op",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization",
+    "SCM Providers"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "tiaCoop.restartWorker",
+        "title": "Restart the worker",
+        "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.showOutput",
+        "title": "Show the TIA Bridge output",
+        "category": "TIA"
+      }
+    ],
+    "configuration": {
+      "title": "TIA co-op",
+      "properties": {
+        "tiaCoop.clonePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The folder of your TIA-co-op clone, whose `.venv` runs the worker. Empty: the clone the open workspace or the extension lies in. First setup writes it."
+        },
+        "tiaCoop.notifyOnNeedsYou": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show a notification when an agent's TIA work needs you."
+        },
+        "tiaCoop.language": {
+          "type": "string",
+          "default": "en-US",
+          "markdownDescription": "The language of the project texts the drawings show, as TIA names it (`en-US`, `de-DE`, ...)."
+        },
+        "tiaCoop.theme": {
+          "type": "string",
+          "enum": [
+            "vscode",
+            "tia",
+            "file"
+          ],
+          "enumDescriptions": [
+            "Follow the colour theme VS Code runs, and your workbench.colorCustomizations.",
+            "TIA Portal's own colours.",
+            "The theme file of tiaCoop.themeFile, else the change report's own (%LOCALAPPDATA%\\tia-co-op\\theme.json)."
+          ],
+          "default": "vscode",
+          "markdownDescription": "The colours TIA objects are drawn in."
+        },
+        "tiaCoop.themeFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "A VS Code color theme file (`.json` or `.tmTheme`) to draw in when `#tiaCoop.theme#` is `file`. Empty: the change report's own, `%LOCALAPPDATA%\\tia-co-op\\theme.json`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node scripts/build.mjs --tests && node scripts/test.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

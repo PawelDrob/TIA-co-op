@@ -1,0 +1,97 @@
+// A stand-in for VS Code's API, the part ThemeService and Shells use, so that they run headless: the test build
+// (scripts/build.mjs --tests) takes it for the module vscode. stub holds what the tests set and what was said.
+type Listener<T> = (v: T) => void;
+
+export class EventEmitter<T> {
+    private listeners: Listener<T>[] = [];
+    event = (l: Listener<T>) => {
+        this.listeners.push(l);
+        return { dispose: () => { this.listeners = this.listeners.filter((x) => x !== l); } };
+    };
+    fire(v: T): void {
+        for (const l of [...this.listeners]) {
+            l(v);
+        }
+    }
+    dispose(): void {
+        this.listeners = [];
+    }
+}
+
+export class RelativePattern {
+    constructor(readonly base: { fsPath: string }, readonly pattern: string) {}
+}
+
+export const Uri = { file: (fsPath: string) => ({ fsPath }) };
+
+interface Watcher {
+    pattern: RelativePattern;
+    changed: EventEmitter<unknown>;
+    disposed: boolean;
+}
+
+const themeChanged = new EventEmitter<unknown>();
+const configChanged = new EventEmitter<{ affectsConfiguration: (s: string) => boolean }>();
+const extensionsChanged = new EventEmitter<void>();
+
+export const stub = {
+    config: {} as Record<string, unknown>,
+    kind: 2,
+    extensions: [] as { extensionPath: string; packageJSON: unknown }[],
+    errors: [] as string[],
+    watchers: [] as Watcher[],
+    // VS Code shows another theme: its setting, then the theme, as VS Code tells them
+    setTheme(id: string, kind: number): void {
+        this.config['workbench.colorTheme'] = id;
+        configChanged.fire({ affectsConfiguration: (s) => s === 'workbench.colorTheme' || s === 'workbench' });
+        this.kind = kind;
+        themeChanged.fire({ kind });
+    },
+    set(key: string, value: unknown): void {
+        this.config[key] = value;
+        configChanged.fire({ affectsConfiguration: (s) => key === s || key.startsWith(s + '.') });
+    },
+    reset(): void {
+        this.config = {};
+        this.kind = 2;
+        this.extensions = [];
+        this.errors = [];
+        this.watchers = [];
+    },
+};
+
+export const window = {
+    get activeColorTheme() {
+        return { kind: stub.kind };
+    },
+    onDidChangeActiveColorTheme: themeChanged.event,
+    showErrorMessage: async (m: string) => {
+        stub.errors.push(m);
+        return undefined;
+    },
+};
+
+export const workspace = {
+    getConfiguration: (section?: string) => ({
+        get: (k: string, d?: unknown) => {
+            const key = section ? `${section}.${k}` : k;
+            return key in stub.config ? stub.config[key] : d;
+        },
+    }),
+    onDidChangeConfiguration: configChanged.event,
+    createFileSystemWatcher: (pattern: RelativePattern) => {
+        const w: Watcher = { pattern, changed: new EventEmitter<unknown>(), disposed: false };
+        stub.watchers.push(w);
+        return {
+            onDidChange: w.changed.event, onDidCreate: w.changed.event, onDidDelete: w.changed.event,
+            dispose: () => { w.disposed = true; },
+        };
+    },
+};
+
+export const extensions = {
+    get all() {
+        return stub.extensions;
+    },
+    onDidChange: extensionsChanged.event,
+};

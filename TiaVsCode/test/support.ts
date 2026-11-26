@@ -1,0 +1,131 @@
+// What the tests share: the clone they run in, folders of their own, and a worker process that is no process.
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { findClone } from '../src/python';
+
+// The clone this folder is in (out/test/ when built)
+export const CLONE = findClone(undefined, [__dirname])!;
+export const PYTHON = path.join(CLONE, '.venv', 'Scripts', 'python.exe');
+
+export function tempDir(t: { after: (fn: () => void) => void }): string {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-vscode-test-'));
+    t.after(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 }));
+    return d;
+}
+
+// A folder that passes for a clone: the files a clone is told by and an empty .venv\Scripts\python.exe
+export function fakeClone(t: { after: (fn: () => void) => void }, venv = true): string {
+    const d = tempDir(t);
+    for (const f of ['TiaVsCode/worker/__main__.py', 'TiaChangeReports/vscode_theme.py']) {
+        fs.mkdirSync(path.join(d, path.dirname(f)), { recursive: true });
+        fs.writeFileSync(path.join(d, f), '');
+    }
+    if (venv) {
+        fs.mkdirSync(path.join(d, '.venv', 'Scripts'), { recursive: true });
+        fs.writeFileSync(path.join(d, '.venv', 'Scripts', 'python.exe'), '');
+    }
+    return d;
+}
+
+export interface Request {
+    jsonrpc: string;
+    id: number;
+    method: string;
+    params: Record<string, unknown>;
+}
+
+// A worker as the client sees one: requests read from stdin, answers written by the test
+export class FakeWorker extends EventEmitter {
+    readonly stdin = new PassThrough();
+    readonly stdout = new PassThrough();
+    readonly stderr = new PassThrough();
+    exitCode: number | null = null;
+    signalCode: string | null = null;
+    readonly received: Request[] = [];
+    killed = false;
+    private rest = '';
+
+    constructor(readonly pid: number, readonly command: string, readonly args: readonly string[],
+        readonly options: SpawnOptions, onRequest?: (w: FakeWorker, r: Request) => void) {
+        super();
+        this.stdin.setEncoding('utf8');
+        this.stdin.on('data', (c: string) => {
+            this.rest += c;
+            let i: number;
+            while ((i = this.rest.indexOf('\n')) >= 0) {
+                const r = JSON.parse(this.rest.slice(0, i)) as Request;
+                this.rest = this.rest.slice(i + 1);
+                this.received.push(r);
+                this.emit('request', r);
+                onRequest?.(this, r);
+            }
+        });
+        this.stdin.on('finish', () => this.end(0, null));        // as the worker: it ends when stdin ends
+    }
+
+    reply(id: number, result: unknown): void {
+        this.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+    }
+
+    refuse(id: number, code: number, message: string): void {
+        this.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }) + '\n');
+    }
+
+    end(code: number | null, signal: string | null): void {
+        if (this.exitCode !== null || this.signalCode !== null) {
+            return;
+        }
+        this.exitCode = code;
+        this.signalCode = signal;
+        this.stdout.end();
+        this.stderr.end();
+        setImmediate(() => {
+            this.emit('exit', code, signal);
+            this.emit('close', code, signal);
+        });
+    }
+
+    kill(): boolean {
+        this.killed = true;
+        this.end(null, 'SIGTERM');
+        return true;
+    }
+
+    // The next request it reads
+    next(): Promise<Request> {
+        return new Promise((resolve) => this.once('request', resolve));
+    }
+}
+
+// spawn for a WorkerClient: each call a FakeWorker, kept in order
+export function fakeSpawn(onRequest?: (w: FakeWorker, r: Request) => void) {
+    const workers: FakeWorker[] = [];
+    const spawned: ((w: FakeWorker) => void)[] = [];
+    const spawn = (command: string, args: readonly string[], options: SpawnOptions) => {
+        const w = new FakeWorker(-1 - workers.length, command, args, options, onRequest);   // no process's number
+        workers.push(w);
+        spawned.shift()?.(w);
+        return w as unknown as ChildProcess;
+    };
+    // The worker the spawn after those so far makes
+    const nextWorker = () => new Promise<FakeWorker>((resolve) => spawned.push(resolve));
+    return { spawn, workers, nextWorker };
+}
+
+export function delay(ms: number): Promise<void> {
+    return new Promise((r) => setTimeout(r, ms));
+}
+
+export interface LogLine {
+    level: string;
+    text: string;
+}
+
+export function logs(): { log: (level: 'info' | 'warn' | 'error', text: string) => void; lines: LogLine[] } {
+    const lines: LogLine[] = [];
+    return { log: (level, text) => lines.push({ level, text }), lines };
+}

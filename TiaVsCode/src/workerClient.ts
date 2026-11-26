@@ -1,0 +1,465 @@
+// WorkerClient: the extension's side of the worker (TiaVsCode\worker), one long-lived Python process on the clone's
+// .venv that answers JSON-RPC 2.0, a line each way (the contract: TiaVsCode\worker\__init__.py and server.py).
+//
+//   request(method, params, timeoutMs?) -> the result; WorkerError with the worker's code when it refuses,
+//                                          SetupError (python.ts) when the clone or its .venv is missing,
+//                                          WorkerTimeout, WorkerStopped
+//   viewObject, diffManifest, diffObject, commits, statusSnapshot -> request of that method, the language added
+//   start()      starts the worker now, not at the first request
+//   restart()    a new worker, the requests waiting sent to it again; after the client gave up, it tries again
+//   dispose()    ends the worker: its stdin is closed, which ends it, and it is killed if it has not ended in a while
+//
+// Started as <clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker [--cache-dir FOLDER] in the clone's folder,
+// with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start, so
+// a changed tiaCoop.clonePath takes effect with the next worker. Each request has an id of its own and its answer is
+// matched by it. The worker answers one request at a time in the order they came, so a request's time runs only
+// while it is the oldest one waiting: the time the worker spends on it, not the time it waits behind others
+// (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the worker, busy with it, is ended and
+// replaced at once by a new one that gets the others; every method only reads, so asking again is safe. The
+// worker's stderr goes to the log a line each. When the worker ends unasked, the request it was answering is refused
+// with WorkerStopped and what it said last on stderr, and a new worker starts after BACKOFF[n] for the nth end in a
+// row, the others sent to it; after BACKOFF.length ends in a row with no answer between, the client gives up: every
+// request is refused, saying so, until restart(). A new worker has none of the old one's manifests: diff_object then
+// answers UNKNOWN_MANIFEST.
+//
+// The .venv's python.exe is a launcher that runs the interpreter as a process of its own; ending the launcher ends
+// the interpreter too (the integration tests hold that none is left).
+import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import type { Readable } from 'node:stream';
+import { interpreter, processEnv, SetupError } from './python';
+
+// The worker's error codes (TiaVsCode\worker\server.py)
+export const PARSE_ERROR = -32700, INVALID_REQUEST = -32600, NO_METHOD = -32601, INVALID_PARAMS = -32602;
+export const INTERNAL = -32603, FAILED = -32000, UNKNOWN_MANIFEST = -32001, STALE_MANIFEST = -32002;
+
+// The longest the worker may take over one request, in ms. Measured on the fixtures and on repos of 306 blocks and of
+// 123 HMI files (ticket 01's ninth audit): a manifest 0.2 to 1.1 s, a draw of an object not cached up to 0.8 s, one
+// cached under 1 ms. A bigger repo or a busy PC takes longer: these are far above those times, so that only a worker
+// that hangs runs out of them. The first request also waits for the worker to start.
+export const TIMEOUTS: Readonly<Record<string, number>> = {
+    view_object: 30_000,
+    diff_manifest: 60_000,
+    diff_object: 60_000,
+    commits: 30_000,
+    status_snapshot: 15_000,
+};
+export const DEFAULT_TIMEOUT = 30_000;
+// ms before a new worker after the 1st, 2nd, ... end in a row
+export const BACKOFF: readonly number[] = [500, 1_000, 2_000, 4_000, 8_000];
+const STOP_GRACE = 3_000;       // ms a worker has to end once its stdin is closed
+const STDERR_KEPT = 20;         // the last lines of stderr an end unasked is told with
+
+export type Spawn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+export type Log = (level: 'info' | 'warn' | 'error', text: string) => void;
+
+export interface WorkerClientOptions {
+    clone: () => string | undefined;          // the clone's folder, asked at each start
+    log: Log;
+    language?: () => string;                  // the lang of view_object and diff_manifest (default en-US)
+    cacheDir?: string;                        // --cache-dir (default the worker's, %LOCALAPPDATA%\tia-co-op)
+    env?: NodeJS.ProcessEnv;                  // default process.env
+    spawn?: Spawn;
+    timeouts?: Readonly<Record<string, number>>;
+    backoff?: readonly number[];
+}
+
+// The worker refused a request: code is one of the codes above
+export class WorkerError extends Error {
+    constructor(readonly code: number, message: string, readonly method: string) {
+        super(message);
+        this.name = 'WorkerError';
+    }
+}
+
+export class WorkerTimeout extends Error {
+    constructor(readonly method: string, readonly ms: number) {
+        super(`The worker took more than ${ms / 1000} s over ${method}, and was started again.`);
+        this.name = 'WorkerTimeout';
+    }
+}
+
+// The worker ended while answering, the client gave up on it, or it was disposed
+export class WorkerStopped extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'WorkerStopped';
+    }
+}
+
+interface Pending {
+    id: number;
+    method: string;
+    line: string;
+    ms: number;
+    sent: boolean;
+    timer?: NodeJS.Timeout;
+    resolve: (v: unknown) => void;
+    reject: (e: Error) => void;
+}
+
+export class WorkerClient {
+    private proc?: ChildProcess;
+    private readonly pending = new Map<number, Pending>();   // in the order sent, as the worker answers
+    private nextId = 0;
+    private ends = 0;                 // ends unasked in a row, with no answer between
+    private restartTimer?: NodeJS.Timeout;
+    private gaveUp?: WorkerStopped;
+    private disposed = false;
+    private stderrTail: string[] = [];
+    private readonly spawn: Spawn;
+    private readonly timeouts: Readonly<Record<string, number>>;
+    private readonly backoff: readonly number[];
+    private closed?: Promise<void>;
+
+    constructor(private readonly opts: WorkerClientOptions) {
+        this.spawn = opts.spawn ?? nodeSpawn;
+        this.timeouts = { ...TIMEOUTS, ...opts.timeouts };
+        this.backoff = opts.backoff ?? BACKOFF;
+    }
+
+    get running(): boolean {
+        return this.proc !== undefined;
+    }
+
+    // The Windows process number of the worker that runs, for a log or a test
+    get pid(): number | undefined {
+        return this.proc?.pid;
+    }
+
+    request<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+        if (this.disposed) {
+            return Promise.reject(new WorkerStopped('The worker is closed.'));
+        }
+        if (this.gaveUp) {
+            return Promise.reject(this.gaveUp);
+        }
+        const id = ++this.nextId;
+        const line = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
+        const ms = timeoutMs ?? this.timeouts[method] ?? DEFAULT_TIMEOUT;
+        const p = new Promise<T>((resolve, reject) => {
+            this.pending.set(id,
+                { id, method, line, ms, sent: false, resolve: resolve as (v: unknown) => void, reject });
+        });
+        this.pump();
+        return p;
+    }
+
+    viewObject(path: string): Promise<ViewResult> {
+        return this.request('view_object', { path, lang: this.lang() });
+    }
+
+    diffManifest(repo: string, rev1: string, rev2: string = WORKTREE): Promise<Manifest> {
+        return this.request('diff_manifest', { repo, rev1, rev2, lang: this.lang() });
+    }
+
+    diffObject(manifest: string, object: string): Promise<DiffResult> {
+        return this.request('diff_object', { manifest, object });
+    }
+
+    commits(repo: string, skip = 0, limit = 50, rev = 'HEAD'): Promise<CommitPage> {
+        return this.request('commits', { repo, skip, limit, rev });
+    }
+
+    statusSnapshot(projectsRoot?: string): Promise<StatusSnapshot> {
+        return this.request('status_snapshot', projectsRoot ? { projectsRoot } : {});
+    }
+
+    start(): void {
+        if (!this.proc && !this.disposed && !this.gaveUp && !this.restartTimer) {
+            this.launch();
+        }
+    }
+
+    restart(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.gaveUp = undefined;
+        this.ends = 0;
+        clearTimeout(this.restartTimer);
+        this.restartTimer = undefined;
+        this.replace();
+    }
+
+    dispose(): Promise<void> {
+        if (!this.disposed) {
+            this.disposed = true;
+            clearTimeout(this.restartTimer);
+            this.failAll(new WorkerStopped('The worker is closed.'));
+            this.closed = this.stop(this.proc);
+            this.proc = undefined;
+        }
+        return this.closed ?? Promise.resolve();
+    }
+
+    private lang(): string {
+        return this.opts.language?.() || 'en-US';
+    }
+
+    // Start a worker when one is wanted, send what it has not been sent, and run the time of the oldest
+    private pump(): void {
+        if (!this.proc) {
+            if (!this.restartTimer) {
+                this.launch();
+            }
+            if (!this.proc) {
+                return;
+            }
+        }
+        const stdin = this.proc.stdin!;
+        for (const p of this.pending.values()) {
+            if (!p.sent) {
+                p.sent = true;
+                stdin.write(p.line);
+            }
+        }
+        this.armOldest();
+    }
+
+    private launch(): void {
+        let python: string;
+        const clone = this.opts.clone();
+        try {
+            python = interpreter(clone);
+        } catch (e) {
+            this.failAll(e as SetupError);
+            return;
+        }
+        const args = ['-X', 'utf8', '-m', 'TiaVsCode.worker'];
+        if (this.opts.cacheDir) {
+            args.push('--cache-dir', this.opts.cacheDir);
+        }
+        const proc = this.spawn(python, args, {
+            cwd: clone, env: processEnv(this.opts.env ?? process.env), stdio: 'pipe', windowsHide: true,
+        });
+        this.proc = proc;
+        this.stderrTail = [];
+        let ended = false;
+        const end = (how: string) => {
+            if (!ended) {
+                ended = true;
+                this.onEnd(proc, how);
+            }
+        };
+        lines(proc.stdout!, (l) => this.proc === proc && this.onAnswer(l));
+        lines(proc.stderr!, (l) => {
+            this.opts.log('info', `worker: ${l}`);
+            if (this.proc === proc) {
+                this.stderrTail.push(l);
+                this.stderrTail.splice(0, this.stderrTail.length - STDERR_KEPT);
+            }
+        });
+        proc.stdin!.on('error', () => undefined);       // a worker that ended: its end is told by close
+        proc.on('error', (e) => end(`could not be started: ${e.message}`));
+        proc.on('close', (code, signal) => end(signal ? `ended by ${signal}` : `ended with exit code ${code}`));
+        this.opts.log('info', `worker started (process ${proc.pid}): ${python} ${args.join(' ')}`);
+        for (const p of this.pending.values()) {
+            p.sent = false;
+        }
+    }
+
+    private onAnswer(line: string): void {
+        let msg: { id?: unknown; result?: unknown; error?: { code: number; message: string } };
+        try {
+            msg = JSON.parse(line);
+        } catch {
+            this.opts.log('warn', `worker: an answer that is no JSON: ${line.slice(0, 200)}`);
+            return;
+        }
+        const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
+        if (!p) {
+            this.opts.log('warn', `worker: an answer to no request waiting: ${line.slice(0, 200)}`);
+            return;
+        }
+        clearTimeout(p.timer);
+        this.pending.delete(p.id);
+        this.ends = 0;
+        if (msg.error) {
+            p.reject(new WorkerError(msg.error.code, msg.error.message, p.method));
+        } else {
+            p.resolve(msg.result);
+        }
+        this.armOldest();
+    }
+
+    private armOldest(): void {
+        const oldest = this.pending.values().next().value;
+        if (oldest && oldest.sent && !oldest.timer) {
+            oldest.timer = setTimeout(() => this.onTimeout(oldest), oldest.ms);
+        }
+    }
+
+    private onTimeout(p: Pending): void {
+        if (this.pending.get(p.id) !== p) {
+            return;
+        }
+        this.pending.delete(p.id);
+        const e = new WorkerTimeout(p.method, p.ms);
+        this.opts.log('warn', e.message);
+        p.reject(e);
+        this.replace(true);
+    }
+
+    // A new worker in place of the one that runs, asked for: the requests waiting go to the new one. hung: the old
+    // one is ended at once, as it answers nothing more
+    private replace(hung = false): void {
+        const old = this.proc;
+        this.proc = undefined;
+        for (const p of this.pending.values()) {
+            clearTimeout(p.timer);
+            p.timer = undefined;
+            p.sent = false;
+        }
+        if (hung && old) {
+            old.kill();
+        } else {
+            void this.stop(old);
+        }
+        this.pump();
+    }
+
+    private onEnd(proc: ChildProcess, how: string): void {
+        if (this.proc !== proc) {
+            return;                                     // replaced or disposed: asked for
+        }
+        this.proc = undefined;
+        const said = this.stderrTail.length ? `\n${this.stderrTail.join('\n')}` : '';
+        this.opts.log('error', `worker ${how}${said}`);
+        const answering = [...this.pending.values()].find((p) => p.sent);
+        if (answering) {
+            clearTimeout(answering.timer);
+            this.pending.delete(answering.id);
+            answering.reject(new WorkerStopped(`The worker ${how} while answering ${answering.method}.${said}`));
+        }
+        for (const p of this.pending.values()) {
+            clearTimeout(p.timer);
+            p.timer = undefined;
+            p.sent = false;
+        }
+        this.ends += 1;
+        if (this.ends > this.backoff.length) {
+            this.gaveUp = new WorkerStopped(`The worker ended ${this.ends - 1} times in a row: see the TIA Bridge `
+                + 'output. Run "TIA: Restart the worker" to try again.');
+            this.opts.log('error', this.gaveUp.message);
+            this.failAll(this.gaveUp);
+            return;
+        }
+        const wait = this.backoff[this.ends - 1];
+        this.opts.log('info', `a new worker in ${wait} ms`);
+        this.restartTimer = setTimeout(() => {
+            this.restartTimer = undefined;
+            if (!this.disposed && !this.proc) {
+                this.pump();
+            }
+        }, wait);
+    }
+
+    private failAll(e: Error): void {
+        for (const p of this.pending.values()) {
+            clearTimeout(p.timer);
+            p.reject(e);
+        }
+        this.pending.clear();
+    }
+
+    // End a worker: close its stdin, which ends it, and kill it if it has not ended within STOP_GRACE
+    private stop(proc: ChildProcess | undefined): Promise<void> {
+        if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+            const kill = setTimeout(() => proc.kill(), STOP_GRACE);
+            proc.once('close', () => {
+                clearTimeout(kill);
+                resolve();
+            });
+            proc.stdin?.end();
+        });
+    }
+}
+
+// Call each with every line of a stream, without its end (\n or \r\n)
+function lines(stream: Readable, each: (line: string) => void): void {
+    let rest = '';
+    stream.setEncoding('utf8');
+    stream.on('data', (chunk: string) => {
+        rest += chunk;
+        let i: number;
+        while ((i = rest.indexOf('\n')) >= 0) {
+            const l = rest.slice(0, i).replace(/\r$/, '');
+            rest = rest.slice(i + 1);
+            if (l) {
+                each(l);
+            }
+        }
+    });
+    stream.on('end', () => {
+        if (rest) {
+            each(rest);
+            rest = '';
+        }
+    });
+}
+
+// What the methods answer, as the heads of their modules in TiaVsCode\worker say
+
+export const WORKTREE = 'WORKTREE', STAGED = 'STAGED';
+
+export type ViewResult =
+    | { kind: 'block' | 'plcTags' | 'hmi'; title: string; html: string }
+    | { kind: 'raw_fallback'; reason: string };
+
+export interface ObjectSide {
+    path: string;
+    files: string[];
+}
+
+export interface ManifestObject {
+    id: string;
+    kind: 'block' | 'plcTags' | 'hmi';
+    name: string;
+    state: string;             // of a block new, deleted or changed; of a table or an HMI object the report's
+    folder: string[];
+    before: ObjectSide | null;
+    after: ObjectSide | null;
+    hmiKind?: string;
+}
+
+export interface Manifest {
+    manifest: string;
+    before: string;
+    after: string;
+    objects: ManifestObject[];
+    otherFiles: string[];
+    notCompared: { path: string; reason: string }[];
+}
+
+export interface DiffResult {
+    html: string;
+    cached: boolean;
+}
+
+export interface Commit {
+    sha: string;
+    short: string;
+    subject: string;
+    author: string;
+    date: string;
+    refs: string[];             // as git log --decorate names them: HEAD -> main, tag: v1, ...
+    parents: string[];
+    reports: number;
+    reportFiles: string[];
+    logs: number;
+}
+
+export interface CommitPage {
+    commits: Commit[];
+    more: boolean;
+}
+
+export interface StatusSnapshot {
+    projectsRoot: string | null;
+    sessionsDir: string | null;
+    bridges: Record<string, unknown>[];
+    error?: string;
+}
