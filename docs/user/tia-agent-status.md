@@ -4,7 +4,7 @@ title: TIA agent status
 description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T16:31:21-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T16:42:00-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -87,10 +87,10 @@ The next report, yours or an agent's, starts from that commit.
   so what you do to it while TIA asks goes back. It writes `docs\project.md`, `index.md` and `log.md` as stubs where they
   are missing: one of them you remove without staging the removal comes back when its stub reads as the last commit has
   it, and one you write as that stub, in a text the last commit does not have, is removed. Of a doc it removes, the run says
-  so when the last commit has that file, and says nothing when it does not. Two cases it gets wrong: an `index.md` a pull
-  or checkout removes while TIA asks comes back as the connect's stub, and the run says it leaves it as it is; and a doc
-  whose removal you staged, then wrote back as the last commit has it, is removed as the connect's stub, its text still
-  in the last commit.
+  so when the last commit has that file, and says nothing when it does not. Two cases it gets wrong, both where the last
+  commit has the doc as the connect's stub: an `index.md` a pull or checkout removes while the run connects comes back
+  as that stub, and the run says it leaves it as it is; and a doc whose removal you staged, and which you wrote back as
+  the last commit has it while the run connects, is removed as the connect's stub, its text still in the last commit.
 - **A job of the VS Code extension** on the project shows on its part by name while it runs, as `VS Code job:` on the
   bridge's line. The line under the button still says how the last report run ended.
 - The run goes on when you close the dashboard, and the page shows it again when you open it. Its record and the bridge's

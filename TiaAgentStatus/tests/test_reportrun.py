@@ -394,7 +394,6 @@ class TheCommand(unittest.TestCase):
         self.assertEqual(r['outcome'], 'refused')
         self.assertEqual(r['text'], 'Not run: zzLine records no TIA project. The button works on a project an agent has connected to.')
 
-
     def test_a_repo_given_relative_is_run_and_recorded_by_its_full_path(self):
         """An agent's bridge matches a record's repo by its full path (TiaBridge\\Tools\\Session.ps1, Get-ProgramRunRefusal)."""
         root = tempdir(self)
@@ -408,6 +407,7 @@ class TheCommand(unittest.TestCase):
                 mock.patch.object(sys, 'stdout', io.StringIO()):
             reportrun.main(argparse.Namespace(repo='.', root=root))
         self.assertEqual(got, [os.path.abspath(repo), 'zzLine'])
+
 
 class RealBridge(unittest.TestCase):
     """TiaBridge.ps1 -ReportRun (stand-ins for its tools, no TIA) as the run starts and calls it."""
