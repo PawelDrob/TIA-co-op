@@ -22,6 +22,7 @@ REPORT_NAME = re.compile(r'^(\d{4}-\d{2}-\d{2})_(?:(\w+)-)?(\w+)\.html$')
 LOG_NAME = re.compile(r'^(20\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])_[0-2]\d[0-5]\d[0-5]\d)_(.+?)(?:_\d+)?\.json$')
 FIELDS = ('%H', '%h', '%s', '%an', '%aI', '%D', '%P', '%cI')
 MAX_LIMIT = 500
+NO_SIGNATURE = '--no-show-signature'     # log.showSignature would write git's words on each signature to stdout
 
 
 def commits(repo: str, skip: int = 0, limit: int = 50, rev: str = 'HEAD'):
@@ -34,13 +35,15 @@ def commits(repo: str, skip: int = 0, limit: int = 50, rev: str = 'HEAD'):
         if rev == 'HEAD':
             return {'commits': [], 'more': False}         # no commit yet
         raise ValueError('no commit %s in %s' % (rev, top))
-    out = git(top, 'log', '--format=' + '%x1f'.join(FIELDS) + '%x1e', '--skip=%d' % skip, '-n', str(limit + 1), rev, '--')
+    out = git(top, 'log', NO_SIGNATURE, '--format=' + '%x1f'.join(FIELDS) + '%x1e', '--skip=%d' % skip,
+              '-n', str(limit + 1), rev, '--')
     rows = [r.strip('\n').split('\x1f') for r in out.decode('utf-8', 'replace').split('\x1e') if r.strip()]
     rows, more = rows[:limit], len(rows) > limit
     committed = {r[0]: r[7] for r in rows}
     missing = [r[6].split()[0] for r in rows if r[6] and r[6].split()[0] not in committed]
     if missing:
-        for line in git(top, 'log', '--no-walk=unsorted', '--format=%H%x1f%cI', *missing, '--').decode().splitlines():
+        out = git(top, 'log', NO_SIGNATURE, '--no-walk=unsorted', '--format=%H%x1f%cI', *missing, '--')
+        for line in out.decode().splitlines():
             sha, at = line.split('\x1f')
             committed[sha] = at
     reports = _reports(top)

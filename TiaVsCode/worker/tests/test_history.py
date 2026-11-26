@@ -1,6 +1,7 @@
 """commits: pages of the git log with the change reports and tool logs of each commit."""
 import datetime
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -82,6 +83,42 @@ class Log(unittest.TestCase):
 
     def test_a_page_of_no_size(self):
         self.assertEqual(-32000, ask(self.w, 'commits', {'repo': self.repo, 'limit': 0})['error']['code'])
+
+
+@unittest.skipUnless(shutil.which('ssh-keygen'), 'no ssh-keygen to sign with')
+class SignedLog(unittest.TestCase):
+    """Two commits signed with an SSH key, in a repo whose config has git log show each signature."""
+
+    def test_git_words_on_a_signature_are_no_commit(self):
+        tmp = tempfile.TemporaryDirectory(prefix='tiavscode-signed-')
+        self.addCleanup(tmp.cleanup)
+        key = os.path.join(tmp.name, 'key').replace('\\', '/')
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 't', '-f', key], check=True,
+                       capture_output=True)
+        with open(key + '.pub', encoding='ascii') as f:
+            signer = 't@t ' + f.read()
+        _put(tmp.name, {'allowed': signer})
+        r = os.path.join(tmp.name, 'Plant')
+        os.makedirs(r)
+        _git(r, 'init', '-q')
+        for name, value in (('gpg.format', 'ssh'), ('user.signingkey', key + '.pub'),
+                            ('gpg.ssh.allowedSignersFile', tmp.name.replace('\\', '/') + '/allowed'),
+                            ('log.showSignature', 'true')):
+            _git(r, 'config', name, value)
+        shas = []
+        for n in range(2):
+            _put(r, {'plc/a.txt': str(n)})
+            _git(r, 'add', '-A')
+            subprocess.run(['git', '-C', r, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-S',
+                            '-m', 'commit %d' % (n + 1)], check=True, capture_output=True)
+            shas.append(subprocess.run(['git', '-C', r, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                                       check=True).stdout.strip())
+        shown = subprocess.run(['git', '-C', r, 'log', '-n1', '--format=%H'], capture_output=True, text=True).stdout
+        self.assertIn('signature', shown)                               # the case: git writes its words on stdout
+        got = ask(worker(self), 'commits', {'repo': r, 'limit': 1})     # the parent is read by a second git log
+        self.assertIn('result', got, got)
+        self.assertEqual([(shas[1], 'commit 2', [shas[0]])],
+                         [(c['sha'], c['subject'], c['parents']) for c in got['result']['commits']])
 
 
 if __name__ == '__main__':

@@ -2,7 +2,9 @@
 from (key()). A key also holds RENDERER, a hash of the code that draws and of what runs it: an edit of the report, the
 HMI preview or this worker, another Python or another version of a package makes every key new, and the old entries go
 as the least recently used. The drawing reads some of its files (the HMI part's scripts) each time it draws: a fragment
-drawn when the code is no longer that of RENDERER (unchanged()) is answered and not stored.
+drawn when the code is no longer that of RENDERER (unchanged()) is answered and not stored (put_drawn), and the first
+such fragment says on stderr that nothing is stored until the worker starts again (after a pull, a checkout of the
+clone or a uv sync).
 
 The file is diff-cache.sqlite in %LOCALAPPDATA%\tia-co-op (default_dir), or in the folder given; several workers, one
 per VS Code window, may share it. It holds at most MAX_ENTRIES fragments: a put beyond takes the least recently used
@@ -81,6 +83,7 @@ class Cache:
         self.path = os.path.join(folder, FILE)
         self.max_entries = max_entries
         self._db = None
+        self._told_code_changed = False
         try:
             os.makedirs(folder, exist_ok=True)
             self._db = self._open()
@@ -136,6 +139,14 @@ class Cache:
                              'LIMIT -1 OFFSET ?)', (self.max_entries,))
         except sqlite3.Error as ex:
             _say('%s: not stored' % ex)
+
+    def put_drawn(self, k, html):
+        """put, when the code that drew html is still that of RENDERER; the first time it is not, says so."""
+        if unchanged():
+            self.put(k, html)
+        elif not self._told_code_changed:
+            self._told_code_changed = True
+            _say('the code that draws changed since the worker started: nothing is stored until it starts again')
 
     def __len__(self):
         if self._db is None:

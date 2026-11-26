@@ -34,6 +34,24 @@ FILLER, DOOR = 'hmi/screens/Filler.xml', 'hmi/screens/Door.xml'
 CALLER_PATH, DRIVE = 'plc/blocks/Calls/Caller.s7dcl', 'plc/blocks/Drives/Drive.s7dcl'
 CHANGED_A = SRC.replace('I_Contact( #b )', 'I_Contact( #a )')
 BLOCK, LIB = 'plc/blocks/T.s7dcl', 'library/types/T/T.s7dcl'
+CALC = 'plc/blocks/Calc.s7dcl'
+CALC_SRC = '''FUNCTION "Calc" : Void
+    VAR_INPUT
+        a : Int;
+        b : Int;
+    END_VAR
+    VAR_OUTPUT
+        sum : Int;
+    END_VAR
+    { S7_Language := "SCL" }
+    NETWORK
+        #sum := #a + #b;
+        IF #sum > 10 THEN
+            #sum := 10;
+        END_IF;
+    END_NETWORK
+END_FUNCTION
+'''
 FIRST = {A: SRC, A[:-6] + '.s7res': RES, B: SRC.replace('"T"', '"B"'), TAGS: table('Plant', tag('run', '%M1.0')),
          FILLER: screen('Filler', 10, rect('lamp'), template='Main'), DOOR: screen('Door', 11, rect('door')),
          'hmi/templates/Main.xml': screen('Main', 0, rect('logo'), kind='ScreenTemplate'),
@@ -169,6 +187,22 @@ class AsTheReport(Repo):
         html = self.diff(self.manifest(), A)['html']
         self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD'), html)
         self.assertIn('<svg', html)
+
+    def test_an_scl_block(self):
+        commit(self.repo, {CALC: CALC_SRC})
+        commit(self.repo, {CALC: CALC_SRC.replace('#sum > 10', '#sum >= 10')})
+        html = self.diff(self.manifest('HEAD~1', 'HEAD'), CALC)['html']
+        self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD'), html)
+        self.assertIn('&gt;</span><span><span class="sx">=</span>', html)        # the = added, marked
+
+    def test_an_interface_change(self):
+        commit(self.repo, {CALC: CALC_SRC})
+        commit(self.repo, {CALC: CALC_SRC.replace('        b : Int;\n', '        b : Int;\n        limit : Int;\n')
+                           .replace('sum : Int;', 'sum : DInt;')})
+        html = self.diff(self.manifest('HEAD~1', 'HEAD'), CALC)['html']
+        self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD'), html)
+        self.assertIn('limit', html)
+        self.assertIn('DInt', html)
 
     def test_a_change_the_report_does_not_show_keeps_its_note(self):
         commit(self.repo, {A[:-6] + '.s7res': RES + '    de-DE: Eingang a\n'})
@@ -318,12 +352,14 @@ class Cache(Repo):
         m = self.manifest()
         self.assertEqual((False, False), (self.diff(m, TAGS)['cached'], self.diff(m, LIB)['cached']))
 
-    def test_code_that_changes_while_it_draws_stores_nothing(self):
+    def test_code_that_changes_while_it_draws_stores_nothing_and_says_so_once(self):
         _put(self.repo, {A: CHANGED_A})
         m = self.manifest()
-        with mock.patch.object(cache, 'code_hash', return_value='edited'):
-            self.assertFalse(self.diff(m, A)['cached'])
+        with mock.patch.object(cache, 'code_hash', return_value='edited'), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual([False, False], [self.diff(m, A)['cached'] for _ in range(2)])
         self.assertEqual(0, len(self.w.cache))
+        self.assertEqual(1, said.getvalue().count('nothing is stored until it starts again'), said.getvalue())
         self.assertFalse(self.diff(m, A)['cached'])
         self.assertTrue(self.diff(m, A)['cached'])
 
@@ -369,7 +405,7 @@ class Cache(Repo):
         _put(self.repo, {A: CHANGED_A})
         m = self.manifest()
         self.diff(m, A)
-        with mock.patch.object(cache, 'RENDERER', 'another'):
+        with mock.patch.object(cache, 'RENDERER', 'another'), contextlib.redirect_stderr(io.StringIO()):
             self.assertFalse(self.diff(m, A)['cached'])
 
     def test_the_code_hash_follows_every_file_of_the_code(self):

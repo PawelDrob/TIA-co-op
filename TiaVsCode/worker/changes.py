@@ -290,8 +290,7 @@ class Changes:
         s7dcl.LANG = m.lang
         html = getattr(self, '_draw_' + kind)(m, source)
         _same_working_tree(m, kind)                      # a write while it was drawn
-        if cache_code.unchanged():                       # the HMI part reads its scripts as it draws
-            self.cache.put(k, html)
+        self.cache.put_drawn(k, html)                    # the HMI part reads its scripts as it draws
         return {'html': html, 'cached': False}
 
     def _render(self, m, diffs=(), **parts):
