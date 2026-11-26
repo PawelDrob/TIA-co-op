@@ -4,7 +4,7 @@ title: TIA agent status
 description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T15:07:05-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T15:21:08-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -86,7 +86,8 @@ The next report, yours or an agent's, starts from that commit.
   fails, names it in its last line. The exceptions are files the connect writes itself. It writes `tiabridge.json` anew,
   so what you do to it while TIA asks goes back. It writes `docs\project.md`, `index.md` and `log.md` as stubs where they
   are missing: one of them you remove comes back when its stub reads as the last commit has it, and one you write as that
-  stub, in a text the last commit does not have, is removed, which the run says.
+  stub, in a text the last commit does not have, is removed. The run says so when the last commit has that file, and
+  removes it without a word when it does not.
 - **A job of the VS Code extension** on the project shows on its part by name while it runs, as `VS Code job:` on the
   bridge's line. The line under the button still says how the last report run ended.
 - The run goes on when you close the dashboard, and the page shows it again when you open it. Its record and the bridge's

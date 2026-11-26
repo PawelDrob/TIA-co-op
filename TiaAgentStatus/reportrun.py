@@ -321,8 +321,9 @@ def head(repo):
 
 
 def at_head(repo, rel):
-    """The file's text as the last commit has it, None when it has no such file."""
-    r = git(repo, 'cat-file', 'blob', f'HEAD:{rel}', check=False)
+    """The file's bytes as the last commit has them, None when it has no such file or there is no commit."""
+    r = subprocess.run(['git', '-C', repo, 'cat-file', 'blob', f'HEAD:{rel}'], capture_output=True, env=git_env(),
+                       creationflags=watch.NO_WINDOW)
     return None if r.returncode else r.stdout
 
 
@@ -335,14 +336,15 @@ class Connect:
     or removed meanwhile is the user's, and a run neither puts it back nor takes it for connect's. What it cannot tell
     from connect's: an edit to tiabridge.json, or its removal, during connect goes back with connect's; a doc of DOCS
     removed whose stub, as connect writes it, reads as HEAD has it comes back; and a doc the user writes as connect's
-    stub for this project, in a text HEAD does not have, is removed as connect's."""
+    stub for this project, in a text HEAD does not have, is removed as connect's, named by theirs() only when HEAD has
+    the doc."""
 
     def __init__(self, repo, project):
         """At the checks; project: the TIA project's name, which connect writes in its stubs."""
         self.repo, self.project = repo, project
         self.head = head(repo)
         self.docs = {d: identity(in_repo(repo, d)) for d in DOCS}
-        self.docs_at_head = {d: at_head(repo, d) if self.head else None for d in DOCS}
+        self.docs_at_head = {d: at_head(repo, d) for d in DOCS}
         self.gitignore_at_checks = read_bytes(in_repo(repo, '.gitignore'))
         self.own = None
         self.removed = []
@@ -359,11 +361,12 @@ class Connect:
 
     def undo(self):
         """After connect, a failed one too: tiabridge.json as it was just before, and each doc that is another file than
-        at the checks and reads as its stub for this project, but not as HEAD has it, removed, as connect wrote it: the
-        doc was missing, or the user removed it meanwhile. A doc that reads as HEAD has it stays: that loses no write of
-        the user's. In a repo whose first commit connect made, all of it stays: it is committed. The lines connect
-        appends to .gitignore stay, and the logs out of the index: they keep the bridge's own files out of git, and are
-        a change the run commits, also when TIA holds no change."""
+        at the checks and reads as its stub for this project, but not as HEAD has it, at the checks or now, removed, as
+        connect wrote it: the doc was missing, or the user removed it meanwhile. A doc that reads as HEAD has it stays:
+        that loses no write of the user's, nor one of a checkout or pull meanwhile. In a repo whose first commit connect
+        made, all of it stays: it is committed. The lines connect appends to .gitignore stay, and the logs out of the
+        index: they keep the bridge's own files out of git, and are a change the run commits, also when TIA holds no
+        change."""
         if self.called and not (self.head is None and head(self.repo)):
             path = in_repo(self.repo, OWN)
             if read_bytes(path) != self.own:
@@ -374,9 +377,9 @@ class Connect:
                         f.write(self.own)
             for d, then in self.docs.items():
                 path = in_repo(self.repo, d)
-                text = read_bytes(path) if identity(path) not in (None, then) else None
-                text = text and text.decode('utf-8', 'replace')
-                if text and text != self.docs_at_head[d] and stubs(self.project)[d].fullmatch(text):
+                data = read_bytes(path) if identity(path) not in (None, then) else None
+                if (data and data != self.docs_at_head[d] and stubs(self.project)[d].fullmatch(data.decode('utf-8', 'replace'))
+                        and data != at_head(self.repo, d)):
                     os.remove(path)
                     self.removed.append(d)
         self.done = True
