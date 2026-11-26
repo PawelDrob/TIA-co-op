@@ -46,7 +46,7 @@ class VcJob(rr.Job):
     again = 'run the job again'
     no_project = 'A job works on a project an agent has connected to.'
 
-    def ended(self, rec, warnings, done):
+    def finish(self, rec, warnings, done):
         """The job's outcome: done, or warnings that say what it did not reach, each in the record too."""
         rec.write(warnings=warnings)
         if warnings:
@@ -71,7 +71,7 @@ class FullExport(VcJob):
                   keptUncommitted=[str(f) for f in r.get('keptUncommitted') or []])
         warnings = rr.export_warnings(r) or ([rr.reason(r)] if r.get('ok') is False else [])
         n = len(rr.uncommitted(repo))
-        self.ended(rec, warnings, f"Exported into the working tree{', unsaved edits included' if unsaved else ''}: "
+        self.finish(rec, warnings, f"Exported into the working tree{', unsaved edits included' if unsaved else ''}: "
                                   f"{n} file{'s' if n != 1 else ''} differ{'s' if n == 1 else ''} from the last commit")
 
 
@@ -94,7 +94,7 @@ class SelectiveExport(VcJob):
         if len(bad) > rr.FAILED_NAMED:
             warnings.append(f'{len(bad) - rr.FAILED_NAMED} more did not export')
         n = len(items) - len(bad)
-        self.ended(rec, warnings, f"Exported {n} {self.kind} object{'s' if n != 1 else ''} into the working tree")
+        self.finish(rec, warnings, f"Exported {n} {self.kind} object{'s' if n != 1 else ''} into the working tree")
 
 
 class Archive(VcJob):
@@ -109,7 +109,7 @@ class Archive(VcJob):
         if not (isinstance(r, dict) and r.get('ok')):
             raise rr.Stop('failed', f'Failed at archive: {rr.reason(r).rstrip(".")}.')
         rec.write(archive=r.get('file'))
-        self.ended(rec, [], f"Archived: {r.get('file')}")
+        self.finish(rec, [], f"Archived: {r.get('file')}")
 
 
 class Snapshot(rr.Job):
@@ -125,7 +125,7 @@ def start_bridge(root, folder, extra=(), settings=st.BRIDGE_SETTINGS):
     return lambda on_progress: rr.McpBridge(root, folder, extra, settings, on_progress=on_progress, mode=MODE, client=CLIENT_NAME)
 
 
-def short(repo, rev):
+def commit_short(repo, rev):
     """The short hash of the commit rev names, None when the repo has none."""
     r = rr.git(repo, 'rev-parse', '--verify', '-q', '--short', f'{rev}^{{commit}}', check=False)
     return r.stdout.strip() if not r.returncode else None
@@ -166,11 +166,11 @@ def change_report(repo, rev1=None, rev2=None, title=None, working_tree=False, re
     try:
         if working_tree and rev2:
             return {'outcome': 'refused', 'text': 'Give rev2 or the working tree, not both.'}
-        after = None if working_tree else (short(repo, rev2 or 'HEAD'))
+        after = None if working_tree else (commit_short(repo, rev2 or 'HEAD'))
         if not working_tree and not after:
             return {'outcome': 'refused', 'text': f"No commit '{rev2 or 'HEAD'}' in the project repo {repo}."}
         first = rev1 or ('HEAD' if working_tree else f"{rev2 or 'HEAD'}~1")
-        before = short(repo, first)
+        before = commit_short(repo, first)
         if not before:
             if not rev1 and not working_tree and rr.git(repo, 'rev-list', '--count', after, check=False).stdout.strip() == '1':
                 return {'outcome': 'refused', 'text': f"The project repo has only one commit ({rev2 or 'HEAD'}): nothing before it to "
@@ -225,10 +225,13 @@ def main(a):
         else:
             r = rr.run(a.repo, root, start_bridge(root, rr.folder_of(a.repo)), WinProcesses(), job=job_of(a),
                        stream=jsonl if a.jsonl else None)
-    if a.jsonl:
-        jsonl({'type': 'result', **r})
-    else:
-        print(r.get('text', ''), flush=True)
+    try:
+        if a.jsonl:
+            jsonl({'type': 'result', **r})
+        else:
+            print(r.get('text', ''), flush=True)
+    except (OSError, ValueError):     # nobody reads stdout any more: the record holds the outcome
+        pass
     return EXIT.get(r.get('outcome'), 1)
 
 

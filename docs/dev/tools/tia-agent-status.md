@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the jobs of the VS Code extension on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T12:54:26-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T13:01:05-05:00 }
 ---
 
 # TiaAgentStatus internals
@@ -96,4 +96,4 @@ What `connect` writes of its own goes back as committed before the export (the t
 
 In a job that allows files not committed, what `connect` writes of its own goes back as committed, except for files that were not committed before `connect`: those stay as they were.
 
-`progress` in the record is what the bridge's progress lines say so far (`reportrun.fold_progress`). It holds the part that runs (`part`, `device`, `since`) and its objects (`n` of `of`, the last one's `kind` and `name`, `skipped` and `failed` so far). It also holds how many `parts` have ended and the `last` one with its counts and `ms`, plus `step` for a step of a background session. An object's event reaches the record at most every half second, a part's at once. With `--jsonl` the job also writes JSON lines to stdout as they happen: `{"type": "step", "step": ...}`, `{"type": "progress", "event": <the bridge's event>, "progress": <as in the record>}`, and at the end `{"type": "result", ...}` with the record, or the change report's result. The command exits 0 when done or same, 2 with warnings, and 1 when refused or failed.
+`progress` in the record is what the bridge's progress lines say so far (`reportrun.fold_progress`). It holds the part that runs (`part`, `device`, `since`) and its objects (`n` of `of`, the last one's `kind` and `name`, `skipped` and `failed` so far). It also holds how many `parts` have ended and the `last` one with its counts and `ms`, plus `step` for a step of a background session. An object's event reaches the record at most every half second, a part's at once. With `--jsonl` the job also writes JSON lines to stdout as they happen: `{"type": "step", "step": ...}`, `{"type": "progress", "event": <the bridge's event>, "progress": <as in the record>}`, and at the end `{"type": "result", ...}` with the record, or the change report's result. When nobody reads stdout any more (VS Code closed), the job stops writing there and runs on. The command exits 0 when done or same, 2 with warnings, and 1 when refused or failed.

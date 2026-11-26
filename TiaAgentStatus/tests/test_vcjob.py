@@ -196,6 +196,20 @@ class Jobs(unittest.TestCase):
         self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: the VS Code job full-export of zzOther is going on.'))
         self.assertEqual(rr.read_record(self.root, 'zzOther')['pid'], 6000)
 
+    def test_a_stream_whose_reader_went_away_ends_and_the_job_runs_on(self):
+        """VS Code closed during a snapshot: the commit and the report still come, and nothing is put back."""
+        def gone(msg):
+            self.stream.append(msg)
+            raise OSError(22, 'Invalid argument')      # as a write to a pipe nobody reads any more fails on Windows
+        def start(on_progress):
+            self.bridge = VcFakeBridge(self.repo, on_progress, progress=[{'event': 'part', 'part': 'blocks', 'state': 'start'}])
+            return self.bridge
+        r = rr.run(self.repo, self.root, start, self.procs, pid=RUNNER, job=vcjob.Snapshot(), stream=gone)
+        self.assertEqual(r['outcome'], 'done', r['text'])
+        self.assertEqual(self.names(), ['tia_status', 'connect', 'full_export', 'change_report'])
+        self.assertEqual(self.stream, [{'type': 'step', 'step': 'tia_status'}])
+        self.assertEqual(r['progress']['part'], 'blocks')
+
     def test_the_bridges_progress_is_in_the_record_and_the_stream(self):
         events = [{'event': 'part', 'part': 'blocks', 'device': 'PLC_1', 'state': 'start'},
                   {'event': 'object', 'part': 'blocks', 'device': 'PLC_1', 'kind': 'block', 'n': 1, 'of': 3, 'name': 'Main', 'ok': True, 'skipped': True},

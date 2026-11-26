@@ -199,8 +199,18 @@ class Record:
                 json.dump(self.data, f, indent=1)
             os.replace(tmp, self.path)
             self.written = time.monotonic()
-        if self.stream and 'step' in fields:
-            self.stream({'type': 'step', 'step': fields['step']})
+        if 'step' in fields:
+            self.emit({'type': 'step', 'step': fields['step']})
+
+    def emit(self, msg):
+        """msg to the stream, if any. A stream that fails is dropped: its reader went away (VS Code closed), and the run
+        goes on without it, as a detached one has to."""
+        if not self.stream:
+            return
+        try:
+            self.stream(msg)
+        except (OSError, ValueError):
+            self.stream = None
 
     def progress(self, e):
         """A progress event of the bridge: in the record as progress, an object's at most every PROGRESS_EVERY seconds."""
@@ -209,8 +219,7 @@ class Record:
             due = e.get('event') != 'object' or time.monotonic() - self.written >= PROGRESS_EVERY
         if due:
             self.write()
-        if self.stream:
-            self.stream({'type': 'progress', 'event': e, 'progress': view})
+        self.emit({'type': 'progress', 'event': e, 'progress': view})
 
 
 class Stop(Exception):
