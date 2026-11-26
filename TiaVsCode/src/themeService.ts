@@ -23,7 +23,7 @@ import * as vscode from 'vscode';
 import { interpreter, SetupError } from './python';
 import {
     customColors, drawnAsIs, includingTheme, installedThemes, PREFERRED_SETTINGS, runningTheme, themeBlock, ThemeError,
-    userTheme, type InstalledTheme, type ThemeChoice,
+    themeSettings, userTheme, type InstalledTheme, type ThemeChoice,
 } from './theme';
 import type { Log } from './workerClient';
 
@@ -146,8 +146,9 @@ export class ThemeService implements vscode.Disposable {
         const kind = vscode.window.activeColorTheme.kind;
         const theme = runningTheme((k) => config.get(k), kind, installedThemes(vscode.extensions.all), this.ran);
         if (!theme) {
-            this.log('warn', `The colour theme VS Code runs (workbench.colorTheme ${config.get('workbench.colorTheme')}`
-                + ") was not found among the extensions: TIA objects are drawn in TIA's colours.");
+            const read = themeSettings((k) => config.get(k), kind).map((k) => `${k} ${config.get(k)}`).join(', ');
+            this.log('warn', `The colour theme VS Code runs (${read}) was not found among the extensions: TIA objects`
+                + " are drawn in TIA's colours.");
             return { spec: 'tia' };
         }
         this.ran = theme;

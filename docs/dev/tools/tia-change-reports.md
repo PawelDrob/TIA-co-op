@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-25T16:07:34-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T18:06:00-05:00 }
 ---
 
 # TiaChangeReports internals
@@ -268,10 +268,10 @@ The table `vscode_theme.TABLE`, one row a name, in the palette's order; `test_vs
 
 ### For the VS Code extension
 
-What a VS Code extension that shows the report builds on; the extension itself is not here:
+What the VS Code extension that shows the report, `TiaVsCode\`, builds on:
 
-- **The theme VS Code runs** is a file: the setting `workbench.colorTheme` holds a theme's `id`, else its `label`, from some extension's `contributes.themes`, whose `path`, from the extension's folder, is the file, and whose `uiTheme` is its kind. VS Code's own are in its folder's `resources\app\extensions\theme-*`. The user's `workbench.colorCustomizations` are not in that file: the extension can write a theme that includes it and adds them in `colors`, `tia.*` ones too.
-- **A cache of fragments free of the theme:** the extension draws fragments in `--theme tia` and lays a theme's block alone after them. `python -m TiaChangeReports.vscode_theme <file>` writes that block, `@media screen{.ldiff{...}}` (`theme.block`), every name, specificity 0,1,0, so that it wins wherever it stands. `test_theme.ATrialPalette.test_the_block_over_a_fragment_in_tias_theme` holds that a fragment so drawn follows the theme in Edge.
+- **The theme VS Code runs** is a file: a theme setting holds a theme's `id`, else its `label`, from some extension's `contributes.themes`, whose `path`, from the extension's folder, is the file, and whose `uiTheme` is its kind. VS Code reads `workbench.colorTheme`, or while it follows the OS (`window.autoDetectColorScheme`, `window.autoDetectHighContrast`) one of the `workbench.preferred*ColorTheme`; it takes some old ids as the themes they were renamed to, and for an id no extension has it keeps the theme it runs, or at its start runs its default. How the extension finds the theme from these: `TiaVsCode\src\theme.ts`, `runningTheme`. VS Code's own themes are in its folder's `resources\app\extensions\theme-*`. The user's `workbench.colorCustomizations` are not in that file: the extension writes a theme that includes it and adds them in `colors`, `tia.*` ones too.
+- **A cache of fragments free of the theme:** the extension draws fragments in `--theme tia` and lays a theme's block over them, in the page's head, before the fragment's own styles. `python -m TiaChangeReports.vscode_theme <file>` writes that block, `@media screen{.ldiff{...}}` (`theme.block`), every name, specificity 0,1,0, so that it wins wherever it stands. `test_theme.ATrialPalette.test_the_block_over_a_fragment_in_tias_theme` holds that a fragment so drawn follows the theme in Edge.
 - **Its own stylesheet** may instead set the names from `var(--vscode-...)` (*A host gives a theme*); that takes no token colours, which a webview is not given.
 
 ## Who calls it
