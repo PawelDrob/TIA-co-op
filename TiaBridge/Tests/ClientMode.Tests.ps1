@@ -229,7 +229,7 @@ Describe 'connect beside a report run or a job of the VS Code extension' {
         Set-FakeTia
         $script:BridgeState = @{ path = (Join-Path $TestDrive 'state.json'); started = (Get-BridgeStateTime); claude = $null; session = $null; herdr = $null
                                  project = $null; boundSince = $null; operation = $null; lastOperation = $null; lastPrompt = $null; pendingTia = 0; written = [DateTime]::MinValue }
-        function Get-ReportRunRefusal { $script:seen = (Get-Content -LiteralPath $script:BridgeState.path -Raw | ConvertFrom-Json).tia; 'stop here' }
+        function Get-ProgramRunRefusal { $script:seen = (Get-Content -LiteralPath $script:BridgeState.path -Raw | ConvertFrom-Json).tia; 'stop here' }
         try { $null = Invoke-BridgeTool 'connect' { param($a) Invoke-ConnectTool $a } ('{}' | ConvertFrom-Json) }
         finally { $script:BridgeState = $null }
         $script:seen.pid | Should Be 1

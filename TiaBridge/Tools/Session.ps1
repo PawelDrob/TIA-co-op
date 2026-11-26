@@ -186,7 +186,7 @@ function Invoke-ConnectTool($a) {
 # after the record: a pid taken again) or its bridge alive (started after it: a run killed leaves its bridge in the call
 # it is in). As TiaAgentStatus\reportrun.py is_running reads it. A record that cannot be read says nothing; one without
 # job, or with job report-run, is the dashboard's.
-function Get-ReportRunRefusal([string]$ProjectsRoot, [int]$Tia, [string]$Repo) {
+function Get-ProgramRunRefusal([string]$ProjectsRoot, [int]$Tia, [string]$Repo) {
     $want = $(if ($Repo) { [System.IO.Path]::GetFullPath($Repo).TrimEnd('\') } else { '' })
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $ProjectsRoot '_bridge\report-runs') -Filter '*.json' -ErrorAction SilentlyContinue)) {
         try {
@@ -231,7 +231,7 @@ function Get-OtherAttachRefusal($Selected, [string]$RepoName) {
         return "Not now: a program is connected to this TIA: $(@($others | ForEach-Object { "$($_.path) (process $($_.pid))" }) -join ', '). Two programs on one TIA have hung it."
     }
     Write-BridgeProgress @{ event = 'tia'; pid = [int]$Selected.processId; window = $true }   # the user's TIA
-    Get-ReportRunRefusal $script:Bridge.settings.projectsRoot $Selected.processId (Join-Path $script:Bridge.settings.projectsRoot $RepoName)
+    Get-ProgramRunRefusal $script:Bridge.settings.projectsRoot $Selected.processId (Join-Path $script:Bridge.settings.projectsRoot $RepoName)
 }
 
 function Get-RepoByPathNote($Choice) {

@@ -7,7 +7,8 @@ The jobs that attach to TIA run on the core of the dashboard's report run (repor
 so an agent's bridge refuses that TIA and repo while the job runs (TiaBridge\\Tools\\Session.ps1), and a job, a report run
 and an agent's bridge keep off each other. Their bridge runs as TiaBridge.ps1 -ClientMode vc-ui: tia_status, connect,
 list, full_export, export, change_report and archive, no write tool, no session archive, and TIA's window minimized for
-an export as minimizeTiaForExport says.
+an export as minimizeTiaForExport says. Its stderr goes to <repo folder>.vc-job.log beside the record, and the record keeps
+the dashboard's last report run of the repo: the dashboard tells a job from its own run.
 
 full-export       full_export into the working tree, which may hold files not committed: nothing is committed or put
                   back; outcome warnings when objects did not export or files were kept.
@@ -33,6 +34,7 @@ from TiaAgentStatus import watch
 
 CLIENT_NAME = 'tia-vscode-job'       # the clientInfo name its bridge gets in initialize
 MODE = ('-ClientMode', rr.VC_CLIENT)
+LOG = '.vc-job.log'                  # after the repo folder: its bridge's log, beside the report run's <repo folder>.log
 REPORTS = 'changes/reports'          # the repo's folder of report pages, ignored by git as the bridge's change_report has it
 REPORT_MINUTES = 30                  # as the bridge's change_report: a report that takes longer hangs
 ARCHIVE_REASON = 'vs-code'           # an archive's reason, in its file name, when none is given
@@ -122,7 +124,8 @@ class Snapshot(rr.Job):
 
 def start_bridge(root, folder, extra=(), settings=st.BRIDGE_SETTINGS):
     """What starts the bridge of a job: TiaBridge.ps1 -ClientMode vc-ui, called as reportrun.run calls it."""
-    return lambda on_progress: rr.McpBridge(root, folder, extra, settings, on_progress=on_progress, mode=MODE, client=CLIENT_NAME)
+    return lambda on_progress: rr.McpBridge(root, folder, extra, settings, on_progress=on_progress, mode=MODE, client=CLIENT_NAME,
+                                            log=folder + LOG)
 
 
 def commit_short(repo, rev):
@@ -166,14 +169,15 @@ def change_report(repo, rev1=None, rev2=None, title=None, working_tree=False, re
     try:
         if working_tree and rev2:
             return {'outcome': 'refused', 'text': 'Give rev2 or the working tree, not both.'}
-        after = None if working_tree else (commit_short(repo, rev2 or 'HEAD'))
+        second = rev2 or 'HEAD'
+        after = None if working_tree else commit_short(repo, second)
         if not working_tree and not after:
-            return {'outcome': 'refused', 'text': f"No commit '{rev2 or 'HEAD'}' in the project repo {repo}."}
-        first = rev1 or ('HEAD' if working_tree else f"{rev2 or 'HEAD'}~1")
+            return {'outcome': 'refused', 'text': f"No commit '{second}' in the project repo {repo}."}
+        first = rev1 or ('HEAD' if working_tree else f'{second}~1')
         before = commit_short(repo, first)
         if not before:
             if not rev1 and not working_tree and rr.git(repo, 'rev-list', '--count', after, check=False).stdout.strip() == '1':
-                return {'outcome': 'refused', 'text': f"The project repo has only one commit ({rev2 or 'HEAD'}): nothing before it to "
+                return {'outcome': 'refused', 'text': f"The project repo has only one commit ({second}): nothing before it to "
                                                       'compare with. Commit the change after the export of the old state, or give rev1.'}
             return {'outcome': 'refused', 'text': f"No commit '{first}' in the project repo {repo}."}
         if working_tree:

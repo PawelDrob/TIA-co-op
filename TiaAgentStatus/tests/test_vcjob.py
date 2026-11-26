@@ -2,12 +2,18 @@
 and once against TiaBridge.ps1 -ClientMode vc-ui with stand-ins for its tools: what each job leaves in the working tree,
 what its record says, how it keeps off a report run and an agent's bridge, and the bridge's progress lines in the
 record and on stdout."""
+import argparse
 import datetime
+import io
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
+import types
 import unittest
+from unittest import mock
 
 from TiaAgentStatus import reportrun as rr
 from TiaAgentStatus import state as st
@@ -196,6 +202,17 @@ class Jobs(unittest.TestCase):
         self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: the VS Code job full-export of zzOther is going on.'))
         self.assertEqual(rr.read_record(self.root, 'zzOther')['pid'], 6000)
 
+    def test_a_jobs_record_keeps_the_last_report_run_and_a_report_run_s_none(self):
+        """The record of the repo is the report run's and the job's: the dashboard still shows how its last run ended."""
+        rr.run(self.repo, self.root, lambda _: FakeBridge(self.repo), self.procs, pid=RUNNER)
+        last = rr.read_record(self.root, 'zzLine')
+        self.assertEqual((last['job'], last['outcome']), ('report-run', 'done'))
+        r = self.run_job(vcjob.Archive())
+        self.assertEqual((r['job'], r['reportRun']), ('archive', last))
+        self.assertEqual(self.run_job(vcjob.FullExport())['reportRun'], last)      # from the job before
+        rr.run(self.repo, self.root, lambda _: FakeBridge(self.repo), self.procs, pid=RUNNER)
+        self.assertNotIn('reportRun', rr.read_record(self.root, 'zzLine'))
+
     def test_a_stream_whose_reader_went_away_ends_and_the_job_runs_on(self):
         """VS Code closed during a snapshot: the commit and the report still come, and nothing is put back."""
         def gone(msg):
@@ -241,6 +258,39 @@ class Progress(unittest.TestCase):
         self.assertEqual(v['step'], 'open')
         self.assertNotIn('step', rr.fold_progress(v, {'event': 'step', 'step': 'open', 'state': 'done'}))
         self.assertEqual(rr.fold_progress(v, {'event': 'tia', 'pid': 1}), v)
+
+    def test_the_stream_gets_one_message_at_a_time(self):
+        """Steps come from the main thread, progress from the one that reads the bridge's stderr, onto one stdout."""
+        inside, most, got = [0], [0], []
+        def stream(msg):
+            inside[0] += 1
+            most[0] = max(most[0], inside[0])
+            time.sleep(0.001)
+            got.append(msg)
+            inside[0] -= 1
+        rec = rr.Record(tempdir(self), 'zzLine', stream, pid=1)
+        reader = threading.Thread(target=lambda: [rec.progress({'event': 'part', 'part': f'p{i}', 'state': 'start'}) for i in range(50)])
+        reader.start()
+        for i in range(50):
+            rec.write(step=f's{i}')
+        reader.join()
+        self.assertEqual((most[0], len(got)), (1, 100))
+
+    def test_a_log_that_fails_costs_the_log_and_the_bridges_stderr_is_read_to_its_end(self):
+        """A bridge whose stderr nobody reads blocks on its next line (disk full, the log file held)."""
+        class Full:
+            name = 'zzLine.vc-job.log'
+            def write(self, line):
+                raise OSError(28, 'No space left on device')
+            def flush(self):
+                pass
+        bridge, got = rr.McpBridge.__new__(rr.McpBridge), []
+        lines = [progress_line({'event': 'part', 'part': p, 'state': 'start'}) for p in ('blocks', 'tags')]
+        bridge.p = types.SimpleNamespace(stderr=io.BytesIO(''.join(f'{line}\r\n' for line in lines).encode('ascii')))
+        bridge.err, bridge.on_progress = Full(), got.append
+        bridge.tee()
+        self.assertEqual([e['part'] for e in got], ['blocks', 'tags'])
+        self.assertEqual(bridge.p.stderr.read(), b'')
 
     def test_a_record_writes_an_objects_progress_at_most_every_half_second_and_a_parts_at_once(self):
         root = tempdir(self)
@@ -318,6 +368,20 @@ class ChangeReport(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.repo, lines[-1]['page'])))
 
 
+class TheResult(unittest.TestCase):
+    def test_a_result_nobody_reads_any_more_costs_nothing_and_the_exit_stays(self):
+        """VS Code closed before the job ended: its stdout fails, and the record holds the outcome."""
+        class Gone:
+            def write(self, text):
+                raise OSError(22, 'Invalid argument')     # as a write to a pipe nobody reads any more fails on Windows
+            def flush(self):
+                pass
+        for jsonl in (True, False):
+            a = argparse.Namespace(job='change-report', repo='zzLine', rev1=None, rev2=None, title=None, working_tree=False, jsonl=jsonl)
+            with self.subTest(jsonl=jsonl), mock.patch.object(vcjob, 'change_report', return_value={'outcome': 'warnings', 'text': 'x'}),                     mock.patch.object(sys, 'stdout', Gone()):
+                self.assertEqual(vcjob.main(a), 2)
+
+
 class RealBridge(unittest.TestCase):
     """TiaBridge.ps1 -ClientMode vc-ui (stand-ins for its tools, no TIA) as a job starts and calls it."""
 
@@ -335,8 +399,9 @@ class RealBridge(unittest.TestCase):
                                     'archive only. What it exported before stays in the working tree.')
         self.assertFalse(os.path.exists(os.path.join(root, 'imported')))
         self.assertEqual(r['progress']['last'], {'part': 'blocks', 'device': 'PLC_1', 'state': 'done', 'exported': 1, 'count': 1, 'failed': 0, 'ms': 5})
-        with open(os.path.join(rr.runs_dir(root), 'zzLine.log'), encoding='utf-8') as f:
+        with open(os.path.join(rr.runs_dir(root), 'zzLine.vc-job.log'), encoding='utf-8') as f:
             log = f.read()
+        self.assertFalse(os.path.exists(os.path.join(rr.runs_dir(root), 'zzLine.log')))      # the report run's log
         self.assertIn('progress {"event":"part","part":"blocks","device":"PLC_1","state":"start"}', log)
 
 

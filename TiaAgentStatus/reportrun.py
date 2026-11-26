@@ -13,6 +13,8 @@ run's calls kept, so a change no export reached is never in a report as no chang
 
 The jobs of the VS Code extension (vcjob.py) run on the same core: a Job says what a run does once connected. They share
 the hold, the record and its folder, so a report run and a job keep off each other as they keep off an agent's bridge.
+A job's record keeps the last report run's as reportRun, and its bridge has a log of its own: the dashboard still shows
+how its last run ended.
 """
 import datetime
 import json
@@ -178,14 +180,29 @@ def fold_progress(view, e):
     return v
 
 
+def job_of_record(r):
+    """The job a record is of: report-run for the dashboard's run and for a record without job, as before the jobs."""
+    return (r or {}).get('job') or CLIENT
+
+
+def last_report_run(r):
+    """The dashboard's last report run of a repo whose record is r: r itself, or the one a job's record keeps, or None."""
+    if job_of_record(r) == CLIENT:
+        return r
+    kept = r.get('reportRun')
+    return kept if isinstance(kept, dict) else None
+
+
 class Record:
     """The record of this run, written whole each time (temp file and rename: a reader never sees half of it). stream,
-    when given, gets each change as a JSON-able dict as it happens: a step, a progress event."""
+    when given, gets each change as a JSON-able dict as it happens: a step, a progress event. Both come under one lock,
+    from the main thread and the one that reads the bridge's stderr, so the stream gets them whole and in the record's
+    order."""
 
     def __init__(self, root, folder, stream=None, **fields):
         self.path = record_path(root, folder)
         self.stream = stream
-        self.lock = threading.Lock()      # the bridge's progress comes from the thread that reads its stderr
+        self.lock = threading.Lock()
         self.written = 0.0
         self.data = {'v': 1, 'started': now_text(), 'ended': None, 'step': 'checks', 'outcome': None, 'text': '', **fields}
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -194,17 +211,21 @@ class Record:
     def write(self, **fields):
         with self.lock:
             self.data.update(fields)
-            tmp = self.path + '.tmp'
-            with open(tmp, 'w', encoding='utf-8') as f:
-                json.dump(self.data, f, indent=1)
-            os.replace(tmp, self.path)
-            self.written = time.monotonic()
-        if 'step' in fields:
-            self.emit({'type': 'step', 'step': fields['step']})
+            self.save()
+            if 'step' in fields:
+                self.emit({'type': 'step', 'step': fields['step']})
+
+    def save(self):
+        """The record into its file; the caller holds the lock."""
+        tmp = self.path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(tmp, self.path)
+        self.written = time.monotonic()
 
     def emit(self, msg):
-        """msg to the stream, if any. A stream that fails is dropped: its reader went away (VS Code closed), and the run
-        goes on without it, as a detached one has to."""
+        """msg to the stream, if any; the caller holds the lock. A stream that fails is dropped: its reader went away
+        (VS Code closed), and the run goes on without it, as a detached one has to."""
         if not self.stream:
             return
         try:
@@ -216,10 +237,9 @@ class Record:
         """A progress event of the bridge: in the record as progress, an object's at most every PROGRESS_EVERY seconds."""
         with self.lock:
             self.data['progress'] = view = fold_progress(self.data.get('progress'), e)
-            due = e.get('event') != 'object' or time.monotonic() - self.written >= PROGRESS_EVERY
-        if due:
-            self.write()
-        self.emit({'type': 'progress', 'event': e, 'progress': view})
+            if e.get('event') != 'object' or time.monotonic() - self.written >= PROGRESS_EVERY:
+                self.save()
+            self.emit({'type': 'progress', 'event': e, 'progress': view})
 
 
 class Stop(Exception):
@@ -419,7 +439,10 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
             path = json.load(f).get('projectPath')
     except (OSError, ValueError, AttributeError):
         path = None
-    rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None)
+    # a job's record stands where the report run's did: it keeps the last report run, which the dashboard shows
+    kept = {} if job.name == CLIENT or not last_report_run(mine) else {'reportRun': last_report_run(mine)}
+    rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,
+                 **kept)
     bridge = None
     try:
         if not isinstance(path, str) or not path:
@@ -486,18 +509,19 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
 
 class McpBridge:
     """TiaBridge.ps1 as a process of this run, in the report run's mode (-ReportRun) or another (mode: the arguments
-    that set it), called over its standard input and output as an MCP client does. Its stderr goes to
-    <projectsRoot>\\_bridge\\report-runs\\<repo folder>.log as it comes, and each progress line in it to on_progress."""
+    that set it), called over its standard input and output as an MCP client does. Its stderr goes to the log, a file in
+    <projectsRoot>\\_bridge\\report-runs\\ (the report run's <repo folder>.log by default), as it comes, and each
+    progress line in it to on_progress."""
 
     def __init__(self, root, folder, extra=(), settings=st.BRIDGE_SETTINGS, on_progress=None, mode=('-ReportRun',),
-                 client='tia-dashboard-report-run'):
+                 client='tia-dashboard-report-run', log=None):
         passed = st.bridge_settings(settings)      # the bridge's settings, with this run's projects root under the
         passed[st.spelled(passed, 'projectsRoot')] = root      # name as they spell it: the bridge refuses a second spelling
         os.makedirs(runs_dir(root), exist_ok=True)
         copy = os.path.join(runs_dir(root), 'settings.json')
         with open(copy, 'w', encoding='utf-8') as f:
             json.dump(passed, f)
-        self.err = open(os.path.join(runs_dir(root), folder + '.log'), 'wb')
+        self.err = open(os.path.join(runs_dir(root), log or folder + '.log'), 'wb')
         self.on_progress = on_progress
         env = git_env()
         self.p = subprocess.Popen([POWERSHELL, '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', BRIDGE_SCRIPT,
@@ -513,10 +537,16 @@ class McpBridge:
 
     def tee(self):
         """The bridge's stderr into the log, line by line as it comes; a progress line to on_progress too. A callback
-        that fails costs the progress, never the log."""
+        that fails costs the progress, a log that fails (disk full, file held) the rest of the log: the pipe is read to
+        its end either way, as a bridge whose stderr nobody reads blocks on its next line, and the run with it."""
+        logging = True
         for line in iter(self.p.stderr.readline, b''):
-            self.err.write(line)
-            self.err.flush()
+            if logging:
+                try:
+                    self.err.write(line)
+                    self.err.flush()
+                except (OSError, ValueError):
+                    logging = False
             e = parse_progress(line.decode('ascii', 'replace')) if self.on_progress else None
             if e:
                 try:
