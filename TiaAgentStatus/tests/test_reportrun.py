@@ -34,8 +34,7 @@ def make_repo(root, name='zzLine', path=PROJECT):
     with open(os.path.join(repo, 'tiabridge.json'), 'w') as f:
         json.dump({'projectPath': path}, f)
     put(repo, 'plc/blocks/Main.s7dcl', 'old')
-    with open(os.path.join(repo, '.gitignore'), 'w') as f:
-        f.write('changes/reports/\n')
+    put(repo, '.gitignore', 'changes/reports/\n')     # LF, so its blob reads as the file under any core.autocrlf
     git(repo, 'add', '-A')
     git(repo, 'commit', '-q', '-m', 'first')
     return repo

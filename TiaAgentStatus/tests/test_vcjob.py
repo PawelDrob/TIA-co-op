@@ -406,17 +406,19 @@ class ConnectAsItWrites(VcFakeBridge):
 
 
 class WhatConnectLeaves(unittest.TestCase):
-    """Each file connect writes, judged by what it was at the checks, over a table: a person edits, makes or removes it,
-    and a doc of DOCS also writes it again as it was, writes it as connect's stub, as a stub of another project, or
-    undoes an edit not committed, makes it as connect's stub where HEAD lacks it, removes it where HEAD has it with
-    CRLF, or commits it as a stub of another time (a checkout or pull moving HEAD); before the checks (a dirty run only: a clean one refuses there), between the checks and
-    connect, or while connect waits on TIA's "allow access"; in a clean run (the report run), a dirty one (full-export)
-    and one whose connect fails (the report run). The person's act stays, and a clean run names it, before the export or
-    in a failed connect's last line. What a run cannot tell from connect's write: an edit to tiabridge.json while connect
-    waits, or its removal then, goes back as it was before connect, unnamed; a removed doc whose stub, as connect writes
-    it, reads as HEAD has it comes back, unnamed; and a doc written as connect's stub, in a text HEAD does not have, is
-    removed, and a clean run says so only when HEAD has the doc. A doc that reads as HEAD has it, at the checks or
-    after connect, stays."""
+    """Each file connect writes, judged by what it was at the checks, over a table. A person edits, makes or removes it;
+    a doc of DOCS the person also writes again as it was, writes as connect's stub or as a stub of another project,
+    undoes an edit not committed in it, makes as connect's stub where HEAD lacks it, removes where HEAD has it with
+    CRLF, removes and stages the removal, or commits as a stub of another time (a checkout or pull moving HEAD). The
+    person acts before the checks (a dirty run only: a clean one refuses there), between the checks and connect, or
+    while connect waits on TIA's "allow access"; in a clean run (the report run), a dirty one (full-export) and one
+    whose connect fails (the report run). The person's act stays, and a clean run names each file once, before the
+    export or in a failed connect's last line. What a run cannot tell from connect's write: an edit to tiabridge.json
+    while connect waits, or its removal then, goes back as it was before connect, unnamed; a removed doc, its removal
+    not staged, whose stub, as connect writes it, reads as HEAD has it comes back, unnamed; and a doc written as
+    connect's stub, in a text HEAD does not have, is removed, and a clean run says so only when HEAD has the doc. A doc
+    that reads as HEAD has it, at the checks or after connect, stays, but for one whose removal the person staged:
+    connect wrote it again."""
 
     COMMITTED_AT = '2026-11-20T09:00:00+01:00'      # the docs' stubs as connect wrote them when it made the repo
     PULLED_AT = '2026-11-24T10:00:00+01:00'         # a doc's stub in a commit the person checks out while connect waits
@@ -429,7 +431,7 @@ class WhatConnectLeaves(unittest.TestCase):
                 for file in (rr.OWN, *rr.DOCS, '.gitignore'):
                     acts = ['edited', 'made', 'removed']
                     if file in rr.DOCS:
-                        acts += ['stubbed', 'renamed', 'made-stub', 'removed-crlf'] + (
+                        acts += ['stubbed', 'renamed', 'made-stub', 'removed-crlf', 'removed-staged'] + (
                             ['rewritten'] if when != 'before' else []) + (
                             ['undone'] if run == 'dirty' and when != 'before' else []) + (
                             ['pulled'] if stub(file, at=self.PULLED_AT) != stub(file) else [])      # index.md holds no time
@@ -447,6 +449,8 @@ class WhatConnectLeaves(unittest.TestCase):
             return 'back'
         if act == 'made-stub':
             return 'stays' if when == 'before' else 'dropped'
+        if act == 'removed-staged':      # the index tells the person's removal from a checkout: connect's write goes
+            return 'gone'
         if file in rr.DOCS and (act in ('removed', 'removed-crlf') or act == 'stubbed' and when != 'before'):
             return 'back' if stub(file).encode() == committed else 'gone'      # connect writes stub(file)
         return 'stays'
@@ -481,6 +485,8 @@ class WhatConnectLeaves(unittest.TestCase):
                 def person():
                     if act in ('removed', 'removed-crlf'):
                         os.remove(path)
+                    elif act == 'removed-staged':      # as VS Code's source control does
+                        git(repo, 'rm', '-q', '--', file)
                     elif act in ('rewritten', 'undone'):      # as HEAD has it
                         os.remove(path)
                         with open(path, 'wb') as f:
@@ -512,15 +518,7 @@ class WhatConnectLeaves(unittest.TestCase):
                        procs, pid=RUNNER, job=vcjob.FullExport() if run == 'dirty' else rr.REPORT_RUN)
                 r, now = rr.read_record(root, 'zzLine'), rr.read_bytes(path)
                 leaves = self.leaves(file, act, when, committed)
-                if leaves == 'back':
-                    self.assertEqual(now, left[0] if act == 'pulled' else committed)
-                elif leaves in ('gone', 'dropped') or act == 'removed':
-                    self.assertIsNone(now)
-                elif file == '.gitignore':      # and connect's lines after the person's
-                    self.assertEqual(now[:len(left[0])], left[0])
-                    self.assertEqual({line for line in now[len(left[0]):].decode().split('\n') if line} - set(rr.IGNORES), set())
-                else:
-                    self.assertEqual(now, left[0])
+                # the outcome and its text first: a refusal at the checks reads as one, not as a file's content
                 fate = 'They are left as they are' if leaves == 'stays' else \
                     f'{file} read as the stub connect writes, and the run removed it'
                 if run == 'dirty':
@@ -536,6 +534,15 @@ class WhatConnectLeaves(unittest.TestCase):
                     self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: TIA refused the attach. ' + (
                         f'Nothing was committed; files changed, made or removed while connecting to TIA: {file}. {fate}.'
                         if leaves not in ('back', 'dropped') else rr.PUT_BACK)))
+                if leaves == 'back':
+                    self.assertEqual(now, left[0] if act == 'pulled' else committed)
+                elif leaves in ('gone', 'dropped') or act == 'removed':
+                    self.assertIsNone(now)
+                elif file == '.gitignore':      # and connect's lines after the person's
+                    self.assertEqual(now[:len(left[0])], left[0])
+                    self.assertEqual({line for line in now[len(left[0]):].decode().split('\n') if line} - set(rr.IGNORES), set())
+                else:
+                    self.assertEqual(now, left[0])
                 if r['outcome'] != 'done' or run == 'dirty':
                     self.assertEqual(git(repo, 'rev-parse', 'HEAD'), (moved or [before])[-1])
 
