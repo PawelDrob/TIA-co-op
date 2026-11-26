@@ -7,6 +7,9 @@
 //   viewObject, diffManifest, diffObject, commits, statusSnapshot -> request of that method, the language added
 //   start()      starts the worker now, not at the first request
 //   restart()    a new worker, the requests waiting sent to it again; after the client gave up, it tries again
+//   cloneChanged() the clone asked for again: when it is another than the last worker's, the client starts afresh,
+//                the ends it counted being the old clone's: a new worker now when one runs or requests wait (in a
+//                backoff), else at the next request; after it gave up, it tries again
 //   dispose()    ends the worker: its stdin is closed, which ends it, and it is killed if it has not ended in a while
 //
 // Started as <clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker [--cache-dir FOLDER] in the clone's folder,
@@ -19,8 +22,8 @@
 // worker's stderr goes to the log a line each. When the worker ends unasked, the request it was answering is refused
 // with WorkerStopped and what it said last on stderr, and a new worker starts after BACKOFF[n] for the nth end in a
 // row, the others sent to it; at the end after the last of BACKOFF, with no answer between, the client gives up:
-// every request is refused, saying so, until restart(). A new worker has none of the old one's manifests:
-// diff_object then answers UNKNOWN_MANIFEST.
+// every request is refused with WorkerGaveUp, saying so, until restart() or another clone. A new worker has none of
+// the old one's manifests: diff_object then answers UNKNOWN_MANIFEST.
 //
 // The .venv's python.exe is a launcher that runs the interpreter as a process of its own; ending the launcher ends
 // the interpreter too (the integration tests hold that none is left).
@@ -85,6 +88,15 @@ export class WorkerStopped extends Error {
     }
 }
 
+// The client gave up after the worker ended so many times in a row: no worker until restart() or another clone
+export class WorkerGaveUp extends WorkerStopped {
+    constructor(ends: number) {
+        super(`The worker ended ${ends} times in a row: see the TIA Bridge output. Run "TIA: Restart the worker" to `
+            + 'try again.');
+        this.name = 'WorkerGaveUp';
+    }
+}
+
 interface Pending {
     id: number;
     method: string;
@@ -102,7 +114,8 @@ export class WorkerClient {
     private nextId = 0;
     private endsInARow = 0;           // ends unasked, with no answer between
     private restartTimer?: NodeJS.Timeout;
-    private gaveUp?: WorkerStopped;
+    private gaveUp?: WorkerGaveUp;
+    private lastClone?: string;       // the clone the last worker was started on, or tried
     private disposed = false;
     private stderrTail: string[] = [];
     private readonly spawn: Spawn;
@@ -170,14 +183,21 @@ export class WorkerClient {
     }
 
     restart(): void {
-        if (this.disposed) {
+        if (!this.disposed) {
+            this.afresh();
+            this.replace();
+        }
+    }
+
+    cloneChanged(): void {
+        if (this.disposed || this.opts.clone() === this.lastClone) {
             return;
         }
-        this.gaveUp = undefined;
-        this.endsInARow = 0;
-        clearTimeout(this.restartTimer);
-        this.restartTimer = undefined;
-        this.replace();
+        const wanted = this.proc !== undefined || this.pending.size > 0;
+        this.afresh();
+        if (wanted) {
+            this.replace();
+        }
     }
 
     dispose(): Promise<void> {
@@ -189,6 +209,13 @@ export class WorkerClient {
             this.proc = undefined;
         }
         return this.closed ?? Promise.resolve();
+    }
+
+    private afresh(): void {
+        this.gaveUp = undefined;
+        this.endsInARow = 0;
+        clearTimeout(this.restartTimer);
+        this.restartTimer = undefined;
     }
 
     private lang(): string {
@@ -218,6 +245,7 @@ export class WorkerClient {
     private launch(): void {
         let python: string;
         const clone = this.opts.clone();
+        this.lastClone = clone;
         try {
             python = interpreter(clone);
         } catch (e) {
@@ -325,8 +353,7 @@ export class WorkerClient {
         this.unsend();
         this.endsInARow += 1;
         if (this.endsInARow > this.backoff.length) {
-            this.gaveUp = new WorkerStopped(`The worker ended ${this.endsInARow} times in a row: see the TIA Bridge `
-                + 'output. Run "TIA: Restart the worker" to try again.');
+            this.gaveUp = new WorkerGaveUp(this.endsInARow);
             this.opts.log('error', this.gaveUp.message);
             this.failAll(this.gaveUp);
             return;

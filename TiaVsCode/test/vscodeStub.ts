@@ -33,6 +33,7 @@ interface Watcher {
 const themeChanged = new EventEmitter<unknown>();
 const configChanged = new EventEmitter<{ affectsConfiguration: (s: string) => boolean }>();
 const extensionsChanged = new EventEmitter<void>();
+const foldersChanged = new EventEmitter<unknown>();
 
 export const stub = {
     config: {} as Record<string, unknown>,
@@ -44,6 +45,7 @@ export const stub = {
     commands: new Map<string, (...args: unknown[]) => unknown>(),
     executed: [] as unknown[][],
     outputShown: 0,
+    folders: undefined as { uri: { fsPath: string } }[] | undefined,
     // VS Code shows another theme: its setting, then the theme, as VS Code tells them
     setTheme(id: string, kind: number): void {
         this.config['workbench.colorTheme'] = id;
@@ -55,6 +57,10 @@ export const stub = {
         this.config[key] = value;
         configChanged.fire({ affectsConfiguration: (s) => key === s || key.startsWith(s + '.') });
     },
+    setFolders(paths: string[]): void {
+        this.folders = paths.map((fsPath) => ({ uri: { fsPath } }));
+        foldersChanged.fire({});
+    },
     reset(): void {
         this.config = {};
         this.kind = 2;
@@ -65,6 +71,7 @@ export const stub = {
         this.commands = new Map();
         this.executed = [];
         this.outputShown = 0;
+        this.folders = undefined;
     },
 };
 
@@ -101,7 +108,10 @@ export const workspace = {
         },
     }),
     onDidChangeConfiguration: configChanged.event,
-    workspaceFolders: undefined,
+    get workspaceFolders() {
+        return stub.folders;
+    },
+    onDidChangeWorkspaceFolders: foldersChanged.event,
     createFileSystemWatcher: (pattern: RelativePattern) => {
         const w: Watcher = { pattern, changed: new EventEmitter<unknown>(), disposed: false };
         stub.watchers.push(w);

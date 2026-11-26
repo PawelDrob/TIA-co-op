@@ -35,7 +35,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "The folder of your TIA-co-op clone, whose `.venv` runs the worker. Empty: the clone the extension lies in, else the one a folder of the open workspace lies in."
+          "markdownDescription": "The full path of your TIA-co-op clone, whose `.venv` runs the worker. Empty: the clone the extension lies in, else the one a folder of the open workspace lies in."
         },
         "tiaCoop.notifyOnNeedsYou": {
           "type": "boolean",
@@ -66,7 +66,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "A VS Code color theme file (`.json` or `.tmTheme`) to draw in when `#tiaCoop.theme#` is `file`. Empty: the change report's own, `%LOCALAPPDATA%\\tia-co-op\\theme.json`."
+          "markdownDescription": "The full path of a VS Code color theme file (`.json` or `.tmTheme`) to draw in when `#tiaCoop.theme#` is `file`. Empty: the change report's own, `%LOCALAPPDATA%\\tia-co-op\\theme.json`."
         }
       }
     }

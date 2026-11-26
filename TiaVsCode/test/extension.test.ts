@@ -1,17 +1,18 @@
-// The extension's start on the stand-in of VS Code's API (vscodeStub.ts): its commands, and what the message of a
-// request gone wrong offers and does for each item chosen, and for none (the message closed).
+// The extension's start on the stand-in of VS Code's API (vscodeStub.ts): its commands, the clone asked for again,
+// and what the message of a request gone wrong offers and does for each item chosen, and for none (the message
+// closed).
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
 import { activate, type Services } from '../src/extension';
 import { SetupError } from '../src/python';
-import { WorkerStopped } from '../src/workerClient';
+import { WorkerGaveUp, WorkerStopped } from '../src/workerClient';
 import { fakeClone, tempDir } from './support';
 import { stub } from './vscodeStub';
 
 type T = Parameters<typeof tempDir>[0];
 
-function start(t: T): Services & { restarts: () => number } {
+function start(t: T): Services & { restarts: () => number; cloneAsked: () => number } {
     stub.reset();
     stub.config['tiaCoop.theme'] = 'tia';
     const subscriptions: vscode.Disposable[] = [];
@@ -22,9 +23,10 @@ function start(t: T): Services & { restarts: () => number } {
             s.dispose();
         }
     });
-    let restarts = 0;
+    let restarts = 0, cloneAsked = 0;
     services.worker.restart = () => { restarts++; };
-    return { ...services, restarts: () => restarts };
+    services.worker.cloneChanged = () => { cloneAsked++; };
+    return { ...services, restarts: () => restarts, cloneAsked: () => cloneAsked };
 }
 
 test('the commands: a new worker, and the output', (t) => {
@@ -35,10 +37,21 @@ test('the commands: a new worker, and the output', (t) => {
     assert.equal(stub.outputShown, 1);
 });
 
+test('tiaCoop.clonePath or the workspace folders changed: the clone is asked for again', (t) => {
+    const s = start(t);
+    stub.set('tiaCoop.clonePath', 'C:/other');
+    assert.equal(s.cloneAsked(), 1);
+    stub.setFolders(['C:/work']);
+    assert.equal(s.cloneAsked(), 2);
+    stub.set('tiaCoop.language', 'de-DE');
+    assert.equal(s.cloneAsked(), 2);
+    assert.equal(s.restarts(), 0);
+});
+
 test('a worker the client gave up on: the message offers a new worker or the output, and closed does neither',
     async (t) => {
         const s = start(t);
-        const stopped = new WorkerStopped('The worker ended 6 times in a row.');
+        const stopped = new WorkerGaveUp(6);
         await s.showWorkerError(stopped);
         assert.deepEqual([stub.errors, s.restarts(), stub.outputShown], [[stopped.message], 0, 0]);
         stub.reply = 'Show Output';
@@ -48,6 +61,16 @@ test('a worker the client gave up on: the message offers a new worker or the out
         await s.showWorkerError(stopped);
         assert.deepEqual([s.restarts(), stub.outputShown], [1, 1]);
     });
+
+test('a worker that ended while answering, the client not given up: the message offers the output only', async (t) => {
+    const s = start(t);
+    stub.reply = 'Restart the worker';
+    await s.showWorkerError(new WorkerStopped('The worker ended with exit code 1 while answering commits.'));
+    assert.deepEqual([s.restarts(), stub.outputShown], [0, 0]);
+    stub.reply = 'Show Output';
+    await s.showWorkerError(new WorkerStopped('The worker ended with exit code 1 while answering commits.'));
+    assert.equal(stub.outputShown, 1);
+});
 
 test('a clone missing or wrong: the message opens the setting; another error the output; closed, nothing', async (t) => {
     const s = start(t);

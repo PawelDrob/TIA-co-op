@@ -9,7 +9,7 @@
 //
 //   installedThemes(extensions)            -> every theme the extensions contribute, with its file and uiTheme
 //   kindOf(theme)                          -> its kind as VS Code takes it: dark for no uiTheme or one it does not know
-//   runningTheme(get, kind, themes)        -> the theme VS Code runs, of themes
+//   runningTheme(get, kind, themes, ran)   -> the theme VS Code runs, of themes; ran: the one found before
 //   customColors(customizations, theme)    -> the colours of workbench.colorCustomizations for that theme
 //   drawnAsIs(theme)                       -> whether the report, given the theme's own file, draws it in that kind
 //   includingTheme(theme, colors)          -> the text of a theme file that includes the theme and adds colors, in
@@ -43,6 +43,15 @@ const PREFERRED: Readonly<Record<number, string>> = {
     [HIGH_CONTRAST]: 'workbench.preferredHighContrastColorTheme',
     [HIGH_CONTRAST_LIGHT]: 'workbench.preferredHighContrastLightColorTheme',
 };
+// The theme VS Code runs when the setting it reads, at its start, names one no extension has: of the kind it showed,
+// light's for a light one, else dark's (workbenchThemeService.ts initialize, ThemeSettingDefaults)
+const DEFAULT_LIGHT = 'Light 2026', DEFAULT_DARK = 'Dark 2026';
+// The old ids VS Code still takes in a theme setting, and the theme it runs for each (findThemeBySettingsId)
+const RENAMED: ReadonlyMap<string, string> = new Map([
+    ['Default Dark Modern', 'Dark Modern'], ['Default Light Modern', 'Light Modern'], ['Default Dark+', 'Dark+'],
+    ['Default Light+', 'Light+'], ['Experimental Dark', DEFAULT_DARK], ['VS Code Dark', DEFAULT_DARK],
+    ['Experimental Light', DEFAULT_LIGHT], ['VS Code Light', DEFAULT_LIGHT],
+]);
 export const PREFERRED_SETTINGS: readonly string[] = Object.values(PREFERRED);
 // The four forms of a colour VS Code and the report take, and 'default'; the report refuses a theme with any other
 const COLOUR = /^(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|default)$/;
@@ -102,24 +111,35 @@ export function drawnAsIs(t: InstalledTheme): boolean {
     return UI_THEME.has(t.uiTheme ?? '');
 }
 
-// While VS Code follows the OS (getPreferredColorScheme: window.autoDetectHighContrast when the OS is in high
-// contrast, else window.autoDetectColorScheme), it runs the preferred theme of the OS's scheme; else
-// workbench.colorTheme's. The OS's scheme is not told to an extension: the preferred theme of the kind VS Code shows
-// is taken when it is of that kind, else workbench.colorTheme's.
-export function runningTheme(get: (key: string) => unknown, kind: number,
-    themes: readonly InstalledTheme[]): InstalledTheme | undefined {
-    const find = (key: string) => {
-        const id = get(key);
-        return typeof id === 'string' ? themes.find((t) => t.settingsId === id) : undefined;
-    };
-    const highContrast = kind === HIGH_CONTRAST || kind === HIGH_CONTRAST_LIGHT;
-    if (get(highContrast ? 'window.autoDetectHighContrast' : 'window.autoDetectColorScheme')) {
-        const preferred = find(PREFERRED[kind]);
-        if (preferred && kindOf(preferred) === kind) {
-            return preferred;
+// VS Code reads one setting for its theme (getColorThemeSettingId): while window.autoDetectHighContrast is on and the
+// OS is in high contrast, the preferred high contrast theme of the OS's scheme; else while window.autoDetectColorScheme
+// is on, the preferred theme of it; else workbench.colorTheme. It takes the theme of that id (an old id as it is now,
+// RENAMED); for an id no extension has, it keeps the theme it runs (restoreColorTheme), or at its start runs its
+// default (DEFAULT_LIGHT, DEFAULT_DARK). The OS's scheme is not told to an extension, only the kind of the theme shown:
+// so the theme is the first of the settings VS Code may read whose theme is of that kind, the preferred one of that
+// kind first, then workbench.colorTheme (a preferred theme of another kind than its setting's is rare). Of none: ran,
+// the theme found before, as VS Code keeps it, when an extension still has it and it is of that kind; else VS Code's
+// default of that kind (it has none for high contrast). A theme of another kind than shown is not the one VS Code
+// runs.
+export function runningTheme(get: (key: string) => unknown, kind: number, themes: readonly InstalledTheme[],
+    ran?: InstalledTheme): InstalledTheme | undefined {
+    const find = (id: unknown) => typeof id === 'string'
+        ? themes.find((t) => t.settingsId === (RENAMED.get(id) ?? id)) : undefined;
+    const may = [
+        ...(get('window.autoDetectHighContrast') ? [PREFERRED[HIGH_CONTRAST], PREFERRED[HIGH_CONTRAST_LIGHT]] : []),
+        ...(get('window.autoDetectColorScheme') ? [PREFERRED[DARK], PREFERRED[LIGHT]] : ['workbench.colorTheme']),
+    ];
+    const order = [PREFERRED[kind], 'workbench.colorTheme', ...may].filter((s, i, all) =>
+        may.includes(s) && all.indexOf(s) === i);
+    const ofKind = (t: InstalledTheme | undefined) => (t && kindOf(t) === kind ? t : undefined);
+    for (const key of order) {
+        const t = ofKind(find(get(key)));
+        if (t) {
+            return t;
         }
     }
-    return find('workbench.colorTheme');
+    const kept = ran && themes.find((t) => t.settingsId === ran.settingsId && t.file === ran.file);
+    return ofKind(kept) ?? ofKind(find(kind === LIGHT ? DEFAULT_LIGHT : DEFAULT_DARK));
 }
 
 // As VS Code reads workbench.colorCustomizations (colorThemeData.ts setCustomColors): the colours for every theme,

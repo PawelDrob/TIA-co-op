@@ -54,23 +54,50 @@ test('the theme VS Code runs: workbench.colorTheme, else the preferred one of th
         'workbench.preferredDarkColorTheme': 'Dark Modern',
         'workbench.preferredHighContrastColorTheme': 'Default High Contrast' };
     const running = (s: Record<string, unknown>, kind: number) => runningTheme(settings(s), kind, themes)?.settingsId;
-    // detecting nothing, VS Code runs workbench.colorTheme's, whatever the kind
+    // detecting nothing, VS Code runs workbench.colorTheme's; one of another kind than shown is not what it runs
     assert.equal(running(set, DARK), 'Night Sky');
-    assert.equal(running(set, LIGHT), 'Night Sky');
+    assert.equal(running(set, LIGHT), undefined);
     // detecting the OS's colour scheme: the preferred theme of it, even when workbench.colorTheme's is of that kind
     const scheme = { ...set, 'window.autoDetectColorScheme': true };
     assert.equal(running(scheme, LIGHT), 'Light Modern');
     assert.equal(running(scheme, DARK), 'Dark Modern');
     // and high contrast: the preferred high contrast theme
     assert.equal(running({ ...set, 'window.autoDetectHighContrast': true }, HIGH_CONTRAST), 'Default High Contrast');
-    // a preferred theme of another kind than shown is not the one: workbench.colorTheme's then
-    assert.equal(running({ ...scheme, 'workbench.preferredLightColorTheme': 'Dark Modern' }, LIGHT), 'Night Sky');
+    // while detecting, VS Code reads no workbench.colorTheme: a preferred theme of another kind than its setting's is
+    // the one of that kind
+    assert.equal(running({ ...scheme, 'workbench.preferredLightColorTheme': 'Dark Modern' }, LIGHT), undefined);
+    assert.equal(running({ ...scheme, 'workbench.preferredDarkColorTheme': 'Light Modern',
+        'workbench.preferredLightColorTheme': 'Night Sky' }, LIGHT), 'Light Modern');
     // a theme that names no kind, or one VS Code does not know, is dark
     assert.equal(running({ ...scheme, 'workbench.preferredDarkColorTheme': 'Unnamed Dusk.json' }, DARK),
         'Unnamed Dusk.json');
     assert.equal(running({ ...scheme, 'workbench.preferredDarkColorTheme': 'Odd' }, DARK), 'Odd');
     assert.equal(running({ 'workbench.colorTheme': 'Gone' }, DARK), undefined);
 });
+
+test("a setting of a theme no extension has: the theme VS Code ran, else its default of the kind; an old id as now",
+    () => {
+        const themes = installedThemes([...EXTENSIONS, { extensionPath: 'C:\\vscode\\extensions\\theme-defaults',
+            packageJSON: { contributes: { themes: [
+                { id: 'Dark 2026', uiTheme: 'vs-dark', path: './themes/2026-dark.json' },
+                { id: 'Light 2026', uiTheme: 'vs', path: './themes/2026-light.json' },
+            ] } } }]);
+        const night = themes.find((t) => t.settingsId === 'Night Sky');
+        const running = (s: Record<string, unknown>, kind: number, ran?: InstalledTheme) =>
+            runningTheme(settings(s), kind, themes, ran)?.settingsId;
+        const gone = { 'workbench.colorTheme': 'Gone' };
+        assert.equal(running(gone, DARK), 'Dark 2026');
+        assert.equal(running(gone, LIGHT), 'Light 2026');
+        assert.equal(running(gone, HIGH_CONTRAST), undefined, 'VS Code has no default of a high contrast kind');
+        assert.equal(running(gone, DARK, night), 'Night Sky', 'VS Code keeps the theme it runs');
+        assert.equal(running(gone, LIGHT, night), 'Light 2026', 'a theme it ran of another kind is not the one');
+        assert.equal(running(gone, DARK, { ...night!, file: 'C:/gone/night.json' }), 'Dark 2026',
+            'nor one no extension has any more');
+        assert.equal(running({ ...gone, 'window.autoDetectColorScheme': true,
+            'workbench.preferredDarkColorTheme': 'Gone too' }, DARK), 'Dark 2026');
+        assert.equal(running({ 'workbench.colorTheme': 'Default Dark Modern' }, DARK), 'Dark Modern');
+        assert.equal(running({ 'workbench.colorTheme': 'VS Code Light' }, LIGHT), 'Light 2026');
+    });
 
 const NIGHT: InstalledTheme = {
     settingsId: 'Night Sky', label: 'Night Sky', file: 'C:\\t\\night.json', uiTheme: 'vs-dark',

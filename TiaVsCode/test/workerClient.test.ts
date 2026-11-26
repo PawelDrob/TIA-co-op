@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { GIT_CONTEXT, SetupError } from '../src/python';
 import {
-    INVALID_PARAMS, WorkerClient, WorkerError, WorkerStopped, WorkerTimeout, type WorkerClientOptions,
+    INVALID_PARAMS, WorkerClient, WorkerError, WorkerGaveUp, WorkerStopped, WorkerTimeout, type WorkerClientOptions,
 } from '../src/workerClient';
 import { delay, fakeClone, fakeSpawn, logs, tempDir, type FakeWorker } from './support';
 
@@ -158,7 +158,7 @@ test('after as many ends in a row as the backoff has steps the client gives up, 
     await delay(60);
     assert.equal(workers.length, 3, 'the first and two more');
     const refused = await c.request('y').catch((x) => x);
-    assert.ok(refused instanceof WorkerStopped);
+    assert.ok(refused instanceof WorkerGaveUp);
     assert.match(refused.message, /ended 3 times in a row.*Restart the worker/s);
     assert.equal(workers.length, 3, 'no worker for a request after it gave up');
     c.restart();
@@ -181,6 +181,80 @@ test('an answer between two ends starts the count again', async (t) => {
     }
     assert.equal(workers.length, 4);
     assert.equal(await c.request('a'), 'ok', 'never gave up');
+});
+
+test('another clone, after the client gave up: it tries again, its ends counted afresh; the same clone does not',
+    async (t) => {
+        const f = fakeSpawn();
+        let clone = fakeClone(t);
+        let ending = true;
+        const c = new WorkerClient({
+            clone: () => clone, log: () => undefined, backoff: [5, 5],
+            spawn: (...a) => {
+                const p = f.spawn(...a);
+                setImmediate(() => ending && (p as unknown as FakeWorker).end(1, null));
+                return p;
+            },
+        });
+        t.after(() => c.dispose());
+        await c.request('x').catch(() => undefined);
+        await delay(60);
+        assert.ok(await c.request('y').catch((x) => x) instanceof WorkerGaveUp);
+        c.cloneChanged();
+        assert.ok(await c.request('y').catch((x) => x) instanceof WorkerGaveUp, 'the same clone: still given up');
+        clone = fakeClone(t);
+        ending = false;
+        c.cloneChanged();
+        const y = c.request('y');
+        const w = f.workers.at(-1)!;
+        await delay(5);
+        assert.equal(w.options.cwd, clone);
+        w.reply(w.received[0].id, 'Y');
+        assert.equal(await y, 'Y');
+    });
+
+test('another clone, in a backoff: a new worker on it at once, the ends counted afresh', async (t) => {
+    let clone = fakeClone(t);
+    const { c, workers, lines } = client(t, { backoff: [5_000, 9_000], clone: () => clone });
+    const first = c.request('a').catch(() => undefined);
+    await delay(5);
+    workers[0].end(1, null);
+    await first;
+    const second = clone = fakeClone(t);
+    const asked = c.request('b');
+    c.cloneChanged();
+    await delay(5);
+    assert.equal(workers.length, 2, 'not after the backoff');
+    assert.equal(workers[1].options.cwd, second);
+    assert.deepEqual(workers[1].received.map((r) => r.method), ['b']);
+    workers[1].end(1, null);
+    await asked.catch(() => undefined);
+    await delay(5);
+    assert.equal(lines.filter((l) => /a new worker in/.test(l.text)).map((l) => l.text).at(-1),
+        'a new worker in 5000 ms', 'the first end on the new clone');
+});
+
+test('another clone with a worker that runs: a new one on it; with none wanted, none until a request', async (t) => {
+    const first = fakeClone(t), second = fakeClone(t);
+    let clone = first;
+    const f = fakeSpawn((w, r) => w.reply(r.id, 'ok'));
+    const c = new WorkerClient({ clone: () => clone, log: () => undefined, spawn: f.spawn });
+    t.after(() => c.dispose());
+    c.cloneChanged();
+    assert.equal(f.workers.length, 0, 'none wanted');
+    await c.request('a');
+    c.cloneChanged();
+    assert.equal(f.workers.length, 1, 'the same clone');
+    clone = second;
+    c.cloneChanged();
+    assert.equal(f.workers.length, 2);
+    assert.equal(f.workers[1].options.cwd, second);
+    await delay(5);
+    assert.ok(f.workers[0].exitCode !== null, 'the old worker ended');
+    c.dispose();
+    clone = first;
+    c.cloneChanged();
+    assert.equal(f.workers.length, 2, 'disposed: nothing');
 });
 
 test('restart sends every request waiting to a new worker, of the clone as it is then', async (t) => {

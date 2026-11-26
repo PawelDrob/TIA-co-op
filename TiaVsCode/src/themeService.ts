@@ -6,14 +6,22 @@
 //   refresh()    reads it again soon (several changes at once read it once); onDidChange fires when it differs
 //
 // A theme the report refuses is said in an error message, once for each message, and drawn in TIA's colours; what it
-// says of a theme it draws (pairs under their bound) goes to the log.
+// says of a theme it draws (pairs under their bound) goes to the log. A clone or .venv that is missing is only logged:
+// every fragment needs the worker, whose request says it, with the setting to mend it (extension.ts showWorkerError),
+// so that the user gets one message for it.
+//
+// The theme file of the extension's own (themeToDraw) is named by its text, vscode-theme-<hash>.json in the storage
+// every window shares: a window writes only a file that is not there, as each text has its file, so no window writes
+// over the file another reads. Each read sets its file's time; a file no window read for a day (KEPT) is removed when
+// a window writes one.
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { interpreter } from './python';
+import { interpreter, SetupError } from './python';
 import {
     customColors, drawnAsIs, includingTheme, installedThemes, PREFERRED_SETTINGS, runningTheme, themeBlock, ThemeError,
-    userTheme, type ThemeChoice,
+    userTheme, type InstalledTheme, type ThemeChoice,
 } from './theme';
 import type { Log } from './workerClient';
 
@@ -22,7 +30,9 @@ const SETTINGS = [
     ...PREFERRED_SETTINGS, 'window.autoDetectColorScheme', 'window.autoDetectHighContrast',
 ];
 const SOON = 100;        // ms: VS Code tells a theme chosen by its setting and its theme, one after the other
-const INCLUDING_THEME = 'vscode-theme.json';
+// A theme file of the extension's, or one being written (left by a window that ended then)
+const INCLUDING_THEME = /^vscode-theme-[0-9a-f]{16}\.json(?:\.\d+\.part)?$/;
+const KEPT = 24 * 3600_000;     // ms a theme file of the extension's is kept after it was last read
 
 export class ThemeService implements vscode.Disposable {
     private readonly changed = new vscode.EventEmitter<string>();
@@ -34,6 +44,7 @@ export class ThemeService implements vscode.Disposable {
     private readonly shownErrors = new Set<string>();
     private watcher?: vscode.FileSystemWatcher;
     private watched?: string;
+    private ran?: InstalledTheme;               // the theme VS Code runs, as last found
     private readonly subscriptions: vscode.Disposable[];
 
     constructor(private readonly storage: vscode.Uri, private readonly clone: () => string | undefined,
@@ -87,7 +98,7 @@ export class ThemeService implements vscode.Disposable {
         } catch (e) {
             const message = (e as Error).message;
             this.log('error', message);
-            if (!this.shownErrors.has(message)) {
+            if (!(e instanceof SetupError) && !this.shownErrors.has(message)) {
                 this.shownErrors.add(message);
                 void vscode.window.showErrorMessage(e instanceof ThemeError
                     ? `TIA objects are drawn in TIA's colours: ${message}` : message);
@@ -115,23 +126,56 @@ export class ThemeService implements vscode.Disposable {
             return { spec: (set || fs.existsSync(file)) ? file : 'tia', watch: file };
         }
         const kind = vscode.window.activeColorTheme.kind;
-        const theme = runningTheme((k) => config.get(k), kind, installedThemes(vscode.extensions.all));
+        const theme = runningTheme((k) => config.get(k), kind, installedThemes(vscode.extensions.all), this.ran);
         if (!theme) {
-            this.log('warn', `The file of the colour theme ${config.get('workbench.colorTheme')} was not found among `
-                + "the extensions: TIA objects are drawn in TIA's colours.");
+            this.log('warn', `The colour theme VS Code runs (workbench.colorTheme ${config.get('workbench.colorTheme')}`
+                + ") was not found among the extensions: TIA objects are drawn in TIA's colours.");
             return { spec: 'tia' };
         }
+        this.ran = theme;
         const colors = customColors(config.get('workbench.colorCustomizations'), theme);
         if (!Object.keys(colors).length && drawnAsIs(theme)) {
             return { spec: theme.file };
         }
-        const file = path.join(this.storage.fsPath, INCLUDING_THEME);
-        const text = includingTheme(theme, colors);
-        fs.mkdirSync(this.storage.fsPath, { recursive: true });
-        if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== text) {
-            fs.writeFileSync(file, text, 'utf8');
+        return { spec: this.ownTheme(includingTheme(theme, colors)) };
+    }
+
+    // The theme file of that text, written when it is not there (by a file of its own, renamed into place, so that a
+    // read never finds it half written), its time set; the files not read for KEPT removed then
+    private ownTheme(text: string): string {
+        const dir = this.storage.fsPath;
+        const name = `vscode-theme-${createHash('sha256').update(text).digest('hex').slice(0, 16)}.json`;
+        const file = path.join(dir, name);
+        const now = new Date();
+        try {
+            fs.utimesSync(file, now, now);
+            return file;
+        } catch {
+            // not there: written below
         }
-        return { spec: file };
+        fs.mkdirSync(dir, { recursive: true });
+        const part = `${file}.${process.pid}.part`;
+        fs.writeFileSync(part, text, 'utf8');
+        try {
+            fs.renameSync(part, file);
+        } catch (e) {
+            fs.rmSync(part, { force: true });
+            if (!fs.existsSync(file)) {         // else another window wrote it the moment before, of the same text
+                throw e;
+            }
+        }
+        for (const other of fs.readdirSync(dir)) {
+            if (other !== name && INCLUDING_THEME.test(other)) {
+                try {
+                    if (now.getTime() - fs.statSync(path.join(dir, other)).mtimeMs > KEPT) {
+                        fs.rmSync(path.join(dir, other), { force: true });
+                    }
+                } catch {
+                    // removed by another window, or read by one: left for the next time
+                }
+            }
+        }
+        return file;
     }
 
     // A theme file of the user's own may be written while it is drawn in, or made: read it again then

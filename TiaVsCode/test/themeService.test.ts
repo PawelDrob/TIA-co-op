@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import type * as vscode from 'vscode';
 import { Shells, type ShellHost } from '../src/shells';
 import { ThemeService } from '../src/themeService';
-import { DARK, LIGHT } from '../src/theme';
+import { HIGH_CONTRAST, LIGHT } from '../src/theme';
 import { THEME_LOADED, THEME_MESSAGE } from '../src/webview';
 import { CLONE, delay, logs, PYTHON, tempDir } from './support';
 import { EventEmitter, stub } from './vscodeStub';
@@ -20,13 +20,13 @@ const EXTENSION = { extensionPath: THEMES, packageJSON: { contributes: { themes:
     { id: 'Paper', label: 'Paper', uiTheme: 'vs', path: './paper.json' },
 ] } } };
 
-function service(t: T) {
+function service(t: T, clone: () => string | undefined = () => CLONE) {
     stub.reset();
     stub.extensions = [EXTENSION];
     stub.config['workbench.colorTheme'] = 'Night';
     const storage = tempDir(t);
     const l = logs();
-    const s = new ThemeService({ fsPath: storage } as vscode.Uri, () => CLONE, l.log);
+    const s = new ThemeService({ fsPath: storage } as vscode.Uri, clone, l.log);
     t.after(() => s.dispose());
     return { s, storage, ...l };
 }
@@ -41,6 +41,15 @@ function changed(s: ThemeService): Promise<string> {
 }
 
 const page = (css: string) => /--page:(rgba\([^)]*\))/.exec(css)?.[1];
+
+// The theme files of the extension's own in the storage, by their names
+const ownThemes = (storage: string) => fs.readdirSync(storage).filter((n) => /^vscode-theme-.*\.json$/.test(n)).sort();
+
+function ownTheme(storage: string) {
+    const [name, ...more] = ownThemes(storage);
+    assert.deepEqual(more, []);
+    return JSON.parse(fs.readFileSync(path.join(storage, name), 'utf8'));
+}
 
 test("follows the theme VS Code runs, and its next one, read once for the setting and the theme told together",
     async (t) => {
@@ -66,8 +75,39 @@ test('workbench.colorCustomizations reach the block, through a theme file that i
         const next = changed(s);
         stub.set('workbench.colorCustomizations', { '[Night]': { 'editor.background': '#102030' } });
         assert.equal(page(await next), 'rgba(16,32,48,1)');
-        const written = JSON.parse(fs.readFileSync(path.join(storage, 'vscode-theme.json'), 'utf8'));
-        assert.equal(written.include, path.join(THEMES, 'night.json'));
+        assert.equal(ownTheme(storage).include, path.join(THEMES, 'night.json'));
+    });
+
+test('each text its own theme file, not written over by another window; one no window read for a day is removed',
+    async (t) => {
+        const { s, storage } = service(t);
+        const colours = (c: string) => ({ '[Night]': { 'editor.background': c } });
+        stub.config['workbench.colorCustomizations'] = colours('#102030');
+        await s.css();
+        const [first] = ownThemes(storage);
+        const text = fs.readFileSync(path.join(storage, first), 'utf8');
+        let next = changed(s);
+        stub.set('workbench.colorCustomizations', colours('#405060'));
+        assert.equal(page(await next), 'rgba(64,80,96,1)');
+        const [, second] = [first, ...ownThemes(storage).filter((n) => n !== first)];
+        assert.equal(ownThemes(storage).length, 2, 'the second text in a file of its own');
+        assert.equal(fs.readFileSync(path.join(storage, first), 'utf8'), text, 'the first as it was');
+
+        const stray = 'vscode-theme-0123456789abcdef.json';
+        fs.writeFileSync(path.join(storage, stray), '{}');
+        const dayAgo = new Date(Date.now() - 25 * 3600_000);
+        for (const n of [first, stray]) {
+            fs.utimesSync(path.join(storage, n), dayAgo, dayAgo);
+        }
+        next = changed(s);
+        stub.set('workbench.colorCustomizations', colours('#102030'));
+        assert.equal(page(await next), 'rgba(16,32,48,1)', 'its file read again, its time set');
+        next = changed(s);
+        stub.set('workbench.colorCustomizations', colours('#708090'));
+        await next;
+        const left = ownThemes(storage);
+        assert.ok(left.includes(first) && left.includes(second) && !left.includes(stray), left.join(', '));
+        assert.equal(left.length, 3);
     });
 
 test('a theme that names no kind is drawn dark, as VS Code runs it, through a theme file that includes it',
@@ -78,7 +118,7 @@ test('a theme that names no kind is drawn dark, as VS Code runs it, through a th
         ] } } }];
         stub.config['workbench.colorTheme'] = 'paper.json';
         await s.css();
-        const written = JSON.parse(fs.readFileSync(path.join(storage, 'vscode-theme.json'), 'utf8'));
+        const written = ownTheme(storage);
         assert.deepEqual([written.include, written.type], [path.join(THEMES, 'paper.json'), 'vs-dark']);
     });
 
@@ -135,13 +175,33 @@ test("a theme the report refuses is said once, and drawn in TIA's colours", asyn
     assert.equal(lines.filter((l) => l.level === 'error').length, 2, 'the log has each');
 });
 
-test("a theme whose file no extension has is drawn in TIA's colours, said in the log", async (t) => {
-    const { s, lines } = service(t);
-    stub.config['workbench.colorTheme'] = 'Gone';
-    stub.kind = DARK;
+test("a theme no extension has: the one VS Code ran before, else its default of the kind, else TIA's colours",
+    async (t) => {
+        const { s, lines } = service(t);
+        stub.extensions.push({ extensionPath: THEMES, packageJSON: { contributes: { themes: [
+            { id: 'Dark 2026', uiTheme: 'vs-dark', path: './grey.json' },
+        ] } } });
+        const night = await s.css();
+        stub.set('workbench.colorTheme', 'Gone');
+        await delay(300);
+        assert.equal(s.latest, night, 'VS Code keeps the theme it runs');
+
+        const fresh = new ThemeService({ fsPath: tempDir(t) } as vscode.Uri, () => CLONE, () => undefined);
+        t.after(() => fresh.dispose());
+        assert.equal(page(await fresh.css()), 'rgba(128,128,128,1)', "at VS Code's start: Dark 2026");
+
+        const next = changed(s);
+        stub.setTheme('Gone', HIGH_CONTRAST);
+        assert.equal(await next, '');
+        assert.ok(lines.some((l) => l.level === 'warn' && /workbench\.colorTheme Gone\) was not found/.test(l.text)));
+        assert.deepEqual(stub.errors, []);
+    });
+
+test('a clone or .venv missing is only logged: the worker says it, with the setting to mend it', async (t) => {
+    const { s, lines } = service(t, () => undefined);
     assert.equal(await s.css(), '');
-    assert.ok(lines.some((l) => l.level === 'warn' && /Gone was not found/.test(l.text)));
     assert.deepEqual(stub.errors, []);
+    assert.ok(lines.some((l) => l.level === 'error' && /No TIA-co-op clone/.test(l.text)));
 });
 
 // A webview host as Shells sees one: the html set, the messages posted, whether a message is delivered; load() is

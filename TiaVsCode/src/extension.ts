@@ -2,14 +2,15 @@
 // that show TIA objects. activate returns them (Services) to those and to tests.
 //
 // The clone (tiaCoop.clonePath, else the one the extension or a workspace folder lies in) is asked for at each start
-// of the worker; a changed tiaCoop.clonePath starts a worker that runs again. showWorkerError says what went wrong with
-// a request in a message, with the action that helps: the setting when the clone is missing or wrong, the output
-// otherwise, a new worker after the client gave up.
+// of the worker, and again when tiaCoop.clonePath or the workspace's folders change: another clone starts the client
+// afresh (WorkerClient.cloneChanged). showWorkerError says what went wrong with a request in a message, with the
+// action that helps: the setting when the clone is missing or wrong, a new worker after the client gave up, the
+// output otherwise.
 import * as vscode from 'vscode';
 import { findClone, SetupError } from './python';
 import { Shells } from './shells';
 import { ThemeService } from './themeService';
-import { WorkerClient, WorkerStopped, type Log } from './workerClient';
+import { WorkerClient, WorkerGaveUp, type Log } from './workerClient';
 
 export const OUTPUT = 'TIA Bridge';
 
@@ -31,6 +32,10 @@ export function activate(context: vscode.ExtensionContext): Services {
     const worker = new WorkerClient({ clone, log, language: () => settings().get<string>('language', 'en-US') });
     const themes = new ThemeService(context.globalStorageUri, clone, log);
     const shells = new Shells(themes);
+    const cloneAgain = () => {
+        worker.cloneChanged();
+        themes.refresh();
+    };
 
     const showWorkerError = async (e: unknown) => {
         const message = e instanceof Error ? e.message : String(e);
@@ -38,7 +43,7 @@ export function activate(context: vscode.ExtensionContext): Services {
             if (await vscode.window.showErrorMessage(message, 'Open Settings') === 'Open Settings') {
                 await vscode.commands.executeCommand('workbench.action.openSettings', 'tiaCoop.clonePath');
             }
-        } else if (e instanceof WorkerStopped && !worker.running) {
+        } else if (e instanceof WorkerGaveUp) {
             const chosen = await vscode.window.showErrorMessage(message, 'Restart the worker', 'Show Output');
             if (chosen === 'Restart the worker') {
                 worker.restart();
@@ -56,12 +61,10 @@ export function activate(context: vscode.ExtensionContext): Services {
         vscode.commands.registerCommand('tiaCoop.showOutput', () => output.show()),
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('tiaCoop.clonePath')) {
-                if (worker.running) {
-                    worker.restart();
-                }
-                themes.refresh();
+                cloneAgain();
             }
         }),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => cloneAgain()),
     );
     return { output, worker, themes, shells, clone, showWorkerError };
 }
