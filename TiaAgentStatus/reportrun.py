@@ -365,11 +365,13 @@ class Connect:
         connect wrote it: the doc was missing, or the user removed it meanwhile. A doc that reads as HEAD has it stays:
         that loses no write of the user's, nor one of a checkout or pull meanwhile; but one whose removal the user
         staged, which connect wrote again, is removed. Two cases this gets wrong, both where HEAD at the checks has the
-        doc as connect's stub for this project: such a doc the user wrote back as HEAD has it after the checks is
-        removed too, and an index.md a checkout or pull removed meanwhile stays as connect wrote it, as the user's. In a
-        repo whose first commit connect made, all of it stays: it is committed. The lines connect appends to .gitignore
-        stay, and the logs out of the index: they keep the bridge's own files out of git, and are a change the run
-        commits, also when TIA holds no change."""
+        doc as connect's stub for this project. An index.md a checkout or pull removes after the checks comes back as
+        connect's stub and stays: a clean run names it as left as it is, a job that allows files not committed says
+        nothing. A doc whose removal the user staged, and which the user wrote back as HEAD at the checks has it after
+        the checks, is removed as connect's stub, its text still in that commit: a clean run names it as removed, a job
+        that allows files not committed says nothing. In a repo whose first commit connect made, all of it stays: it is
+        committed. The lines connect appends to .gitignore stay, and the logs out of the index: they keep the bridge's
+        own files out of git, and are a change the run commits, also when TIA holds no change."""
         if self.called and not (self.head is None and head(self.repo)):
             path = in_repo(self.repo, OWN)
             if read_bytes(path) != self.own:

@@ -420,9 +420,11 @@ class WhatConnectLeaves(unittest.TestCase):
     connect's stub, in a text HEAD does not have, is removed, and a clean run says so only when HEAD has the doc. A doc
     that reads as HEAD has it, at the checks or after connect, stays, but for one whose removal the person staged:
     connect wrote it again. Two cases the run gets wrong, both where HEAD at the checks has the doc as connect's stub
-    for this project, are no rows: an index.md a checkout or pull removes while connect waits comes back as connect's
-    stub, named as left; a doc whose removal the person staged, written back as HEAD has it after the checks, is
-    removed as connect's stub."""
+    for this project, are no rows. An index.md a checkout or pull removes after the checks comes back as connect's stub
+    and stays: a clean run names it as left as it is, a job that allows files not committed says nothing. A doc whose
+    removal the person staged, and which the person wrote back as HEAD at the checks has it after the checks, is
+    removed as connect's stub, its text still in that commit: a clean run names it as removed, a job that allows files
+    not committed says nothing."""
 
     COMMITTED_AT = '2026-11-20T09:00:00+01:00'      # the docs' stubs as connect wrote them when it made the repo
     PULLED_AT = '2026-11-24T10:00:00+01:00'         # a doc's stub in a commit the person checks out while connect waits
