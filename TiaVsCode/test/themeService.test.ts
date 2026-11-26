@@ -200,7 +200,7 @@ test("a theme no extension has: the one VS Code ran before, else its default of 
         assert.deepEqual(stub.errors, []);
     });
 
-test('a clone or .venv missing is only logged: the worker says it, with the setting to mend it', async (t) => {
+test("a clone or .venv missing is only logged: the worker's request says it", async (t) => {
     const { s, lines } = service(t, () => undefined);
     assert.equal(await s.css(), '');
     assert.deepEqual(stub.errors, []);

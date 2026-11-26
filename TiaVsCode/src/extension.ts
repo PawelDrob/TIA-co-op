@@ -4,8 +4,8 @@
 // The clone (tiaCoop.clonePath, else the one the extension or a workspace folder lies in) is asked for at each start
 // of the worker, and again when tiaCoop.clonePath or the workspace's folders change: another clone starts the client
 // afresh (WorkerClient.cloneChanged). showWorkerError says what went wrong with a request in a message, with the
-// action that helps: the setting when the clone is missing or wrong, a new worker after the client gave up, the
-// output otherwise.
+// action that helps: the setting when the clone is missing or wrong, a new worker or the output after the client
+// gave up, the output otherwise (a missing .venv among them, its message naming first setup and uv sync).
 import * as vscode from 'vscode';
 import { findClone, SetupError } from './python';
 import { Shells } from './shells';

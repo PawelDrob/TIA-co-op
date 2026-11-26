@@ -124,8 +124,9 @@ test('the theme VS Code runs, by the table in theme.ts: of the kind shown, one t
                 out.push(n);
             }
         };
-        // each setting set alone, the others at their defaults: those taken so. The rows of the third, fourth and
-        // fifth audits are among them: false true 3 colorTheme, true true 3 Light, true true 2 Light
+        // each setting set alone, the others at their defaults: those taken so. Among them a high contrast theme
+        // picked by hand with the OS not in high contrast (false true 3 colorTheme), and a theme picked into the
+        // preferred setting of the other scheme while detecting (true true 3 Light, true true 2 Light)
         const alone = (scheme: boolean, contrast: boolean, kind: number) =>
             names.filter((n) => taken(scheme, contrast, kind, [n]) === n).join(' ');
         // window.autoDetectColorScheme, window.autoDetectHighContrast (on by default), the kind shown; the order of

@@ -7,9 +7,11 @@
 //   refresh()    reads it again soon (several changes at once read it once); onDidChange fires when it differs
 //
 // A theme the report refuses is said in an error message, once for each message, and drawn in TIA's colours; what it
-// says of a theme it draws (pairs under their bound) goes to the log. A clone or .venv that is missing is only logged:
-// every fragment needs the worker, whose request says it, with the setting to mend it (extension.ts showWorkerError),
-// so that the user gets one message for it.
+// says of a theme it draws (pairs under their bound) goes to the log. No clone, a tiaCoop.clonePath that is no clone,
+// or a clone with no .venv is only logged: every fragment needs the worker, whose request fails with the same
+// SetupError (python.ts interpreter), and extension.ts showWorkerError says it, so that the user gets one message for
+// it: for the clone with Open Settings on tiaCoop.clonePath, for the .venv with Show Output, its message naming first
+// setup and uv sync.
 //
 // The theme file of the extension's own (themeToDraw) is named by its text, vscode-theme-<hash>.json in the storage
 // every window shares: a window writes only a file that is not there, as each text has its file, so no window writes

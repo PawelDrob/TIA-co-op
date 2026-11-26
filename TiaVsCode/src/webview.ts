@@ -4,9 +4,10 @@
 //   shellHtml({cspSource, nonce, title, themeCss, body}) -> the page. body is a fragment of the worker or a notice
 //   withNonce(html, nonce)  -> html with the nonce on every <script> tag, so that the fragment's scripts run under
 //                              the CSP
-//   csp(cspSource, nonce)   -> the policy: nothing is fetched; scripts run only with the nonce; styles are the
-//                              page's own (a fragment's <style> and style attributes); pictures are the webview's
-//                              or data:/blob:
+//   csp(cspSource, nonce)   -> the policy: nothing is fetched but the webview's own resources (none, by
+//                              Shells.options); scripts run only with the nonce; styles are the page's own (a
+//                              fragment's <style> and style attributes) or the webview's; fonts are the webview's,
+//                              pictures the webview's or data:/blob:
 //   newNonce()              -> a nonce, new for each page
 //   themeMessage(css)       -> the message that lays another theme's block over the page, keeping where it stands:
 //                              what is open, scrolled or zoomed

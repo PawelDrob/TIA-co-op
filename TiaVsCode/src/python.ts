@@ -4,8 +4,8 @@
 //   findClone(setting, places)  -> the clone: the setting tiaCoop.clonePath when given, else the first of places (the
 //                                  extension's folder, the workspace's folders) that lies in a clone, else undefined
 //   isClone(folder)             -> whether a folder is a TIA-co-op clone: it holds the worker and the change report
-//   interpreter(clone)          -> <clone>\.venv\Scripts\python.exe, checked: SetupError when the clone or its .venv
-//                                  is missing, with what to do
+//   interpreter(clone)          -> <clone>\.venv\Scripts\python.exe, checked: SetupError when no clone is found,
+//                                  tiaCoop.clonePath is no clone or the clone has no .venv, with what to do
 //   processEnv(env)             -> env without the names git reads a repo from (GIT_CONTEXT)
 //   startPython(spawn, python, clone, args, env) -> python <args> started in the clone's folder, with processEnv(env),
 //                                  its stdio piped and no window

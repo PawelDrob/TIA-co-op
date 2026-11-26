@@ -2,7 +2,8 @@
 // .venv that answers JSON-RPC 2.0, a line each way (the contract: TiaVsCode\worker\__init__.py and server.py).
 //
 //   request(method, params, timeoutMs?) -> the result; WorkerError with the worker's code when it refuses,
-//                                          SetupError (python.ts) when the clone or its .venv is missing,
+//                                          SetupError (python.ts) when no clone is found, tiaCoop.clonePath is
+//                                          no clone or the clone has no .venv,
 //                                          WorkerTimeout, WorkerStopped
 //   viewObject, diffManifest, diffObject, commits, statusSnapshot -> request of that method, the language added
 //   start()      starts the worker now, not at the first request
