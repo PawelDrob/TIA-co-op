@@ -199,6 +199,24 @@ class Synthetic(unittest.TestCase):
             self.assertEqual(sorted(pairs, key=str), sorted([('a/X.s7dcl', 'a/X.s7dcl'), ('b/Y.s7dcl', 'c/Y.s7dcl'),
                                                              (None, 'Z.s7dcl')], key=str))
 
+    def test_pairs_given_are_drawn_as_given(self):
+        """compare_snapshots(pairs=): those blocks only, each pair as given; a block deleted and one of its name new
+        stay two, where pair_blocks makes them one moved block."""
+        from TiaChangeReports.compare import compare_snapshots
+        with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+            _write(d1, {'a/T.s7dcl': SRC, 'U.s7dcl': SRC.replace('"T"', '"U"'), 'V.s7dcl': SRC.replace('"T"', '"V"')})
+            changed = SRC.replace('I_Contact( #b )', 'I_Contact( #a )')
+            _write(d2, {'b/T.s7dcl': SRC, 'U.s7dcl': changed.replace('"T"', '"U"'),
+                        'V.s7dcl': changed.replace('"T"', '"V"')})
+            before, after = FolderSnapshot(d1), FolderSnapshot(d2)
+            drawn = lambda **pairs: sorted(((d.path_b, d.path_a, d.state)
+                                            for d in compare_snapshots(before, after, **pairs)), key=str)
+            self.assertEqual(drawn(), [('U.s7dcl', 'U.s7dcl', 'changed'), ('V.s7dcl', 'V.s7dcl', 'changed'),
+                                       ('a/T.s7dcl', 'b/T.s7dcl', 'moved')])
+            self.assertEqual(drawn(pairs=[('a/T.s7dcl', None), (None, 'b/T.s7dcl'), ('U.s7dcl', 'U.s7dcl')]),
+                             [('U.s7dcl', 'U.s7dcl', 'changed'), ('a/T.s7dcl', None, 'deleted'),
+                              (None, 'b/T.s7dcl', 'new')])
+
 
 class FixtureNetworks(unittest.TestCase):
     """Every LAD network of fixtures\\plant: series, branches ending on other nodes, compares, boxes with

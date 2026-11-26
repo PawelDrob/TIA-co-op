@@ -18,7 +18,7 @@ from unittest import mock
 from TiaChangeReports import plctags
 from TiaChangeReports.__main__ import main as report
 from TiaChangeReports.page import NOT_SHOWN
-from TiaChangeReports.tests.test_change_reports import RES, SRC, _git, _put
+from TiaChangeReports.tests.test_change_reports import LIB_META, META, RES, SRC, _git, _put
 from TiaChangeReports.tests.test_hmi_part import hmi_data, rect, screen
 from TiaChangeReports.tests.test_plc_tags import table, tag
 from TiaChangeReports.tests.test_tia_look import CALLEE, CALLER, CALLER_RES
@@ -263,10 +263,41 @@ def names(span):
     return {changes._name(p) for p in span.split(' → ') if p != '–'}
 
 
+NOTE = re.compile(r'<div class="empty">([^<]*)</div>')
+
+
+def notes(page):
+    """{(what a note under the sections says, a path or block name it names)} of a page: the files not compared by
+    why, 'across' for the blocks compared between the two formats, 'other' for the other files."""
+    out = set()
+    for text in NOTE.findall(SECTION.sub('', page)):
+        head, _, items = unescape(text).rpartition(': ')
+        if head:
+            kind = ('across' if 'between .s7dcl and SimaticML' in head else 'other' if ' changed, not read' in head
+                    else head)
+            out |= {(kind, item) for item in items.split(', ')}
+    return out
+
+
+def files_of(o):
+    """The files of both sides of an object of a manifest."""
+    return set((o['before'] or {}).get('files', ())) | set((o['after'] or {}).get('files', ()))
+
+
+def header(o):
+    """The paths of an object of a manifest as its section's header writes them."""
+    pb, pa = (o['before'] or {}).get('path'), (o['after'] or {}).get('path')
+    if o['kind'] == 'block':
+        return pb if pb == pa else '%s → %s' % (pb or '–', pa or '–')
+    return pa or pb if pb == pa or not (pb and pa) else '%s → %s' % (pb, pa)
+
+
 class EveryObjectAsThePage(Repo):
     """Over a commit of many changes, each object of the manifest is drawn as the report's page of that commit draws
     it: its own section (its kind and state in its header), and the sections of the blocks of its name (a program block
-    and its library type, linked), byte for byte; an HMI object's data too, from which its view is drawn."""
+    and its library type, linked), byte for byte; an HMI object's data too, from which its view is drawn; and the
+    page's notes of its own files and blocks, those of the blocks of its name too (not compared, compared between the
+    two formats), no other. Drawn in the manifest's order and, by a worker on a cache of its own, in the reverse."""
 
     def assert_every_object_as_the_page(self, first, second):
         repo = os.path.join(self.tmp, 'Many')
@@ -276,31 +307,43 @@ class EveryObjectAsThePage(Repo):
         commit(repo, first, 'one')
         commit(repo, second, 'two')
         cli = cli_fragment(repo, self.tmp, 'HEAD~1', 'HEAD')
-        page = sections(cli)
-        got = ask(self.w, 'diff_manifest', {'repo': repo, 'rev1': 'HEAD~1', 'rev2': 'HEAD'})['result']
-        drawn = []
-        for o in got['objects']:
-            pb, pa = (o['before'] or {}).get('path'), (o['after'] or {}).get('path')
-            fragment = ask(self.w, 'diff_object', {'manifest': got['manifest'], 'object': o['id']})['result']['html']
-            mine = sections(fragment)
-            if o['kind'] == 'block':
-                own = pb if pb == pa else '%s → %s' % (pb or '–', pa or '–')
-                theirs = {k: v for k, v in page.items() if names(k) & names(own)}
-            else:
-                own = pa or pb if pb == pa or not (pb and pa) else '%s → %s' % (pb, pa)
-                theirs = {own: page[own]}
-            with self.subTest(o['id']):
-                self.assertEqual(theirs, mine)
-                if own in page:                          # a library type of the same change is its block's
-                    state = re.search(r'</b>.*?<span class="paths">', page[own], re.S).group(0)
-                    self.assertEqual(o['state'] if o['state'] in ('new', 'deleted') else None,
-                                     next((s for s in ('new', 'deleted') if '<span class="st %s">' % s in state), None))
-                if o['kind'] == 'hmi':
-                    path = {'before': pb, 'after': pa}
-                    of = lambda data: data_of(data, next(x for x in data['objects'] if x['path'] == path))
-                    self.assertEqual(of(hmi_data(cli)), of(hmi_data(fragment)))
-            drawn.append(own)
-        self.assertEqual(sorted(page), sorted(k for k in drawn if k in page))      # every section is an object's
+        page, page_notes = sections(cli), notes(cli)
+        for w, order in ((self.w, lambda objects: objects), (worker(self), lambda objects: objects[::-1])):
+            with self.subTest(reverse=w is not self.w):
+                got = ask(w, 'diff_manifest', {'repo': repo, 'rev1': 'HEAD~1', 'rev2': 'HEAD'})['result']
+                listed = {n['path'] for n in got['notCompared']}
+                noted = set()
+                for o in order(got['objects']):
+                    with self.subTest(o['id']):
+                        noted |= self.assert_as_the_page(w, got, o, cli, page, page_notes)
+                self.assertEqual(sorted(page), sorted(k for k in map(header, got['objects']) if k in page))
+                self.assertEqual({(k, x) for k, x in page_notes if k != 'other'},     # each an object's or the list's
+                                 noted | {(k, x) for k, x in page_notes if k not in ('other', 'across') and x in listed})
+                self.assertEqual(sorted(x for k, x in page_notes if k == 'other'), sorted(got['otherFiles']))
+
+    def assert_as_the_page(self, w, got, o, cli, page, page_notes):
+        """o's fragment as the page draws o. -> its notes."""
+        pb, pa = (o['before'] or {}).get('path'), (o['after'] or {}).get('path')
+        fragment = ask(w, 'diff_object', {'manifest': got['manifest'], 'object': o['id']})['result']['html']
+        own, mine = header(o), sections(fragment)
+        if o['kind'] == 'block':
+            theirs = {k: v for k, v in page.items() if names(k) & names(own)}
+            together = [x for x in got['objects'] if x['kind'] == 'block' and names(header(x)) & names(own)]
+        else:
+            theirs, together = {own: page[own]}, [o]
+        files = set().union(*map(files_of, together))
+        self.assertEqual(theirs, mine)
+        self.assertEqual({(k, x) for k, x in page_notes if k != 'other' and (
+            x.split(' (')[0].lower() in names(own) if k == 'across' else x in files)}, notes(fragment))
+        if own in page:                                  # a library type of the same change is its block's
+            state = re.search(r'</b>.*?<span class="paths">', page[own], re.S).group(0)
+            self.assertEqual(o['state'] if o['state'] in ('new', 'deleted') else None,
+                             next((s for s in ('new', 'deleted') if '<span class="st %s">' % s in state), None))
+        if o['kind'] == 'hmi':
+            path = {'before': pb, 'after': pa}
+            of = lambda data: data_of(data, next(x for x in data['objects'] if x['path'] == path))
+            self.assertEqual(of(hmi_data(cli)), of(hmi_data(fragment)))
+        return notes(fragment)
 
     def test_a_move_a_deletion_a_new_block_a_table_and_screens(self):
         moved = 'plc/blocks/Other/A.s7dcl'
@@ -324,6 +367,20 @@ class EveryObjectAsThePage(Repo):
         self.assert_every_object_as_the_page(
             {BLOCK: SRC, LIB: SRC, LIB[:-6] + '.libinfo': libinfo('1.0.0'), A: SRC, B: SRC.replace('"T"', '"B"')},
             {BLOCK: CHANGED_A, LIB: CHANGED_A, LIB[:-6] + '.libinfo': libinfo('1.0.1'), A: CHANGED_A, B: None})
+
+    def test_files_not_compared_and_a_block_that_does_not_parse_beside_a_changed_block(self):
+        self.assert_every_object_as_the_page(
+            FIRST, {A: CHANGED_A, B: 'FUNCTION_BLOCK "B"\nnot a block\n', 'logs/Old.s7dcl': SRC, META: LIB_META,
+                    CALC: CALC_SRC, 'plc/notes.txt': 'a note\n'})
+
+    def test_a_block_turned_from_s7dcl_to_simaticml_beside_a_changed_block(self):
+        def read(name):
+            with open(os.path.join(FIXTURES, name), encoding='utf-8') as f:
+                return f.read()
+        jumps = 'plc/blocks/Jumps'
+        self.assert_every_object_as_the_page(
+            {**FIRST, jumps + '.s7dcl': read('Jumps.s7dcl'), jumps + '.s7res': read('Jumps.s7res')},
+            {A: CHANGED_A, jumps + '.s7dcl': None, jumps + '.s7res': None, jumps + '.xml': read('Jumps.xml')})
 
 
 def data_of(data, o):

@@ -312,10 +312,13 @@ class Changes:
         """The block with the blocks of its name in the manifest, paired as there: a program block and its library
         type, which the report links (compare.link_library_types), showing one change once. Paired again on the
         restricted sides, a block deleted and one of its name new would be one (source.pair_blocks pairs one with
-        one)."""
+        one). Each restricted side has a skipped of its own, of their files only, as its paths() would make it: the
+        manifest's names every file the sides skipped, and a draw adds a file that does not parse to the side's."""
         pairs = m.blocks_named(paths)
         before, after = copy.copy(m.before), copy.copy(m.after)
-        before.only = after.only = {stem(p) for pair in pairs for p in pair if p}
+        before.only = after.only = only = {stem(p) for pair in pairs for p in pair if p}
+        for side in (before, after):
+            side.skipped = [x for x in side.skipped if stem(x[0]) in only]
         across = []
         diffs = compare_snapshots(before, after, across=across, pairs=pairs)
         return self._render(m, diffs, not_compared=not_compared(before, after), across=across_names(across))
