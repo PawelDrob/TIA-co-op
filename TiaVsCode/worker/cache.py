@@ -2,9 +2,9 @@
 from (key()). A key also holds RENDERER, a hash of the code that draws and of what runs it: an edit of the report, the
 HMI preview or this worker, another Python or another version of a package makes every key new, and the old entries go
 as the least recently used. The drawing reads some of its files (the HMI part's scripts) each time it draws: a fragment
-drawn when the code is no longer that of RENDERER (unchanged()) is answered and not stored (put_drawn), and the first
-such fragment says on stderr that nothing is stored until the worker starts again (after a pull, a checkout of the
-clone or a uv sync).
+drawn when the code is no longer that of RENDERER, or cannot be read (unchanged()), is answered and not stored
+(put_drawn), and the first such fragment says on stderr that nothing is stored while the code differs from the code the
+worker started with (after a pull, a checkout of the clone or a uv sync: start the worker again).
 
 The file is diff-cache.sqlite in %LOCALAPPDATA%\tia-co-op (default_dir), or in the folder given; several workers, one
 per VS Code window, may share it. It holds at most MAX_ENTRIES fragments: a put beyond takes the least recently used
@@ -63,8 +63,12 @@ RENDERER = renderer()       # of the code as this process loaded it
 
 
 def unchanged():
-    """Is the code that draws still that of RENDERER."""
-    return renderer() == RENDERER
+    """Is the code that draws still that of RENDERER: code that cannot be read (a file removed between the walk and
+    the read) is code that changed."""
+    try:
+        return renderer() == RENDERER
+    except OSError:
+        return False
 
 
 def key(parts):
@@ -146,7 +150,8 @@ class Cache:
             self.put(k, html)
         elif not self._told_code_changed:
             self._told_code_changed = True
-            _say('the code that draws changed since the worker started: nothing is stored until it starts again')
+            _say('the code that draws differs from the code the worker started with: nothing is stored while it does; '
+                 'start the worker again')
 
     def __len__(self):
         if self._db is None:

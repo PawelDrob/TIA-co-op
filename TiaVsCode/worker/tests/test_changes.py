@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from html import unescape
 from unittest import mock
 
 from TiaChangeReports import plctags
@@ -245,6 +246,86 @@ class AsTheReport(Repo):
         self.assertEqual(data_of(theirs, filler(theirs)), data_of(mine, filler(mine)))
 
 
+SECTION = re.compile(r'<section class="blk[^"]*"[^>]*>.*?</section>', re.S)
+PATHS = re.compile(r'<span class="paths">([^<]*)</span>')
+X = SRC.replace('"T"', '"X"')
+PLC_1, PLC_2 = 'plc/PLC_1/blocks/X.s7dcl', 'plc/PLC_2/blocks/X.s7dcl'
+
+
+def sections(page):
+    """{the paths a section of a block, a table or an HMI object names, as its header writes them: the section} of a
+    page, an HMI section without its index in the page's data."""
+    return {unescape(PATHS.search(s).group(1)): re.sub(r'data-o="\d+"', 'data-o', s) for s in SECTION.findall(page)}
+
+
+def names(span):
+    """The names of the blocks of the paths of a section's header."""
+    return {changes._name(p) for p in span.split(' → ') if p != '–'}
+
+
+class EveryObjectAsThePage(Repo):
+    """Over a commit of many changes, each object of the manifest is drawn as the report's page of that commit draws
+    it: its own section (its kind and state in its header), and the sections of the blocks of its name (a program block
+    and its library type, linked), byte for byte; an HMI object's data too, from which its view is drawn."""
+
+    def assert_every_object_as_the_page(self, first, second):
+        repo = os.path.join(self.tmp, 'Many')
+        os.makedirs(repo)
+        _git(repo, 'init', '-q')
+        _git(repo, 'config', 'core.autocrlf', 'false')
+        commit(repo, first, 'one')
+        commit(repo, second, 'two')
+        cli = cli_fragment(repo, self.tmp, 'HEAD~1', 'HEAD')
+        page = sections(cli)
+        got = ask(self.w, 'diff_manifest', {'repo': repo, 'rev1': 'HEAD~1', 'rev2': 'HEAD'})['result']
+        drawn = []
+        for o in got['objects']:
+            pb, pa = (o['before'] or {}).get('path'), (o['after'] or {}).get('path')
+            fragment = ask(self.w, 'diff_object', {'manifest': got['manifest'], 'object': o['id']})['result']['html']
+            mine = sections(fragment)
+            if o['kind'] == 'block':
+                own = pb if pb == pa else '%s → %s' % (pb or '–', pa or '–')
+                theirs = {k: v for k, v in page.items() if names(k) & names(own)}
+            else:
+                own = pa or pb if pb == pa or not (pb and pa) else '%s → %s' % (pb, pa)
+                theirs = {own: page[own]}
+            with self.subTest(o['id']):
+                self.assertEqual(theirs, mine)
+                if own in page:                          # a library type of the same change is its block's
+                    state = re.search(r'</b>.*?<span class="paths">', page[own], re.S).group(0)
+                    self.assertEqual(o['state'] if o['state'] in ('new', 'deleted') else None,
+                                     next((s for s in ('new', 'deleted') if '<span class="st %s">' % s in state), None))
+                if o['kind'] == 'hmi':
+                    path = {'before': pb, 'after': pa}
+                    of = lambda data: data_of(data, next(x for x in data['objects'] if x['path'] == path))
+                    self.assertEqual(of(hmi_data(cli)), of(hmi_data(fragment)))
+            drawn.append(own)
+        self.assertEqual(sorted(page), sorted(k for k in drawn if k in page))      # every section is an object's
+
+    def test_a_move_a_deletion_a_new_block_a_table_and_screens(self):
+        moved = 'plc/blocks/Other/A.s7dcl'
+        self.assert_every_object_as_the_page(
+            FIRST, {A: None, A[:-6] + '.s7res': None, moved: SRC, moved[:-6] + '.s7res': RES, B: None, CALC: CALC_SRC,
+                    TAGS: table('Plant', tag('run', '%M1.1')), DOOR: None,
+                    FILLER: screen('Filler', 10, rect('lamp', left=50), template='Main')})
+
+    def test_a_block_of_one_name_in_two_plcs(self):
+        self.assert_every_object_as_the_page(
+            {PLC_1: X, 'plc/PLC_1/blocks/Y.s7dcl': SRC.replace('"T"', '"Y"')},
+            {PLC_1: None, PLC_2: X.replace('I_Contact( #b )', 'I_Contact( #a )'),
+             'plc/PLC_1/blocks/Y.s7dcl': SRC.replace('"T"', '"Y"').replace('I_Contact( #b )', 'I_Contact( #a )')})
+
+    def test_a_block_replaced_by_a_library_type(self):
+        self.assert_every_object_as_the_page(
+            {BLOCK: SRC, A: SRC},
+            {BLOCK: None, LIB: SRC, LIB[:-6] + '.libinfo': libinfo('1.0.0'), A: CHANGED_A})
+
+    def test_a_program_block_and_its_library_type_beside_other_changes(self):
+        self.assert_every_object_as_the_page(
+            {BLOCK: SRC, LIB: SRC, LIB[:-6] + '.libinfo': libinfo('1.0.0'), A: SRC, B: SRC.replace('"T"', '"B"')},
+            {BLOCK: CHANGED_A, LIB: CHANGED_A, LIB[:-6] + '.libinfo': libinfo('1.0.1'), A: CHANGED_A, B: None})
+
+
 def data_of(data, o):
     """An HMI object of a page's data with its documents in place of their ids."""
     return {k: data['docs'][v] if k in ('bdoc', 'adoc') else v for k, v in o.items() if k != 'part'}
@@ -359,9 +440,19 @@ class Cache(Repo):
                 contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertEqual([False, False], [self.diff(m, A)['cached'] for _ in range(2)])
         self.assertEqual(0, len(self.w.cache))
-        self.assertEqual(1, said.getvalue().count('nothing is stored until it starts again'), said.getvalue())
-        self.assertFalse(self.diff(m, A)['cached'])
+        self.assertEqual(1, said.getvalue().count('nothing is stored while it does'), said.getvalue())
+        self.assertFalse(self.diff(m, A)['cached'])               # the code as it was: stored again
         self.assertTrue(self.diff(m, A)['cached'])
+
+    def test_code_that_cannot_be_read_after_drawing_is_code_that_changed(self):
+        """A file of the code removed between the walk and the read (a pull or a checkout of the clone)."""
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        with mock.patch.object(cache, 'code_hash', side_effect=FileNotFoundError(2, 'No such file')), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertFalse(self.diff(m, A)['cached'])
+        self.assertEqual(0, len(self.w.cache))
+        self.assertIn('nothing is stored while it does', said.getvalue())
 
     def test_python_and_its_packages_are_of_the_code_that_draws(self):
         with mock.patch.object(cache, 'runtime', return_value='another'):

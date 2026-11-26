@@ -907,16 +907,18 @@ def compare_blocks(bsrc, asrc, path_b=None, path_a=None, networks=None, all_=Fal
                      asrc.version if asrc else None, props_changed=pch, not_shown=not_shown)
 
 
-def compare_snapshots(before, after, blocks=None, networks=None, all_=False, found=None, across=None):
+def compare_snapshots(before, after, blocks=None, networks=None, all_=False, found=None, across=None, pairs=None):
     """found: {'blocks': set, 'networks': set}, given to collect the names of `blocks` and the titles of `networks`
     the inputs hold, changed or not (a title in the blocks `blocks` selects; the rest are typos). across: a list,
     given to collect the BlockDiff of each block of the selection, listed or not, read from .s7dcl on one side and
-    SimaticML on the other (across_formats; page.across_names names them).
+    SimaticML on the other (across_formats; page.across_names names them). pairs: the blocks as paired, [(path before
+    | None, path after | None)], given to draw some of them as the whole snapshots pair them; source.pair_blocks's
+    by default.
     With `networks` only the blocks holding one of them; a named block or network also when unchanged."""
     from .source import pair_blocks
     out, srcs = [], {}
     callees = (Callees(before), Callees(after))
-    for pb, pa in pair_blocks(before, after):
+    for pb, pa in pair_blocks(before, after) if pairs is None else pairs:
         hit = {stem(p).rsplit('/', 1)[-1] for p in (pb, pa) if p} & set(blocks or ())
         if blocks and not hit:
             hit, maybe = _declared(((before, pb), (after, pa)), set(blocks))

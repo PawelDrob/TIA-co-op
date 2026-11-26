@@ -20,8 +20,9 @@ and the HMI objects (hmi.compare: those not 'same' and those whose file differs)
 otherFiles: the changed files nothing of the report reads (otherfiles.py), as the page names them; notCompared:
 [{path, reason}] the files the report does not compare (skipped, outside the export folders, unreadable).
 
-diff_object draws one object of a manifest as the report draws it when that object alone changed: a block through
-compare_snapshots on the two sides restricted to its files and those of the manifest's blocks of its name, so that a
+diff_object draws one object of a manifest as the report's page of the two sides draws it: a block through
+compare_snapshots on the manifest's blocks of its name, paired as the manifest paired them (a block deleted from one PLC
+and one of its name new in another are two, as on the page), on the two sides restricted to their files, so that a
 program block and its library type are linked as on the page (one change shown once, the type's version, "differs from
 library type"); a table or an HMI object from the manifest's comparison of all of them (a tag moved between tables is
 told so). The fragment (page.render(fragment=True)) is in TIA's own colours,
@@ -35,12 +36,12 @@ project repo (source._in_layout, which every file of the repo decides, a README 
 blob ids of its own files on both sides; per side a hash of the blob ids of every file its kind is drawn with
 (Manifest.drawn_with: a block every .s7dcl, .s7res, .libinfo and .xml, where the calls' interfaces come from, Callees; a
 table every .xml but the HMI's, as a table is drawn with the others; an HMI object hmi/ and project/graphics/); what it
-is drawn with that the files changed choose (Manifest.drawn_together: a block's blocks of its name, a table's tables
-compared); and cache.RENDERER. A cached fragment is answered from memory and the cache, with no git. The manifest reads
-each side by its commit, resolved when it is made, and hashes the working tree before it reads it; before drawing an
-object of WORKTREE and before storing it the worker hashes the working tree again: a file the object is drawn with that
-changed since the manifest, or a pair no longer read as it was, is STALE_MANIFEST, so no fragment is stored under a key
-of another state.
+is drawn with that the files changed choose (Manifest.drawn_together: a block's blocks of its name as paired, a
+table's tables compared); and cache.RENDERER. A cached fragment is answered from memory and the cache, with no git.
+The manifest reads each side by its commit, resolved when it is made, and hashes the working tree before it reads it;
+before drawing an object of WORKTREE and before storing it the worker hashes the working tree again: a file the object
+is drawn with that changed since the manifest, or a pair no longer read as it was, is STALE_MANIFEST, so no fragment is
+stored under a key of another state.
 """
 import collections
 import copy
@@ -188,13 +189,23 @@ class Manifest:
                                   for ids in (self.ids_b, self.ids_a)]
         return self._hashes[kind]
 
+    def blocks_named(self, paths):
+        """The manifest's pairs of blocks with a path of a name of paths, or of a name of such a pair (a renamed block
+        has two)."""
+        names = {_name(p) for p in paths if p}
+        while True:
+            pairs = [pair for pair in self.blocks if any(p and _name(p) in names for p in pair)]
+            more = {_name(p) for pair in pairs for p in pair if p}
+            if more <= names:
+                return pairs
+            names |= more
+
     def drawn_together(self, kind, source):
         """What an object of kind is drawn with that the changed files choose (a file of any kind, a block's notes
-        beside it too, puts its block or table among them): of a block (source: its paths) the stems of the manifest's
-        blocks of its name, of a table the tables compared; of an HMI object nothing."""
+        beside it too, puts its block or table among them): of a block (source: its paths) the manifest's pairs of the
+        blocks of its name (blocks_named), of a table the tables compared; of an HMI object nothing."""
         if kind == 'block':
-            names = {_name(p) for p in source if p}
-            return sorted({stem(p) for pair in self.blocks for p in pair if p and _name(p) in names})
+            return sorted([p or '' for p in pair] for pair in self.blocks_named(source))
         if kind == 'plcTags':
             return sorted(self.tables)
         return []
@@ -298,12 +309,15 @@ class Changes:
                       plc_tags=parts.pop('plc_tags', plctags.PlcTagPart([])), theme=TIA, **parts)
 
     def _draw_block(self, m, paths):
-        """The block with the blocks of its name in the manifest: a program block and its library type, which the
-        report links (compare.link_library_types), showing one change once."""
+        """The block with the blocks of its name in the manifest, paired as there: a program block and its library
+        type, which the report links (compare.link_library_types), showing one change once. Paired again on the
+        restricted sides, a block deleted and one of its name new would be one (source.pair_blocks pairs one with
+        one)."""
+        pairs = m.blocks_named(paths)
         before, after = copy.copy(m.before), copy.copy(m.after)
-        before.only = after.only = set(m.drawn_together('block', paths))
+        before.only = after.only = {stem(p) for pair in pairs for p in pair if p}
         across = []
-        diffs = compare_snapshots(before, after, across=across)
+        diffs = compare_snapshots(before, after, across=across, pairs=pairs)
         return self._render(m, diffs, not_compared=not_compared(before, after), across=across_names(across))
 
     def _draw_plcTags(self, m, d):
