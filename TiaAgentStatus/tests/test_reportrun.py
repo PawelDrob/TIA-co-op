@@ -53,11 +53,11 @@ def ps1_text():
         return f.read().replace('\r', '')
 
 
-def stub(doc, name='zzLine'):
-    """The doc as connect writes it when missing: its stub in TiaBridge\\Repo.ps1 filled in as Initialize-ProjectDocs
-    does (-f, which reads {n}, {{ and }} as str.format does)."""
+def stub(doc, name='zzLine', at='2026-11-26T12:00:00+01:00'):
+    """The doc as connect writes it when missing for the TIA project name at the time at: its stub in
+    TiaBridge\\Repo.ps1 filled in as Initialize-ProjectDocs does (-f, which reads {n}, {{ and }} as str.format does)."""
     template = ps1_text().split(f"$script:{reportrun.DOCS[doc]} = @'\n", 1)[1].split("\n'@", 1)[0]
-    return template.format(name, name, '2026-11-26T12:00:00+01:00', '2026-11-26')
+    return template.format(name, name.replace('\\', '\\\\').replace('"', '\\"'), at, at[:10])
 
 
 class FakeBridge:
@@ -290,9 +290,8 @@ class Run(unittest.TestCase):
         r = self.run_it(connect=connect)
         self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: EngineeringTargetInvocationException: '
                                                                 'TIA refused the attach. Nothing was committed; files changed, made '
-                                                                'or removed while connecting to TIA are left as they are: '
-                                                                'plc/blocks/Main.s7dcl, '
-                                                                'plc/blocks/Pump.s7dcl.'))
+                                                                'or removed while connecting to TIA: plc/blocks/Main.s7dcl, '
+                                                                'plc/blocks/Pump.s7dcl. They are left as they are.'))
         self.assertEqual(self.head(), before)
         self.assertEqual(reportrun.uncommitted(self.repo), ['plc/blocks/Main.s7dcl', 'plc/blocks/Pump.s7dcl'])
         with open(os.path.join(self.repo, 'plc', 'blocks', 'Main.s7dcl')) as f:
@@ -304,9 +303,8 @@ class Run(unittest.TestCase):
             raise RuntimeError('the bridge ended (exit 1)')
         r = self.run_it(connect=connect)
         self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: the bridge ended (exit 1). Nothing was committed; '
-                                                                'files changed, made or removed while connecting to TIA are left '
-                                                                'as they are: '
-                                                                'plc/blocks/Main.s7dcl.'))
+                                                                'files changed, made or removed while connecting to TIA: '
+                                                                'plc/blocks/Main.s7dcl. They are left as they are.'))
         self.assertEqual(reportrun.uncommitted(self.repo), ['plc/blocks/Main.s7dcl'])     # tiabridge.json back
 
     def test_a_connect_that_fails_after_it_added_its_lines_to_the_gitignore_names_no_file(self):
@@ -324,7 +322,7 @@ class Run(unittest.TestCase):
             return {'ok': False, 'error': {'message': 'TIA refused the attach.'}}
         r = self.run_it(ignore_logs=True, connect=connect)
         self.assertEqual(r['text'], 'Failed at connect: TIA refused the attach. Nothing was committed; files changed, made or removed '
-                                    'while connecting to TIA are left as they are: .gitignore, docs/project.md.')
+                                    'while connecting to TIA: .gitignore, docs/project.md. They are left as they are.')
         with open(os.path.join(self.repo, 'docs', 'project.md')) as f:
             self.assertEqual(f.read(), 'my notes')
         with open(os.path.join(self.repo, '.gitignore')) as f:
@@ -477,10 +475,12 @@ class WhatConnectWrites(unittest.TestCase):
         body = ps1_text().split('function Initialize-ProjectDocs', 1)[1].split('\n}\n', 1)[0]
         self.assertEqual({f'docs/{d}': v for d, v in re.findall(r"@\('([\w.]+)', \$script:(\w+)\)", body)}, reportrun.DOCS)
         for doc in reportrun.DOCS:
-            text = stub(doc, 'Line "A"')
-            self.assertTrue(reportrun.stubs()[doc].fullmatch(text), doc)
-            self.assertFalse(reportrun.stubs()[doc].fullmatch(text + '\nmine\n'), doc)
-            self.assertFalse(reportrun.stubs()[doc].fullmatch(text.replace('\n\n', '\nmine\n', 1)), doc)
+            text, of = stub(doc, 'Line "A"', '2026-01-02T03:04:05+01:00'), reportrun.stubs('Line "A"')[doc]
+            self.assertTrue(of.fullmatch(text), doc)
+            self.assertTrue(of.fullmatch(stub(doc, 'Line "A"')), doc)      # at another time
+            self.assertFalse(of.fullmatch(text + '\nmine\n'), doc)
+            self.assertFalse(of.fullmatch(text.replace('\n\n', '\nmine\n', 1)), doc)
+            self.assertFalse(reportrun.stubs('Line "B"')[doc].fullmatch(text), doc)      # another project's
 
     def test_the_gitignore_lines_are_those_initialize_project_repo_appends(self):
         text = ps1_text()

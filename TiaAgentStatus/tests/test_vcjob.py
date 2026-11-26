@@ -406,12 +406,17 @@ class ConnectAsItWrites(VcFakeBridge):
 
 
 class WhatConnectLeaves(unittest.TestCase):
-    """Each file connect writes, judged by what it was at the checks, over a table: a person edits, makes or removes it
-    before the checks (a dirty run only: a clean one refuses there), between the checks and connect, or while connect
-    waits on TIA's "allow access"; in a clean run (the report run), a dirty one (full-export) and one whose connect fails
-    (the report run). The person's act stays, and a clean run names it, before the export or in a failed connect's last
-    line. The one a run cannot tell from connect's write is an edit to tiabridge.json while connect waits, or its
-    removal then: connect writes that file anew, and it goes back as it was before connect, unnamed."""
+    """Each file connect writes, judged by what it was at the checks, over a table: a person edits, makes or removes it,
+    and a doc of DOCS also writes it again as it was, writes it as connect's stub, as a stub of another project, or
+    undoes an edit not committed; before the checks (a dirty run only: a clean one refuses there), between the checks and
+    connect, or while connect waits on TIA's "allow access"; in a clean run (the report run), a dirty one (full-export)
+    and one whose connect fails (the report run). The person's act stays, and a clean run names it, before the export or
+    in a failed connect's last line. What a run cannot tell from connect's write: an edit to tiabridge.json while connect
+    waits, or its removal then, goes back as it was before connect, unnamed; a removed doc whose stub, as connect writes
+    it, reads as HEAD has it comes back, unnamed; and a doc written as connect's stub, in a text HEAD does not have, is
+    removed, and a clean run says so. A doc that reads as HEAD has it stays."""
+
+    COMMITTED_AT = '2026-11-20T09:00:00+01:00'      # the docs' stubs as connect wrote them when it made the repo
 
     def rows(self):
         """(run, file, act, when); a row without a file is a run nobody touches the repo in."""
@@ -419,26 +424,39 @@ class WhatConnectLeaves(unittest.TestCase):
             yield run, None, None, None
             for when in ('before', 'gap', 'wait') if run == 'dirty' else ('gap', 'wait'):
                 for file in (rr.OWN, *rr.DOCS, '.gitignore'):
-                    for act in ('edited', 'made', 'removed'):
+                    acts = ['edited', 'made', 'removed']
+                    if file in rr.DOCS:
+                        acts += ['stubbed', 'renamed'] + (['rewritten'] if when != 'before' else []) + (
+                            ['undone'] if run == 'dirty' and when != 'before' else [])
+                    for act in acts:
                         # a repo without tiabridge.json records no project: the run refuses it before the checks
                         if file != rr.OWN or (act, when) not in (('made', 'before'), ('made', 'gap'), ('made', 'wait'),
                                                                  ('removed', 'before')):
                             yield run, file, act, when
 
+    def leaves(self, file, act, when, committed):
+        """What the run leaves of the file: 'back' as HEAD has it, unnamed; 'stays' as the person left it, named; or
+        'gone', removed as connect's stub, named so."""
+        if file is None or (file, when) == (rr.OWN, 'wait') or act in ('rewritten', 'undone'):
+            return 'back'
+        if file in rr.DOCS and (act == 'removed' or act == 'stubbed' and when != 'before'):
+            return 'back' if stub(file).encode() == committed else 'gone'      # connect writes stub(file)
+        return 'stays'
+
     def repo(self, missing):
-        """A repo as connect leaves one, its docs committed as their stubs; missing: a file left out, for a person to make.
-        A copy of one made once for each missing."""
+        """A repo as connect leaves one, its docs committed as their stubs of another day; missing: a file left out, for
+        a person to make. A copy of one made once for each missing."""
         if missing not in self.made:
             repo = self.made[missing] = make_repo(tempdir(self))
             for doc in rr.DOCS:
-                put(repo, doc, stub(doc))
+                put(repo, doc, stub(doc, at=self.COMMITTED_AT))
             if missing:
                 os.remove(rr.in_repo(repo, missing))
             git(repo, 'add', '-A')
             git(repo, 'commit', '-q', '-m', 'docs')
         return shutil.copytree(self.made[missing], os.path.join(tempdir(self), 'zzLine'))
 
-    def test_a_persons_edit_new_file_or_removal_stays_and_a_clean_run_names_it_but_tiabridge_json_while_connect_waits(self):
+    def test_a_persons_act_stays_and_a_clean_run_names_it_but_what_it_cannot_tell_from_connects_write(self):
         procs = FakeProcesses().add(RUNNER, 1, 'python.exe').add(BRIDGE, RUNNER, 'powershell.exe').add(TIA, 1, 'Siemens.Automation.Portal.exe')
         self.made = {}
         for run, file, act, when in self.rows():
@@ -447,18 +465,31 @@ class WhatConnectLeaves(unittest.TestCase):
                 path = rr.in_repo(repo, file or rr.OWN)
                 committed, left = rr.read_bytes(path), []
 
+                def append():      # to an edited file; makes a new one
+                    with open(path, 'a', newline='\n') as f:
+                        f.write('mine/\n')
+
                 def person():
                     if act == 'removed':
                         os.remove(path)
+                    elif act in ('rewritten', 'undone'):      # as HEAD has it
+                        os.remove(path)
+                        with open(path, 'wb') as f:
+                            f.write(committed)
+                    elif act == 'stubbed':
+                        put(repo, file, stub(file))
+                    elif act == 'renamed':
+                        put(repo, file, stub(file, 'zzOther', self.COMMITTED_AT))
                     elif file == rr.OWN:
                         with open(path, 'w', newline='\n') as f:
                             json.dump({'projectPath': PROJECT, 'mine': 'saved'}, f)
                     else:
-                        with open(path, 'a', newline='\n') as f:      # appends to an edited file, makes a new one
-                            f.write('mine/\n')
+                        append()
                     left.append(rr.read_bytes(path))
                 if run == 'dirty':
                     put(repo, 'docs/notes.md', 'mine')
+                if act == 'undone':
+                    append()
                 if when == 'before':
                     person()
                 before = git(repo, 'rev-parse', 'HEAD')
@@ -467,29 +498,31 @@ class WhatConnectLeaves(unittest.TestCase):
                                                                when, run == 'fails', export=(lambda: {'ok': True}) if run == 'dirty' else None),
                        procs, pid=RUNNER, job=vcjob.FullExport() if run == 'dirty' else rr.REPORT_RUN)
                 r, now = rr.read_record(root, 'zzLine'), rr.read_bytes(path)
-                told = file is not None and (file, when) != (rr.OWN, 'wait')
-                if not told:
+                leaves = self.leaves(file, act, when, committed)
+                if leaves == 'back':
                     self.assertEqual(now, committed)
-                elif act == 'removed':
+                elif leaves == 'gone' or act == 'removed':
                     self.assertIsNone(now)
                 elif file == '.gitignore':      # and connect's lines after the person's
                     self.assertEqual(now[:len(left[0])], left[0])
                     self.assertEqual({line for line in now[len(left[0]):].decode().split('\n') if line} - set(rr.IGNORES), set())
                 else:
                     self.assertEqual(now, left[0])
+                fate = 'They are left as they are' if leaves == 'stays' else \
+                    f'{file} read as the stub connect writes, and the run removed it'
                 if run == 'dirty':
                     self.assertEqual(r['outcome'], 'done', r['text'])
                     self.assertEqual(rr.read_bytes(rr.in_repo(repo, 'docs/notes.md')), b'mine')
-                elif run == 'clean' and not told:
+                elif run == 'clean' and leaves == 'back':
                     self.assertEqual(r['outcome'], 'done', r['text'])
                 elif run == 'clean':
                     self.assertEqual((r['outcome'], r['text']), (
                         'refused', f'Not run: files in the repo were changed, made or removed while connecting to TIA: {file}. '
-                                   'They are left as they are: commit them or undo them, then press again.'))
+                                   f'{fate}: commit them or undo them, then press again.'))
                 else:
                     self.assertEqual((r['outcome'], r['text']), ('failed', 'Failed at connect: TIA refused the attach. ' + (
-                        'Nothing was committed; files changed, made or removed while connecting to TIA are left as they are: '
-                        f'{file}.' if told else rr.PUT_BACK)))
+                        f'Nothing was committed; files changed, made or removed while connecting to TIA: {file}. {fate}.'
+                        if leaves != 'back' else rr.PUT_BACK)))
                 if r['outcome'] != 'done' or run == 'dirty':
                     self.assertEqual(git(repo, 'rev-parse', 'HEAD'), before)
 
