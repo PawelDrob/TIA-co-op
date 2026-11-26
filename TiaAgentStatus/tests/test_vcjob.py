@@ -107,6 +107,22 @@ class Jobs(unittest.TestCase):
         with open(os.path.join(self.repo, 'plc', 'blocks', 'Main.s7dcl')) as f:
             self.assertEqual(f.read(), 'saved during connect')
 
+    def test_snapshot_report_stops_before_the_export_at_an_edit_the_user_saves_while_connect_waits_and_keeps_it(self):
+        """A snapshot keeps the report run's clean tree (ADR 0004): the edit is named and left as it is."""
+        def connect():
+            put(self.repo, 'plc/blocks/Main.s7dcl', 'saved during connect')
+            return {'ok': True}
+        before = self.head()
+        r = self.run_job(vcjob.Snapshot(), connect=connect)
+        self.assertEqual(r['outcome'], 'refused')
+        self.assertEqual(r['text'], 'Not run: the repo has files changed while connect waited on TIA: plc/blocks/Main.s7dcl. '
+                                    'They are left as they are: commit them or put them back, then run the job again.')
+        self.assertEqual(self.names(), ['tia_status', 'connect'])
+        self.assertEqual(self.head(), before)
+        self.assertEqual(rr.uncommitted(self.repo), ['plc/blocks/Main.s7dcl'])     # tiabridge.json back
+        with open(os.path.join(self.repo, 'plc', 'blocks', 'Main.s7dcl')) as f:
+            self.assertEqual(f.read(), 'saved during connect')
+
     def test_full_export_with_full_passes_full(self):
         self.run_job(vcjob.FullExport(full=True))
         self.assertEqual(self.bridge.calls[2], ('full_export', {'full': True}))
@@ -451,6 +467,23 @@ class TheResult(unittest.TestCase):
             with self.subTest(jsonl=jsonl), mock.patch.object(vcjob, 'change_report', return_value={'outcome': 'warnings', 'text': 'x'}), \
                     mock.patch.object(sys, 'stdout', Gone()):
                 self.assertEqual(vcjob.main(a), 2)
+
+
+class TheRepo(unittest.TestCase):
+    def test_a_repo_given_relative_is_run_and_recorded_by_its_full_path(self):
+        """An agent's bridge matches a record's repo by its full path (TiaBridge\\Tools\\Session.ps1, Get-ProgramRunRefusal)."""
+        root = tempdir(self)
+        repo = make_repo(root)
+        here = os.getcwd()
+        os.chdir(repo)
+        self.addCleanup(os.chdir, here)
+        got = []
+        a = argparse.Namespace(job='archive', repo='.', root=root, reason=None, jsonl=False)
+        with mock.patch.object(vcjob, 'start_bridge', lambda root, folder: got.append(folder)), \
+                mock.patch.object(rr, 'run', lambda repo, *args, **kw: got.append(repo) or {'outcome': 'done', 'text': ''}), \
+                mock.patch.object(sys, 'stdout', io.StringIO()):
+            vcjob.main(a)
+        self.assertEqual(got, ['zzLine', os.path.abspath(repo)])
 
 
 class RealBridge(unittest.TestCase):

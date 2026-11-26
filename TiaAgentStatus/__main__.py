@@ -2,12 +2,7 @@
    python <repo>\\TiaAgentStatus watch [--root DIR] [--every S] [--quiet-minutes M] [--once]
    python <repo>\\TiaAgentStatus dashboard [--root DIR] [--port P] [--every S] [--quiet-minutes M]
    python -m TiaAgentStatus report-run --repo R [--root DIR]
-   python -m TiaAgentStatus vc-job full-export --repo R [--root DIR] [--jsonl] [--full]
-   python -m TiaAgentStatus vc-job snapshot-report --repo R [--root DIR] [--jsonl]
-   python -m TiaAgentStatus vc-job selective-export --repo R [--root DIR] [--jsonl] --kind K --names N [N ...]
-                                     [--device D] [--library L]
-   python -m TiaAgentStatus vc-job archive --repo R [--root DIR] [--jsonl] [--reason T]
-   python -m TiaAgentStatus vc-job change-report --repo R [--jsonl] [--rev1 A] [--rev2 B | --working-tree] [--title T]
+   python -m TiaAgentStatus vc-job <job> --repo R [the options of the job: vc-job <job> --help]
 
 (how to use it: TiaAgentStatus/README.md)
 
@@ -28,15 +23,10 @@ dashboard   a local page on 127.0.0.1, port P (default 8771): what happens to th
 report-run  the change report of the project of repo R as the user's TIA holds it, without an agent: what the
             dashboard's button starts. Attaches through TiaBridge, exports, commits and runs change_report; its record
             in <root>\\_bridge\\report-runs\\ says how it went. Refuses while a bridge is on that TIA or repo.
-vc-job      a job of the VS Code extension on the project of repo R (vcjob.py): full-export into the working tree,
-            which may hold files not committed (--full: pass full: true, as for an edit an export may miss);
-            snapshot-report, the report run's export, commit and change report; selective-export of objects of kind K
-            named N, of device D (when the project has several) or library L; archive (.zap20, reason T, default
-            vs-code); change-report of commits A and B (default: B HEAD, A the commit before) or of A (default HEAD)
-            and the working tree, git only. All but change-report attach
-            through TiaBridge -ClientMode vc-ui and keep a record as a report run does. --jsonl: each step and
-            progress event as a JSON line as it happens, then the result. Exits 0 when done, 2 with warnings, 1 when
-            refused or failed. vc-job <job> --help says each option.
+vc-job      a job of the VS Code extension on the project of repo R (vcjob.py): full-export, snapshot-report,
+            selective-export, archive or change-report. All but change-report attach through TiaBridge -ClientMode
+            vc-ui and keep a record as a report run does. Exits 0 when done, 2 with warnings, 1 when refused or
+            failed. vc-job --help says what each job does, vc-job <job> --help its options.
 --root      the projects root (default: projectsRoot of TiaBridge\\settings.json, in any case of the name, else
             %USERPROFILE%\\TIA-Projects). The settings are read as strict JSON: the bridge takes more (single quotes,
             names without quotes), and a file only it can read stops a command that has no --root, with the file named.

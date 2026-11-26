@@ -1,11 +1,14 @@
 """A report run of the TIA dashboard on made-up project repos (real git), against a stand-in for the bridge it starts: what
 it commits, what it refuses, what its record says, and that it puts the repo back when the export fails."""
+import argparse
+import io
 import json
 import os
 import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from TiaAgentStatus import reportrun
 from TiaAgentStatus import state as st
@@ -330,6 +333,20 @@ class TheCommand(unittest.TestCase):
         self.assertEqual(r['outcome'], 'refused')
         self.assertEqual(r['text'], 'Not run: zzLine records no TIA project. The button works on a project an agent has connected to.')
 
+
+    def test_a_repo_given_relative_is_run_and_recorded_by_its_full_path(self):
+        """An agent's bridge matches a record's repo by its full path (TiaBridge\\Tools\\Session.ps1, Get-ProgramRunRefusal)."""
+        root = tempdir(self)
+        repo = make_repo(root)
+        here = os.getcwd()
+        os.chdir(repo)
+        self.addCleanup(os.chdir, here)
+        got = []     # the repo run gets, and the folder of the bridge it starts (no bridge is started)
+        with mock.patch.object(reportrun, 'run', lambda repo, root, start, procs: got.extend([repo, start(None)]) or {'outcome': 'same'}), \
+                mock.patch.object(reportrun, 'McpBridge', lambda root, folder, on_progress: folder), \
+                mock.patch.object(sys, 'stdout', io.StringIO()):
+            reportrun.main(argparse.Namespace(repo='.', root=root))
+        self.assertEqual(got, [os.path.abspath(repo), 'zzLine'])
 
 class RealBridge(unittest.TestCase):
     """TiaBridge.ps1 -ReportRun (stand-ins for its tools, no TIA) as the run starts and calls it."""

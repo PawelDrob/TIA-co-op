@@ -266,19 +266,28 @@ def uncommitted(repo):
     return sorted(e[3:] for e in out.split('\0') if len(e) > 3)
 
 
-def undo_bookkeeping(repo, keep=None):
-    """What connect wrote of its own in the repo back as committed. keep None: every file was committed before connect,
-    so each tracked change since is connect's (tiabridge.json, its time of this connect in it, among them). keep, the
-    files not committed before connect (a working tree a job of the VS Code extension works in): tiabridge.json only,
-    unless keep holds it, as a change to any other file may be an edit the user saved while connect waited on TIA's
-    "allow access". .gitignore stays, and the logs connect took out of git's index: lines connect adds there keep the
-    bridge's own files out of git. A line added is a change the run commits, also when TIA holds no change."""
-    if keep is not None and OWN in keep:
-        return
-    which = ('.', f':(exclude){LOGS}', ':(exclude).gitignore') if keep is None else (OWN,)
-    paths = [p for p in git(repo, 'diff', '--name-only', '-z', 'HEAD', '--', *which).stdout.split('\0') if p]
-    if paths:
-        git(repo, 'checkout', '-q', 'HEAD', '--', *paths)
+def undo_bookkeeping(repo, keep=()):
+    """tiabridge.json back as committed, which connect writes anew with its time of this connect in it, unless keep (the
+    files not committed before connect) holds it. Every other file stays: connect can wait minutes on TIA's "allow
+    access", and a change to one may be an edit the user saved meanwhile (edited_meanwhile). So do .gitignore and the
+    logs connect took out of git's index: lines connect adds there keep the bridge's own files out of git. A line added
+    is a change the run commits, also when TIA holds no change."""
+    if OWN not in keep and git(repo, 'diff', '--name-only', 'HEAD', '--', OWN).stdout.strip():
+        git(repo, 'checkout', '-q', 'HEAD', '--', OWN)
+
+
+def edited_meanwhile(repo):
+    """In a repo with every file committed before connect, the tracked files changed since but what connect changes of
+    its own (tiabridge.json, .gitignore, logs\\): edits saved while connect waited, which a run neither commits nor
+    puts back."""
+    out = git(repo, 'diff', '--name-only', '-z', 'HEAD', '--', '.', f':(exclude){LOGS}', ':(exclude).gitignore',
+              f':(exclude){OWN}').stdout
+    return [p for p in out.split('\0') if p]
+
+
+def named(files):
+    """Files in a sentence: the first NAMED, and how many more."""
+    return ', '.join(files[:NAMED]) + (f' (+{len(files) - NAMED} more)' if len(files) > NAMED else '')
 
 
 def put_back(repo):
@@ -387,7 +396,8 @@ class Job:
     run: export, commit, change report, in a repo with every file committed, put back when it cannot commit the whole
     project. The jobs of the VS Code extension are in vcjob.py."""
     name = CLIENT           # the record's job; the bridge's client mode is the report run's, else vc-ui
-    clean = True            # refuses a repo with files not committed, and puts it back after a failed connect, export or commit
+    clean = True            # refuses a repo with files not committed or edited during connect, and puts it back after
+                            # a failed connect, export or commit
     title = 'TIA dashboard'     # the commit's subject starts so
     again = 'press again'       # what the user does once a refusal's cause is gone
     no_project = 'The button works on a project an agent has connected to.'
@@ -462,8 +472,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
             raise Stop('refused', BRIDGE_ON_IT)
         dirty = uncommitted(repo)
         if dirty and job.clean:
-            more = f' (+{len(dirty) - NAMED} more)' if len(dirty) > NAMED else ''
-            raise Stop('refused', f"Not run: the repo has files not committed: {', '.join(dirty[:NAMED])}{more}. "
+            raise Stop('refused', f"Not run: the repo has files not committed: {named(dirty)}. "
                                   'Commit or remove them first: the report would hold them.')
         rec.write(step='tia_status')
         bridge = start_bridge(rec.progress)
@@ -485,7 +494,11 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
         if not r.get('ok'):
             why = reason(r)
             raise Stop('refused', why) if why.startswith('Not now:') else Stop('failed', f'Failed at connect: {why}')
-        undo_bookkeeping(repo, None if job.clean else dirty)
+        undo_bookkeeping(repo, dirty)
+        edited = edited_meanwhile(repo) if job.clean else []
+        if edited:     # before the export, which would commit them, or put them back when it fails
+            raise Stop('refused', f'Not run: the repo has files changed while connect waited on TIA: {named(edited)}. '
+                                  f'They are left as they are: commit them or put them back, then {job.again}.')
         unsaved = bool(r.get('unsavedChanges'))
         rec.write(unsaved=unsaved)
         job.work(bridge, rec, repo, unsaved)
@@ -603,8 +616,9 @@ def main(a):
     except st.SettingsUnreadable as e:
         print(settings_unreadable(e), flush=True)
         return 1
-    folder = folder_of(a.repo)
-    r = run(a.repo, root, lambda on_progress: McpBridge(root, folder, on_progress=on_progress), WinProcesses())
+    repo = os.path.abspath(a.repo)     # as the record keeps it: an agent's bridge matches its repo by full path
+    folder = folder_of(repo)
+    r = run(repo, root, lambda on_progress: McpBridge(root, folder, on_progress=on_progress), WinProcesses())
     print(r.get('text', ''), flush=True)
     return 0 if r.get('outcome') in ('done', 'same') else 1
 

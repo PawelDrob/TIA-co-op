@@ -222,15 +222,16 @@ def jsonl(msg):
 
 def main(a):
     from TiaAgentStatus.procs import WinProcesses
+    repo = os.path.abspath(a.repo)     # as the record keeps it: an agent's bridge matches its repo by full path
     if a.job == 'change-report':
-        r = change_report(a.repo, a.rev1, a.rev2, a.title, a.working_tree)
+        r = change_report(repo, a.rev1, a.rev2, a.title, a.working_tree)
     else:
         try:
             root = a.root or st.projects_root()
         except st.SettingsUnreadable as e:
             r = {'outcome': 'refused', 'text': rr.settings_unreadable(e)}
         else:
-            r = rr.run(a.repo, root, start_bridge(root, rr.folder_of(a.repo)), WinProcesses(), job=job_of(a),
+            r = rr.run(repo, root, start_bridge(root, rr.folder_of(repo)), WinProcesses(), job=job_of(a),
                        stream=jsonl if a.jsonl else None)
     try:
         if a.jsonl:
