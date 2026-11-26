@@ -337,7 +337,7 @@ class Connect:
     from connect's: an edit to tiabridge.json, or its removal, during connect goes back with connect's; a doc of DOCS
     removed, its removal not staged, whose stub, as connect writes it, reads as HEAD has it comes back; and a doc the
     user writes as connect's stub for this project, in a text HEAD does not have, is removed as connect's, named by
-    theirs() only when HEAD has the doc."""
+    theirs() only when HEAD has the doc. Two more cases it gets wrong are in undo."""
 
     def __init__(self, repo, project):
         """At the checks; project: the TIA project's name, which connect writes in its stubs."""
@@ -364,9 +364,11 @@ class Connect:
         at the checks and reads as its stub for this project, but not as HEAD has it, at the checks or now, removed, as
         connect wrote it: the doc was missing, or the user removed it meanwhile. A doc that reads as HEAD has it stays:
         that loses no write of the user's, nor one of a checkout or pull meanwhile; but one whose removal the user
-        staged, which connect wrote again, is removed. In a repo whose first commit connect made, all of it stays: it is
-        committed. The lines connect appends to .gitignore stay, and the logs out of the index: they keep the bridge's
-        own files out of git, and are a change the run commits, also when TIA holds no change."""
+        staged, which connect wrote again, is removed. Two cases this gets wrong: such a doc the user wrote back as HEAD
+        has it is removed too, and an index.md a checkout or pull removed meanwhile stays as connect wrote it, as the
+        user's. In a repo whose first commit connect made, all of it stays: it is committed. The lines connect appends
+        to .gitignore stay, and the logs out of the index: they keep the bridge's own files out of git, and are a change
+        the run commits, also when TIA holds no change."""
         if self.called and not (self.head is None and head(self.repo)):
             path = in_repo(self.repo, OWN)
             if read_bytes(path) != self.own:

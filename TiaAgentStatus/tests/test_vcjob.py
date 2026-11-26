@@ -409,7 +409,8 @@ class WhatConnectLeaves(unittest.TestCase):
     """Each file connect writes, judged by what it was at the checks, over a table. A person edits, makes or removes it;
     a doc of DOCS the person also writes again as it was, writes as connect's stub or as a stub of another project,
     undoes an edit not committed in it, makes as connect's stub where HEAD lacks it, removes where HEAD has it with
-    CRLF, removes and stages the removal, or commits as a stub of another time (a checkout or pull moving HEAD). The
+    CRLF, removes and stages the removal, takes out of git's index and keeps (git status shows it as removed and as
+    untracked, the run names it once), or commits as a stub of another time (a checkout or pull moving HEAD). The
     person acts before the checks (a dirty run only: a clean one refuses there), between the checks and connect, or
     while connect waits on TIA's "allow access"; in a clean run (the report run), a dirty one (full-export) and one
     whose connect fails (the report run). The person's act stays, and a clean run names each file once, before the
@@ -418,7 +419,9 @@ class WhatConnectLeaves(unittest.TestCase):
     not staged, whose stub, as connect writes it, reads as HEAD has it comes back, unnamed; and a doc written as
     connect's stub, in a text HEAD does not have, is removed, and a clean run says so only when HEAD has the doc. A doc
     that reads as HEAD has it, at the checks or after connect, stays, but for one whose removal the person staged:
-    connect wrote it again."""
+    connect wrote it again. Two cases the run gets wrong are no rows: an index.md a checkout or pull removes while
+    connect waits comes back as connect's stub, named as left; a doc whose removal the person staged, written back as
+    HEAD has it, is removed as connect's stub."""
 
     COMMITTED_AT = '2026-11-20T09:00:00+01:00'      # the docs' stubs as connect wrote them when it made the repo
     PULLED_AT = '2026-11-24T10:00:00+01:00'         # a doc's stub in a commit the person checks out while connect waits
@@ -431,7 +434,7 @@ class WhatConnectLeaves(unittest.TestCase):
                 for file in (rr.OWN, *rr.DOCS, '.gitignore'):
                     acts = ['edited', 'made', 'removed']
                     if file in rr.DOCS:
-                        acts += ['stubbed', 'renamed', 'made-stub', 'removed-crlf', 'removed-staged'] + (
+                        acts += ['stubbed', 'renamed', 'made-stub', 'removed-crlf', 'removed-staged', 'untracked'] + (
                             ['rewritten'] if when != 'before' else []) + (
                             ['undone'] if run == 'dirty' and when != 'before' else []) + (
                             ['pulled'] if stub(file, at=self.PULLED_AT) != stub(file) else [])      # index.md holds no time
@@ -487,6 +490,8 @@ class WhatConnectLeaves(unittest.TestCase):
                         os.remove(path)
                     elif act == 'removed-staged':      # as VS Code's source control does
                         git(repo, 'rm', '-q', '--', file)
+                    elif act == 'untracked':      # git rm --cached: the file stays, its removal staged
+                        git(repo, 'rm', '-q', '--cached', '--', file)
                     elif act in ('rewritten', 'undone'):      # as HEAD has it
                         os.remove(path)
                         with open(path, 'wb') as f:
