@@ -1,0 +1,264 @@
+"""diff_manifest and diff_object on a made-up project repo: the objects as the report pairs them, between commits, the
+index and the working tree; a fragment the same as the report's for that object alone; the cache, and what makes it
+draw again."""
+import contextlib
+import io
+import os
+import re
+import statistics
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from TiaChangeReports.__main__ import main as report
+from TiaChangeReports.page import NOT_SHOWN
+from TiaChangeReports.tests.test_change_reports import RES, SRC, _git, _put
+from TiaChangeReports.tests.test_hmi_part import hmi_data, rect, screen
+from TiaChangeReports.tests.test_plc_tags import table, tag
+from TiaChangeReports.tests.test_tia_look import CALLEE, CALLER, CALLER_RES
+from TiaVsCode.worker import cache
+from TiaVsCode.worker.tests.test_protocol import ask, worker
+
+A, B = 'plc/blocks/Units/A.s7dcl', 'plc/blocks/B.s7dcl'
+TAGS = 'plc/tags/Plant.xml'
+FILLER, DOOR = 'hmi/screens/Filler.xml', 'hmi/screens/Door.xml'
+CALLER_PATH, DRIVE = 'plc/blocks/Calls/Caller.s7dcl', 'plc/blocks/Drives/Drive.s7dcl'
+CHANGED_A = SRC.replace('I_Contact( #b )', 'I_Contact( #a )')
+FIRST = {A: SRC, A[:-6] + '.s7res': RES, B: SRC.replace('"T"', '"B"'), TAGS: table('Plant', tag('run', '%M1.0')),
+         FILLER: screen('Filler', 10, rect('lamp'), template='Main'), DOOR: screen('Door', 11, rect('door')),
+         'hmi/templates/Main.xml': screen('Main', 0, rect('logo'), kind='ScreenTemplate'),
+         CALLER_PATH: CALLER, CALLER_PATH[:-6] + '.s7res': CALLER_RES, DRIVE: CALLEE,
+         'library/README.txt': 'no types yet\n'}
+
+
+def commit(repo, files, message='change'):
+    _put(repo, files)
+    _git(repo, 'add', '-A')
+    _git(repo, 'commit', '-q', '-m', message)
+
+
+def cli_fragment(repo, tmp, *revs):
+    """The report's --fragment of a --git repo, as a user runs it, in TIA's colours."""
+    out = os.path.join(tmp, 'cli.html')
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        code = report(['--git', repo, *revs, '--fragment', '--theme', 'tia', '-o', out])
+    assert code == 0
+    with open(out, encoding='utf-8') as f:
+        return f.read()
+
+
+class Repo(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='tiavscode-changes-')
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.repo = os.path.join(tmp.name, 'Plant')
+        os.makedirs(self.repo)
+        _git(self.repo, 'init', '-q')
+        _git(self.repo, 'config', 'core.autocrlf', 'false')
+        commit(self.repo, FIRST, 'one')
+        self.w = worker(self)
+
+    def manifest(self, rev1='HEAD', rev2='WORKTREE', w=None, **more):
+        got = ask(w or self.w, 'diff_manifest', {'repo': self.repo, 'rev1': rev1, 'rev2': rev2, **more})
+        self.assertIn('result', got, got)
+        return got['result']
+
+    def diff(self, m, path, w=None):
+        oid = next(o['id'] for o in m['objects'] if path in ((o['before'] or {}).get('path'), (o['after'] or {}).get('path')))
+        got = ask(w or self.w, 'diff_object', {'manifest': m['manifest'], 'object': oid})
+        self.assertIn('result', got, got)
+        return got['result']
+
+    def paths(self, m):
+        """(kind, path before, path after, state) of each object of a manifest."""
+        return sorted(((o['kind'], (o['before'] or {}).get('path'), (o['after'] or {}).get('path'), o['state'])
+                       for o in m['objects']), key=lambda x: tuple(v or '' for v in x))
+
+
+class Manifest(Repo):
+    def test_the_objects_between_two_commits_by_kind_with_their_files(self):
+        commit(self.repo, {A: CHANGED_A, A[:-6] + '.s7res': RES.replace('Seal-in', 'Hold'), B: None,
+                           TAGS: table('Plant', tag('run', '%M1.1')),
+                           FILLER: screen('Filler', 10, rect('lamp', left=50), template='Main'),
+                           'plc/blocks/New.s7dcl': SRC.replace('"T"', '"New"')})
+        m = self.manifest('HEAD~1', 'HEAD')
+        self.assertEqual([('block', B, 'plc/blocks/New.s7dcl', 'changed'), ('block', A, A, 'changed'),   # renamed
+                          ('hmi', FILLER, FILLER, 'changed'), ('plcTags', TAGS, TAGS, 'changed')], self.paths(m))
+        a = next(o for o in m['objects'] if o['name'] == 'A')
+        self.assertEqual({'path': A, 'files': [A, 'plc/blocks/Units/A.s7res']}, a['after'])
+        self.assertEqual(['Program blocks', 'Units'], a['folder'])
+        filler = next(o for o in m['objects'] if o['kind'] == 'hmi')
+        self.assertEqual(('screen', ['HMI', 'Screens']), (filler['hmiKind'], filler['folder']))
+        self.assertEqual('Plant @ HEAD~1', m['before'].split(' (')[0])
+
+    def test_the_working_tree_the_index_and_both(self):
+        _put(self.repo, {A: CHANGED_A})
+        _git(self.repo, 'add', A)
+        _put(self.repo, {B: SRC.replace('"T"', '"B"').replace('#a', '#b'), 'plc/blocks/Untracked.s7dcl': SRC})
+        status = subprocess.run(['git', '-C', self.repo, 'status', '--porcelain'], capture_output=True).stdout
+        untracked = ('block', None, 'plc/blocks/Untracked.s7dcl', 'new')
+        self.assertEqual([('block', A, A, 'changed')], self.paths(self.manifest('HEAD', 'STAGED')))
+        self.assertEqual([untracked, ('block', B, B, 'changed')], self.paths(self.manifest('STAGED', 'WORKTREE')))
+        self.assertEqual([untracked, ('block', B, B, 'changed'), ('block', A, A, 'changed')],
+                         self.paths(self.manifest('HEAD', 'WORKTREE')))
+        self.assertEqual(status, subprocess.run(['git', '-C', self.repo, 'status', '--porcelain'],
+                                                capture_output=True).stdout)
+        self.assertEqual('Plant (staged)', self.manifest('HEAD', 'STAGED')['after'])
+
+    def test_the_index_is_one_commit_however_often_it_is_read(self):
+        _put(self.repo, {A: CHANGED_A})
+        _git(self.repo, 'add', A)
+        objects = lambda: subprocess.run(['git', '-C', self.repo, 'count-objects'], capture_output=True).stdout
+        self.manifest('HEAD', 'STAGED')
+        after_one = objects()
+        self.manifest('HEAD', 'STAGED')
+        self.assertEqual(after_one, objects())
+
+    def test_other_files_and_files_not_compared(self):
+        _put(self.repo, {'plc/watchtables/Watch.xml': '<Document><SW.WatchAndForceTables.PlcWatchTable ID="0"/></Document>',
+                         'logs/Old.s7dcl': SRC})
+        m = self.manifest()
+        self.assertEqual(['plc/watchtables/Watch.xml'], m['otherFiles'])
+        self.assertEqual(['logs/Old.s7dcl'], [x['path'] for x in m['notCompared']])
+        self.assertIn('outside the folders', m['notCompared'][0]['reason'])
+
+    def test_the_working_tree_is_no_before_side(self):
+        got = ask(self.w, 'diff_manifest', {'repo': self.repo, 'rev1': 'WORKTREE'})
+        self.assertEqual(-32000, got['error']['code'])
+
+    def test_a_revision_that_is_none(self):
+        got = ask(self.w, 'diff_manifest', {'repo': self.repo, 'rev1': 'nothing-here'})
+        self.assertEqual((-32000, 'no commit nothing-here in %s' % os.path.normpath(self.repo)),
+                         (got['error']['code'], got['error']['message']))
+
+
+class AsTheReport(Repo):
+    """A fragment is the report's --fragment of a repo where that object alone changed, byte for byte."""
+
+    def test_a_block_between_two_commits(self):
+        commit(self.repo, {A: CHANGED_A})
+        self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD'),
+                         self.diff(self.manifest('HEAD~1', 'HEAD'), A)['html'])
+
+    def test_a_block_in_the_working_tree(self):
+        _put(self.repo, {A: CHANGED_A})
+        html = self.diff(self.manifest(), A)['html']
+        self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD'), html)
+        self.assertIn('<svg', html)
+
+    def test_a_change_the_report_does_not_show_keeps_its_note(self):
+        commit(self.repo, {A[:-6] + '.s7res': RES + '    de-DE: Eingang a\n'})
+        html = self.diff(self.manifest('HEAD~1', 'HEAD'), A)['html']
+        self.assertIn(NOT_SHOWN, html)
+        self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD'), html)
+
+    def test_a_plc_tag_table(self):
+        commit(self.repo, {TAGS: table('Plant', tag('run', '%M1.1'), tag('stop', '%M1.2'))})
+        self.assertEqual(cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD'),
+                         self.diff(self.manifest('HEAD~1', 'HEAD'), TAGS)['html'])
+
+    def test_an_hmi_screen_with_what_it_is_drawn_with_and_no_other(self):
+        commit(self.repo, {FILLER: screen('Filler', 10, rect('lamp', left=50), template='Main')})
+        cli = cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD')
+        html = self.diff(self.manifest('HEAD~1', 'HEAD'), FILLER)['html']
+        sections = lambda page: re.sub(r'data-o="\d+"', 'data-o', page.split('<script type="application/octet-stream"')[0])
+        self.assertEqual(sections(cli), sections(html))
+        mine, theirs = hmi_data(html), hmi_data(cli)
+        self.assertEqual(sorted(o['name'] for o in mine['objects']), ['Filler', 'Main'])
+        self.assertIn('Door', [o['name'] for o in theirs['objects']])
+        filler = lambda data: next(o for o in data['objects'] if o['name'] == 'Filler')
+        self.assertEqual(data_of(theirs, filler(theirs)), data_of(mine, filler(mine)))
+
+
+def data_of(data, o):
+    """An HMI object of a page's data with its documents in place of their ids."""
+    return {k: data['docs'][v] if k in ('bdoc', 'adoc') else v for k, v in o.items() if k != 'part'}
+
+
+class Cache(Repo):
+    def test_the_second_time_is_from_the_cache_in_under_20_ms(self):
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        first = self.diff(m, A)
+        self.assertFalse(first['cached'])
+        times = []
+        for _ in range(5):
+            t = time.perf_counter()
+            again = self.diff(m, A)
+            times.append(time.perf_counter() - t)
+        self.assertEqual((first['html'], True), (again['html'], again['cached']))
+        self.assertLess(statistics.median(times), 0.020, times)
+
+    def test_another_worker_on_the_same_cache_and_another_manifest_of_the_same(self):
+        commit(self.repo, {A: CHANGED_A})
+        first = self.diff(self.manifest('HEAD~1', 'HEAD'), A)
+        other = worker(self)
+        other.cache.close()
+        other.cache = other.changes.cache = cache.Cache(os.path.dirname(self.w.cache.path))
+        self.assertTrue(self.diff(self.manifest('HEAD~1', 'HEAD', w=other), A, w=other)['cached'])
+        self.assertFalse(first['cached'])
+
+    def test_a_change_of_a_called_blocks_interface_draws_the_caller_again(self):
+        commit(self.repo, {CALLER_PATH: CALLER.replace('END_FUNCTION_BLOCK', '// two\nEND_FUNCTION_BLOCK')})
+        m1 = self.manifest('HEAD~1', 'HEAD')
+        first = self.diff(m1, CALLER_PATH)
+        _put(self.repo, {DRIVE: CALLEE.replace('VAR_INPUT', 'VAR_INPUT\n        added : Bool;', 1)})
+        second = self.diff(self.manifest('HEAD~1', 'WORKTREE'), CALLER_PATH)
+        self.assertFalse(second['cached'])
+        self.assertNotEqual(first['html'], second['html'])
+
+    def test_a_change_no_block_is_drawn_with_leaves_a_blocks_fragment_cached(self):
+        _put(self.repo, {A: CHANGED_A})
+        self.diff(self.manifest(), A)
+        _put(self.repo, {DOOR: screen('Door', 11, rect('door', left=99))})
+        self.assertTrue(self.diff(self.manifest(), A)['cached'])
+
+    def test_another_language_draws_again(self):
+        _put(self.repo, {A: CHANGED_A})
+        self.diff(self.manifest(), A)
+        self.assertFalse(self.diff(self.manifest(lang='de-DE'), A)['cached'])
+
+    def test_an_edit_of_the_code_that_draws_draws_again(self):
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        self.diff(m, A)
+        with mock.patch.object(cache, 'RENDERER', 'another'):
+            self.assertFalse(self.diff(m, A)['cached'])
+
+    def test_the_code_hash_follows_every_file_of_the_code(self):
+        root = os.path.join(self.tmp, 'code')
+        _put(root, {'Draw/a.py': 'x = 1\n', 'Draw/static/b.js': 'y', 'Draw/tests/test_a.py': 'z'})
+        one = cache.code_hash(root, ('Draw',))
+        _put(root, {'Draw/tests/test_a.py': 'changed'})
+        self.assertEqual(one, cache.code_hash(root, ('Draw',)))
+        _put(root, {'Draw/static/b.js': 'changed'})
+        self.assertNotEqual(one, cache.code_hash(root, ('Draw',)))
+
+    def test_the_least_used_go_beyond_the_most(self):
+        c = cache.Cache(os.path.join(self.tmp, 'small'), max_entries=2)
+        self.addCleanup(c.close)
+        for k in ('a', 'b', 'c'):
+            c.put(k, k)
+            time.sleep(0.01)
+        self.assertEqual((2, None, 'c'), (len(c), c.get('a'), c.get('c')))
+
+
+class Manifests(Repo):
+    def test_a_manifest_the_worker_does_not_hold(self):
+        got = ask(self.w, 'diff_object', {'manifest': 'gone', 'object': 'block:>x'})
+        self.assertEqual(-32001, got['error']['code'])
+
+    def test_the_working_tree_changed_since_the_manifest(self):
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        _put(self.repo, {A: SRC.replace('Contact( #a )', 'Contact( #b )')})
+        oid = next(o['id'] for o in m['objects'] if o['name'] == 'A')
+        got = ask(self.w, 'diff_object', {'manifest': m['manifest'], 'object': oid})
+        self.assertEqual(-32002, got['error']['code'])
+
+
+if __name__ == '__main__':
+    unittest.main()

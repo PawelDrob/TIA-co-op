@@ -211,7 +211,12 @@ main{padding:0 16px 40px}
 .why{margin:12px 0;padding:8px 12px;background:var(--error-fill);border:1px solid var(--error-line);white-space:pre-wrap;
   word-break:break-word}
 .view[hidden]{display:none}
-.read{margin:4px 0 0;font-size:12px;color:var(--viewer-note)}
+"""
+
+# The block drawn in one column, inside the page or a host's (the VS Code extension's): the report's styles (CSS) and
+# these.
+DRAWING_CSS = """
+.ldiff .read{margin:4px 0 0;font-size:12px;color:var(--viewer-note)}
 .ldiff .of{padding:3px 8px;font-size:12px;color:var(--viewer-note);word-break:break-word}
 .ldiff .of.none{background:var(--error-fill);color:var(--text)}
 .ldiff .nwt,.ldiff .nwc,.ldiff .panes{grid-template-columns:1fr}
@@ -266,6 +271,6 @@ def page(path, theme=None):
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
             'initial-scale=1"><title>%s</title><style>%s</style><style>%s</style></head><body>%s<main>%s%s</main>'
             '<script>%s</script></body></html>'
-            % (escape(title), themes.css(theme, page=True) + CSS, PAGE_CSS + themes.NOTE_CSS, bar, shown, source,
-               SWITCH_JS))
+            % (escape(title), themes.css(theme, page=True) + CSS, PAGE_CSS + DRAWING_CSS + themes.NOTE_CSS, bar, shown,
+               source, SWITCH_JS))
     return html, title

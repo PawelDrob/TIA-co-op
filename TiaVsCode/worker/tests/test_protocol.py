@@ -1,0 +1,99 @@
+"""The worker's JSON-RPC 2.0 over lines: one request a line in, one answer a line out, nothing else on stdout."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from TiaVsCode.worker.server import Worker
+
+CLONE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+
+def worker(test, **methods):
+    """A worker on a cache of its own, removed after the test, with methods of the test's added."""
+    folder = tempfile.TemporaryDirectory(prefix='tiavscode-test-')
+    test.addCleanup(folder.cleanup)
+    w = Worker(cache_dir=folder.name)
+    test.addCleanup(w.close)
+    w.methods.update(methods)
+    return w
+
+
+def ask(w, method, params=None, id=1):
+    """The answer of w to one request, as the JSON it writes."""
+    line = json.dumps({'jsonrpc': '2.0', 'id': id, 'method': method, **({'params': params} if params is not None else {})})
+    return json.loads(w.handle(line))
+
+
+class Lines(unittest.TestCase):
+    def test_an_answer_carries_the_id_and_the_result(self):
+        w = worker(self, echo=lambda **p: p)
+        self.assertEqual({'jsonrpc': '2.0', 'id': 7, 'result': {'a': 1}}, ask(w, 'echo', {'a': 1}, id=7))
+
+    def test_a_string_id_comes_back_as_it_was(self):
+        w = worker(self, echo=lambda **p: p)
+        self.assertEqual('x-1', ask(w, 'echo', {}, id='x-1')['id'])
+
+    def test_a_notification_gets_no_answer(self):
+        w = worker(self, echo=lambda **p: p)
+        self.assertIsNone(w.handle(json.dumps({'jsonrpc': '2.0', 'method': 'echo', 'params': {}})))
+
+    def test_a_line_that_is_no_json_is_a_parse_error_with_no_id(self):
+        got = json.loads(worker(self).handle('{nope'))
+        self.assertEqual((-32700, None), (got['error']['code'], got['id']))
+
+    def test_a_request_of_another_form_is_invalid(self):
+        w = worker(self)
+        for line in ('[]', '1', '{"jsonrpc": "2.0", "id": 1}', '{"jsonrpc": "1.0", "id": 1, "method": "x"}',
+                     '{"jsonrpc": "2.0", "id": 1, "method": "x", "params": [1]}'):
+            with self.subTest(line):
+                self.assertEqual(-32600, json.loads(w.handle(line))['error']['code'])
+
+    def test_an_unknown_method(self):
+        self.assertEqual(-32601, ask(worker(self), 'nothing')['error']['code'])
+
+    def test_a_parameter_the_method_does_not_take(self):
+        w = worker(self, one=lambda a: a)
+        self.assertEqual(-32602, ask(w, 'one', {'b': 1})['error']['code'])
+        self.assertEqual(-32602, ask(w, 'one', {})['error']['code'])
+
+    def test_a_request_that_cannot_be_met_says_why(self):
+        def fails():
+            raise ValueError('no commit zz in the repo')
+        got = ask(worker(self, fails=fails), 'fails')['error']
+        self.assertEqual((-32000, 'no commit zz in the repo'), (got['code'], got['message']))
+
+    def test_a_fault_of_the_worker_is_an_internal_error_and_it_goes_on(self):
+        w = worker(self, breaks=lambda: 1 / 0, echo=lambda **p: p)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(-32603, ask(w, 'breaks')['error']['code'])
+        self.assertIn('ZeroDivisionError', err.getvalue())
+        self.assertEqual({}, ask(w, 'echo', {})['result'])
+
+
+class TheProcess(unittest.TestCase):
+    """python -m TiaVsCode.worker as the extension starts it: what a method prints goes to stderr, not into the
+    answers."""
+
+    def test_answers_in_order_and_ends_with_its_input(self):
+        cache = tempfile.TemporaryDirectory(prefix='tiavscode-test-')
+        self.addCleanup(cache.cleanup)
+        lines = [{'jsonrpc': '2.0', 'id': 1, 'method': 'view_object', 'params': {'path': os.path.join(CLONE, 'README.md')}},
+                 {'jsonrpc': '2.0', 'id': 2, 'method': 'nothing'}]
+        p = subprocess.run([sys.executable, '-X', 'utf8', '-m', 'TiaVsCode.worker', '--cache-dir', cache.name],
+                           input=''.join(json.dumps(x) + '\n' for x in lines), capture_output=True, text=True,
+                           encoding='utf-8', cwd=CLONE, timeout=120,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        self.assertEqual(0, p.returncode, p.stderr)
+        got = [json.loads(x) for x in p.stdout.splitlines()]
+        self.assertEqual([1, 2], [x['id'] for x in got])
+        self.assertEqual('raw_fallback', got[0]['result']['kind'])
+        self.assertEqual(-32601, got[1]['error']['code'])
+
+
+if __name__ == '__main__':
+    unittest.main()

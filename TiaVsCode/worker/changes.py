@@ -1,0 +1,288 @@
+"""diff_manifest and diff_object: what changed between two states of a project repo, object by object, and one object's
+diff drawn as the change report draws it, cached.
+
+  diff_manifest(repo, rev1, rev2='WORKTREE', lang='en-US') -> {manifest, before, after, objects, otherFiles,
+                                                               notCompared}
+  diff_object(manifest, object) -> {html, cached}
+
+A revision is a commit (any name git takes), STAGED (the index) or WORKTREE (the working tree, as the report's --git
+reads it: tracked and untracked files, not the ignored ones); WORKTREE only as rev2. STAGED is read as a commit of the
+index: git write-tree and git commit-tree write its tree and a commit that no ref names, as git stash does, with a fixed
+author and time, so the same index is the same commit; nothing else of the repo changes, and git gc takes them away.
+
+The manifest reads what the report reads (TiaChangeReports.__main__ for --git), without drawing: the blocks with a changed
+file (source.git_snapshots), paired as the report pairs them (source.pair_blocks), the PLC tag tables (plctags.compare)
+and the HMI objects (hmi.compare: those not 'same' and those whose file differs). objects, in that order:
+  {id, kind: block | plcTags | hmi, name, state, folder: [TIA's folders], before: {path, files} | null, after: ...}
+    state: of a block new, deleted or changed (by its files: the report may find a changed one the same); of a table
+    or an HMI object the report's. files: the paths of the object on that side, of a block its .s7dcl or .xml with its
+    .s7res and .libinfo beside it. An HMI object also has hmiKind (screen, tagtable, graphic, ...).
+otherFiles: the changed files nothing of the report reads (otherfiles.py), as the page names them; notCompared:
+[{path, reason}] the files the report does not compare (skipped, outside the export folders, unreadable).
+
+diff_object draws one object of a manifest as the report draws it when that object alone changed: a block through
+compare_snapshots on the two sides restricted to its files, a table or an HMI object from the manifest's comparison of
+all of them (a tag moved between tables is told so). The fragment (page.render(fragment=True)) is in TIA's own colours,
+--theme tia: the extension lays the block of a theme after it, so the cache holds no theme. An HMI fragment holds the
+documents of the object and of what it is drawn with (templates, text and graphic lists, graphics), not those of the
+other objects of the repo.
+
+The cache key (cache.key) holds: the manifest's language and the two sides' labels (the page names them), the object's
+kind, the paths and blob ids of its own files on both sides, and, per side, a hash of the blob ids of every file its kind
+is drawn with (a block: every .s7dcl, .s7res, .libinfo and .xml but the HMI's, where the calls' interfaces come from,
+Callees; a table:
+every .xml under plc/; an HMI object: hmi/ and project/graphics/), and cache.RENDERER. A cached fragment is answered from
+memory and the cache, with no git. Before drawing one of WORKTREE the worker hashes its files again: changed since the
+manifest is STALE_MANIFEST.
+"""
+import collections
+import copy
+import hashlib
+import json
+import os
+import subprocess
+import uuid
+from dataclasses import replace
+
+from TiaChangeReports import hmi, plctags, s7dcl
+from TiaChangeReports.compare import compare_snapshots
+from TiaChangeReports.otherfiles import other_files
+from TiaChangeReports.page import _folders, across_names, render
+from TiaChangeReports.source import GIT_CONTEXT, LOADED, git_snapshots, not_compared, pair_blocks, skipped, stem
+
+from . import cache as caches
+from .objects import DRAWN_WITH, TIA
+from .server import STALE_MANIFEST, UNKNOWN_MANIFEST, RequestError
+
+WORKTREE, STAGED = 'WORKTREE', 'STAGED'
+KEPT = 16                   # manifests kept in memory, the newest
+# The index as a commit: always the same author and time, so one index is one commit
+STAGED_AUTHOR = {'GIT_AUTHOR_NAME': 'TiaVsCode', 'GIT_AUTHOR_EMAIL': 'staged@tiavscode.invalid',
+                 'GIT_AUTHOR_DATE': '2000-01-01T00:00:00Z', 'GIT_COMMITTER_NAME': 'TiaVsCode',
+                 'GIT_COMMITTER_EMAIL': 'staged@tiavscode.invalid', 'GIT_COMMITTER_DATE': '2000-01-01T00:00:00Z'}
+HMI_ROOTS = tuple(r + '/' for r in ('hmi', 'project/graphics'))
+
+
+def git(top, *args, input=None, env=None):
+    """git's stdout in top, without a parent git's context; ValueError with git's words when it fails."""
+    clean = {k: v for k, v in os.environ.items() if k not in GIT_CONTEXT}
+    clean.update(env or {})
+    try:
+        r = subprocess.run(['git', '-C', top, '-c', 'core.quotepath=off'] + list(args), input=input or b'',
+                           capture_output=True, env=clean, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except OSError as ex:
+        raise ValueError('git: %s' % ex)
+    if r.returncode:
+        raise ValueError('git %s in %s: %s' % (args[0], top, r.stderr.decode('utf-8', 'replace').strip()))
+    return r.stdout
+
+
+def _names(out):
+    return [p for p in out.decode('utf-8').split('\0') if p]
+
+
+def toplevel(repo):
+    if not os.path.isdir(repo):
+        raise ValueError('not a folder: %s' % repo)
+    return os.path.normpath(git(repo, 'rev-parse', '--show-toplevel').decode('utf-8').strip())
+
+
+def commit_of(top, rev):
+    """The commit a revision names (STAGED: the index as a commit)."""
+    if rev == STAGED:
+        return staged_commit(top)
+    try:
+        return git(top, 'rev-parse', '--verify', '--quiet', rev + '^{commit}').decode().strip()
+    except ValueError:
+        raise ValueError('no commit %s in %s' % (rev, top))
+
+
+def staged_commit(top):
+    """The index as a commit no ref names, on HEAD when there is one."""
+    try:
+        tree = git(top, 'write-tree').decode().strip()
+    except ValueError as ex:
+        raise ValueError('STAGED: the index cannot be read as a tree (unmerged files?): %s' % ex)
+    try:
+        head = ['-p', git(top, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}').decode().strip()]
+    except ValueError:                                   # a repo with no commit yet
+        head = []
+    return git(top, 'commit-tree', tree, *head, '-m', 'staged', env=STAGED_AUTHOR).decode().strip()
+
+
+def drawn(path):
+    """Is a file one that a drawing reads: a block's or a table's (LOADED), or the HMI part's."""
+    return path.endswith(LOADED) or path.startswith(HMI_ROOTS)
+
+
+def rev_ids(top, commit):
+    """{path: blob id} of the files of a commit that a drawing reads."""
+    out = {}
+    for rec in _names(git(top, 'ls-tree', '-r', '-z', commit)):
+        meta, path = rec.split('\t', 1)
+        _, kind, oid = meta.split(' ')
+        if kind == 'blob' and drawn(path):
+            out[path] = oid
+    return out
+
+
+def work_ids(top, paths=None):
+    """{path: blob id} of the files of the working tree that a drawing reads (paths: of those alone), as git would store
+    them (its filters applied); a file gone is left out."""
+    if paths is None:
+        paths = _names(git(top, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'))
+    paths = [p for p in dict.fromkeys(paths) if drawn(p) and os.path.isfile(os.path.join(top, p))]
+    if not paths:
+        return {}
+    ids = git(top, 'hash-object', '--stdin-paths', input=''.join(p + '\n' for p in paths).encode('utf-8'))
+    return dict(zip(paths, ids.decode().split()))
+
+
+def _context(kind, path):
+    """Is a file one that an object of kind is drawn with."""
+    if kind == 'block':
+        return path.endswith(LOADED) and not path.startswith(HMI_ROOTS)
+    if kind == 'plcTags':
+        return path.startswith('plc/') and path.endswith('.xml')
+    return path.startswith(HMI_ROOTS)
+
+
+class Manifest:
+    def __init__(self, top, rev1, rev2, lang):
+        self.top, self.rev1, self.rev2, self.lang = top, rev1, rev2, lang
+        self.id = uuid.uuid4().hex
+        self.objects = {}            # id -> (what the answer holds, what drawing it takes)
+        self._context = {}
+
+    def context(self, kind):
+        """Per side, the hash of the blob ids of the files an object of kind is drawn with."""
+        if kind not in self._context:
+            self._context[kind] = [hashlib.sha256(json.dumps(sorted((p, i) for p, i in ids.items() if _context(kind, p)))
+                                                  .encode()).hexdigest() for ids in (self.ids_b, self.ids_a)]
+        return self._context[kind]
+
+
+class Changes:
+    """The manifests made, the newest KEPT, and the fragments drawn of their objects, through the cache."""
+
+    def __init__(self, cache):
+        self.cache = cache
+        self._manifests = collections.OrderedDict()
+        self._rev_ids = {}           # (top, commit) -> rev_ids: a commit never changes
+
+    def _ids(self, top, commit):
+        if commit is None:
+            return work_ids(top)
+        if (top, commit) not in self._rev_ids:
+            self._rev_ids[(top, commit)] = rev_ids(top, commit)
+        return self._rev_ids[(top, commit)]
+
+    def manifest(self, repo, rev1, rev2=WORKTREE, lang='en-US'):
+        if rev1 == WORKTREE:
+            raise ValueError('rev1 is a commit or STAGED: the working tree is only ever the after side (rev2)')
+        top = toplevel(repo)
+        c1, c2 = commit_of(top, rev1), None if rev2 == WORKTREE else commit_of(top, rev2)
+        s7dcl.LANG = lang
+        m = Manifest(top, rev1, rev2, lang)
+        r1 = c1 if rev1 == STAGED else rev1              # as given otherwise: the page names the sides by them
+        r2 = None if rev2 == WORKTREE else c2 if rev2 == STAGED else rev2
+        before, after = git_snapshots(top, r1, r2)
+        pair = hmi.sides_of(top, r1, r2) if hmi.has_files(before.found(), after.found()) else None
+        for rev, snap, side in ((rev1, before, pair and pair[0]), (rev2, after, pair and pair[1])):
+            if rev == STAGED:
+                snap.label = '%s (staged)' % os.path.basename(top)
+                if side:
+                    side.label = snap.label
+        m.before, m.after, m.ids_b, m.ids_a = before, after, self._ids(top, c1), self._ids(top, c2)
+        blocks = pair_blocks(before, after)
+        tables = plctags.compare(before, after)
+        res = hmi.compare([pair])[0] if pair else None
+        m.hmi = res
+        all_skipped = skipped((before, after)) + (res.skipped if res else [])
+        m.not_compared = not_compared(before, after) + (res.skipped if res else [])
+        named = {path for path, _ in m.not_compared}
+        others = other_files(before, after, hmi.read_paths([pair], 'tia', 'tia') if pair else set(),
+                             {path for path, _ in all_skipped}, lambda p: not hmi.beside_exports(p),
+                             [(pb, pa) for pb, pa in blocks if pb and pa and pb != pa])
+        for pb, pa in blocks:
+            self._add(m, 'block', stem(pa or pb).rsplit('/', 1)[-1],
+                      'new' if pb is None else 'deleted' if pa is None else 'changed', _folders(pa or pb)[0],
+                      _block_files(pb, m.ids_b), _block_files(pa, m.ids_a), (pb, pa))
+        for d in tables:
+            self._add(m, 'plcTags', d.name, d.state, _folders(d.path_a or d.path_b)[0],
+                      [d.path_b] if d.path_b else None, [d.path_a] if d.path_a else None, d)
+        for o in (res.objects if res else ()):
+            pb, pa = o['path']['before'], o['path']['after']
+            if o['state'] == 'same' and pb == pa and m.ids_b.get(pb) == m.ids_a.get(pa):
+                continue
+            self._add(m, 'hmi', o['name'], o['state'], hmi.Item(o, '', False).folders,
+                      [pb] if pb else None, [pa] if pa else None, o, hmiKind=o['kind'])
+        self._manifests[m.id] = m
+        while len(self._manifests) > KEPT:
+            self._manifests.popitem(last=False)
+        return {'manifest': m.id, 'before': before.label, 'after': after.label,
+                'objects': [shown for shown, _ in m.objects.values()], 'otherFiles': [p for p in others if p not in named],
+                'notCompared': [{'path': path, 'reason': why} for path, why in m.not_compared]}
+
+    def _add(self, m, kind, name, state, folder, files_b, files_a, source, **more):
+        oid = '%s:%s>%s' % (kind, files_b[0] if files_b else '', files_a[0] if files_a else '')
+        shown = {'id': oid, 'kind': kind, 'name': name, 'state': state, 'folder': folder,
+                 'before': {'path': files_b[0], 'files': files_b} if files_b else None,
+                 'after': {'path': files_a[0], 'files': files_a} if files_a else None, **more}
+        m.objects[oid] = (shown, source)
+
+    def diff_object(self, manifest, object):
+        m = self._manifests.get(manifest)
+        if m is None:
+            raise RequestError(UNKNOWN_MANIFEST, 'no manifest %s: ask diff_manifest again' % manifest)
+        if object not in m.objects:
+            raise ValueError('no object %s in manifest %s' % (object, manifest))
+        shown, source = m.objects[object]
+        own = [[(p, ids.get(p)) for p in (side or {}).get('files', ())]
+               for side, ids in ((shown['before'], m.ids_b), (shown['after'], m.ids_a))]
+        k = caches.key([m.lang, m.before.label, m.after.label, shown['kind'], own, m.context(shown['kind'])])
+        html = self.cache.get(k)
+        if html is not None:
+            return {'html': html, 'cached': True}
+        if m.rev2 == WORKTREE:
+            paths = [p for p, _ in own[1]]
+            if work_ids(m.top, paths) != {p: i for p, i in own[1] if i}:
+                raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest '
+                                                   'again' % manifest)
+        s7dcl.LANG = m.lang
+        html = getattr(self, '_draw_' + shown['kind'])(m, source)
+        self.cache.put(k, html)
+        return {'html': html, 'cached': False}
+
+    def _render(self, m, diffs=(), **parts):
+        return render(list(diffs), m.before.label, m.after.label, fragment=True, lang=m.lang,
+                      plc_tags=parts.pop('plc_tags', plctags.PlcTagPart([])), theme=TIA, **parts)
+
+    def _draw_block(self, m, paths):
+        before, after = copy.copy(m.before), copy.copy(m.after)
+        before.only = after.only = {stem(p) for p in paths if p}
+        across = []
+        diffs = compare_snapshots(before, after, across=across)
+        return self._render(m, diffs, not_compared=not_compared(before, after), across=across_names(across))
+
+    def _draw_plcTags(self, m, d):
+        return self._render(m, plc_tags=plctags.PlcTagPart([d]),
+                            not_compared=[x for x in m.not_compared if x[0] in (d.path_b, d.path_a)])
+
+    def _draw_hmi(self, m, o):
+        res = m.hmi
+        kept = [x for x in res.objects if x is o or x['kind'] in DRAWN_WITH + ('graphic',)]
+        docs = {x.get(side) for x in kept for side in ('bdoc', 'adoc')}
+        part = hmi.HmiPart([replace(res, objects=kept, docs={k: v for k, v in res.docs.items() if k in docs})])
+        mine = [(it, i) for it, i in zip(part.items, part.index) if it.o['path'] == o['path']]
+        part.items, part.index = [it for it, _ in mine], [i for _, i in mine]
+        paths = set(o['path'].values())
+        return self._render(m, hmi=part if part.items else None,
+                            not_compared=[x for x in m.not_compared if x[0] in paths])
+
+
+def _block_files(path, ids):
+    """The files of a block on a side: its export first, then the .s7res and .libinfo beside it."""
+    if path is None:
+        return None
+    return [path] + [stem(path) + ext for ext in ('.s7res', '.libinfo') if stem(path) + ext in ids]

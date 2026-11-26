@@ -1,0 +1,149 @@
+"""view_object: one export file drawn as the change report draws it, a fragment for the extension's editor.
+
+  view_object(path, lang='en-US') -> {kind, title, html} | {kind: 'raw_fallback', reason}
+
+kind, by the file and where it stands in its project (TiaChangeReports.viewer.view.project_root):
+  block        an .s7dcl, or the SimaticML .xml of a PLC block or data type: the block viewer's drawing (viewer.view),
+               its calls and types read from the project
+  plcTags      a PLC tag table's .xml: the report's table (plctags), every tag and constant
+  hmi          an HMI document under hmi/ (hmipreview.sides.classify) or a project graphic's .xml under
+               project/graphics/: drawn by the HMI preview's code (hmi.py), with the templates, text and graphic lists,
+               graphics and data files of the project it draws with; the after side alone
+  raw_fallback any other file, and one of those the readers cannot read: reason says why; the extension shows the text
+
+html is a <div class="ldiff"> with its style and script, in TIA's own colours: the extension lays the block of a theme
+after it (TiaChangeReports.vscode_theme). Nothing is cached: a file is read when asked for.
+"""
+import os
+from dataclasses import replace
+from html import escape
+
+from TiaChangeReports import hmi, plctags, s7dcl, theme as themes
+from TiaChangeReports.page import CSS, JS
+from TiaChangeReports.source import TAG_TABLE, UNREADABLE, _head_kind, name_of
+from TiaChangeReports.viewer import view
+from hmipreview import sides                        # on the path once TiaChangeReports.hmi is imported
+
+TIA = themes.load('tia')
+NOT_DRAWN = 'not a TIA export the viewer draws: an .s7dcl, or the .xml of a block, a PLC tag table or an HMI object'
+# An HMI object in one column: the after side, as a viewer has no before
+ONE_SIDE_CSS = '.ldiff .hps>.hp.before{display:none}'
+# What an HMI document is drawn with besides itself (hmi.js finds them among the page's objects)
+DRAWN_WITH = ('template', 'textlist', 'graphiclist')
+
+
+def view_object(path, lang='en-US'):
+    path = os.path.abspath(path)
+    s7dcl.LANG = lang
+    if not os.path.isfile(path):
+        raise ValueError('not a file: %s' % path)
+    root = view.project_root(path)
+    rel = os.path.relpath(path, root).replace(os.sep, '/')
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.s7dcl':
+        return _block(path)
+    if ext != '.xml':
+        return _raw(NOT_DRAWN)
+    if _is_hmi(rel):
+        return _hmi(root, rel, lang)
+    kind = _head_kind(path)
+    if kind == TAG_TABLE:
+        return _tags(path, rel)
+    if kind == 'block':
+        return _block(path)
+    if kind == UNREADABLE:
+        return _raw('the file cannot be read')
+    return _raw(kind or NOT_DRAWN)
+
+
+def _raw(reason):
+    return {'kind': 'raw_fallback', 'reason': reason}
+
+
+def fragment(body, script=JS, css=''):
+    """A <div class="ldiff"> of body, in TIA's colours, with the report's style and script."""
+    return '<div class="ldiff"><style>%s</style>%s<script>%s</script></div>' % (themes.css(TIA) + CSS + css, body,
+                                                                                script)
+
+
+def _block(path):
+    try:
+        blk, src, root, rel = view.block_of(path)
+        drawing = view.block_html(blk, src, rel, root)
+    except Exception as ex:                              # noqa: BLE001 - any error of this file: its text, with why
+        return _raw('cannot be drawn: %s' % view.why_unreadable(ex, path))
+    read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
+    return {'kind': 'block', 'title': view.heading(blk), 'html': fragment(drawing + read, css=view.DRAWING_CSS)}
+
+
+class _OneTable:
+    """A snapshot of one tag table, as plctags.compare reads one."""
+
+    def __init__(self, rel, text):
+        self.rel, self.text, self.skipped = rel, text, []
+
+    def tag_tables(self):
+        return [self.rel]
+
+    def read(self, rel):
+        return self.text
+
+
+def _tags(path, rel):
+    try:
+        with open(path, encoding='utf-8-sig') as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as ex:
+        return _raw('cannot be read: %s' % view.why_unreadable(ex, path))
+    side = _OneTable(rel, text)
+    diffs = plctags.compare(side, side)
+    if side.skipped or not diffs:
+        return _raw('cannot be drawn: %s' % (side.skipped[0][1] if side.skipped else 'no tag table'))
+    part = plctags.PlcTagPart(diffs, all_=True)
+    return {'kind': 'plcTags', 'title': '%s [%s]' % (part.items[0].title(), plctags.KIND_TEXT),
+            'html': fragment(part.sections_html())}
+
+
+def _is_hmi(rel):
+    return bool(sides.classify(rel)) or (rel.startswith(sides.GRAPHICS + '/') and rel.count('/') == 2)
+
+
+class _ViewSide(sides.FolderSide):
+    """hmi/ and project/graphics/ of a project for one document's view: the document and what it is drawn with
+    (DRAWN_WITH, the project graphics, the data files). Compared with itself only, so its ids are the paths: no file is
+    hashed."""
+
+    def __init__(self, root, rel):
+        super().__init__(root)
+        self.rel = rel
+
+    def files(self):
+        return {p: i for p, i in super().files().items() if p == self.rel or _drawn_with(p)}
+
+    def _id(self, full):
+        return full
+
+
+def _drawn_with(path):
+    c = sides.classify(path)
+    return ((c is not None and c[2] in DRAWN_WITH) or path.startswith(sides.GRAPHICS + '/')
+            or sides.is_hmi_list(path))
+
+
+def _hmi(root, rel, lang):
+    side = _ViewSide(root, rel)
+    try:
+        res = hmi.compare([(side, side)])[0]
+    except ValueError as ex:
+        return _raw(str(ex))
+    if any(path == rel for path, _ in res.skipped):
+        return _raw('cannot be drawn: %s' % next(why for path, why in res.skipped if path == rel))
+    part = hmi.HmiPart([replace(res, before='', after='')], all_=True)
+    only = [(it, i) for it, i in zip(part.items, part.index) if it.o['path']['after'] == rel]
+    if not only:
+        return _raw(NOT_DRAWN)
+    part.items, part.index = [only[0][0]], [only[0][1]]
+    it = part.items[0]
+    return {'kind': 'hmi', 'title': '%s %s' % (it.name, it.kind_text()),
+            'html': fragment(part.sections_html() + part.data_html(lang), JS + hmi.js(),
+                             hmi.css() + ONE_SIDE_CSS)}

@@ -311,7 +311,7 @@ class TheNames(unittest.TestCase):
     var(--vscode-...))."""
 
     def css(self):
-        return (page.CSS + page.RAIL_CSS + page.FOCUS_CSS + hmipart.css() + view.PAGE_CSS +
+        return (page.CSS + page.RAIL_CSS + page.FOCUS_CSS + hmipart.css() + view.PAGE_CSS + view.DRAWING_CSS +
                 page.render([], 'b', 'a'))
 
     def test_the_palette_reads(self):

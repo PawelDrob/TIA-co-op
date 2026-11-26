@@ -1,0 +1,88 @@
+"""commits: pages of the git log with the change reports and tool logs of each commit."""
+import datetime
+import os
+import subprocess
+import tempfile
+import unittest
+
+from TiaChangeReports.tests.test_change_reports import _git, _put
+from TiaVsCode.worker.tests.test_protocol import ask, worker
+
+LOCAL = datetime.datetime.now().astimezone().tzinfo
+
+
+def at(hour):
+    return datetime.datetime(2026, 1, 1, hour, 0, 0, tzinfo=LOCAL)
+
+
+class Log(unittest.TestCase):
+    """Three commits at 10:00, 12:00 and 14:00, this machine's time, by made-up people; tool logs at 9:00, 11:00, 13:00
+    and 13:30; a report of the second commit and one of the first to the third."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='tiavscode-history-')
+        self.addCleanup(tmp.cleanup)
+        self.repo = r = os.path.join(tmp.name, 'Plant')
+        os.makedirs(r)
+        _git(r, 'init', '-q')
+        self.shas = []
+        for n, hour in enumerate((10, 12, 14)):
+            _put(r, {'plc/a.txt': str(n)})
+            _git(r, 'add', '-A')
+            env = dict(os.environ, GIT_AUTHOR_DATE=at(hour).isoformat(), GIT_COMMITTER_DATE=at(hour).isoformat())
+            subprocess.run(['git', '-C', r, '-c', 'user.name=Ann Example', '-c', 'user.email=ann@example.invalid',
+                            '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'commit %d' % (n + 1)], check=True,
+                           env=env, capture_output=True)
+            self.shas.append(subprocess.run(['git', '-C', r, 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                                            check=True).stdout.strip())
+        _git(r, 'tag', 'v1', self.shas[0])
+        for hour, minute in ((9, 0), (11, 0), (13, 0), (13, 30)):
+            _put(r, {'logs/20260101_%02d%02d00_full_export.json' % (hour, minute): '{}'})
+        _put(r, {'logs/20260230_120000_list.json': '{}', 'logs/notes.json': '{}',
+                 'changes/reports/2026-01-01_%s.html' % self.shas[1][:7]: '',
+                 'changes/reports/2026-01-01_%s-%s.html' % (self.shas[0][:7], self.shas[2][:7]): '',
+                 'changes/reports/readme.txt': ''})
+        self.w = worker(self)
+
+    def page(self, **params):
+        got = ask(self.w, 'commits', {'repo': self.repo, **params})
+        self.assertIn('result', got, got)
+        return got['result']
+
+    def test_newest_first_with_what_git_says_of_each(self):
+        got = self.page()
+        self.assertFalse(got['more'])
+        self.assertEqual(['commit 3', 'commit 2', 'commit 1'], [c['subject'] for c in got['commits']])
+        newest = got['commits'][0]
+        self.assertEqual((self.shas[2], 'Ann Example', [self.shas[1]]),
+                         (newest['sha'], newest['author'], newest['parents']))
+        self.assertTrue(self.shas[2].startswith(newest['short']))
+        self.assertEqual(at(14), datetime.datetime.fromisoformat(newest['date']))
+        self.assertTrue(newest['refs'][0].startswith('HEAD -> '), newest['refs'])
+        self.assertEqual(['tag: v1'], got['commits'][2]['refs'])
+
+    def test_the_reports_and_logs_of_each_commit(self):
+        got = self.page()['commits']
+        self.assertEqual([1, 1, 0], [c['reports'] for c in got])
+        self.assertEqual(['2026-01-01_%s.html' % self.shas[1][:7]], got[1]['reportFiles'])
+        self.assertEqual([2, 1, 1], [c['logs'] for c in got])
+
+    def test_a_page_further_on(self):
+        got = self.page(skip=1, limit=1)
+        self.assertEqual((['commit 2'], True), ([c['subject'] for c in got['commits']], got['more']))
+        self.assertEqual(1, got['commits'][0]['logs'])          # its parent is on no page asked for
+        self.assertFalse(self.page(skip=2, limit=1)['more'])
+
+    def test_a_repo_with_no_commit(self):
+        empty = os.path.join(self.repo, 'empty')
+        os.makedirs(empty)
+        _git(empty, 'init', '-q')
+        got = ask(self.w, 'commits', {'repo': empty})
+        self.assertEqual({'commits': [], 'more': False}, got['result'])
+
+    def test_a_page_of_no_size(self):
+        self.assertEqual(-32000, ask(self.w, 'commits', {'repo': self.repo, 'limit': 0})['error']['code'])
+
+
+if __name__ == '__main__':
+    unittest.main()
