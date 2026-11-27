@@ -21,13 +21,13 @@ const EXTENSION = { extensionPath: THEMES, packageJSON: { contributes: { themes:
     { id: 'Paper', label: 'Paper', uiTheme: 'vs', path: './paper.json' },
 ] } } };
 
-function service(t: T, clone: () => string | undefined = () => CLONE, spawn?: Spawn) {
+function service(t: T, clone: () => string | undefined = () => CLONE, spawn?: Spawn, ms?: number) {
     stub.reset();
     stub.extensions = [EXTENSION];
     stub.config['workbench.colorTheme'] = 'Night';
     const storage = tempDir(t);
     const l = logs();
-    const s = new ThemeService({ fsPath: storage } as vscode.Uri, clone, l.log, spawn);
+    const s = new ThemeService({ fsPath: storage } as vscode.Uri, clone, l.log, spawn, ms);
     t.after(() => s.dispose());
     return { s, storage, ...l };
 }
@@ -260,21 +260,28 @@ test("the extension's theme file removed by another window before its read is wr
         assert.deepEqual(ownThemes(storage), [name]);
     });
 
-test('a read ended for a passing reason, killed by its time or ended otherwise than by a refusal, is read again at '
-    + 'the next css(); a theme the report refuses is kept', async (t) => {
-    const cases: [string, (r: FakeRun) => void, boolean][] = [
-        ['killed, as after its time', (r) => r.kill(), false],
-        ['ended with exit code 1', (r) => r.finish(1, '', 'Traceback (most recent call last): ...'), false],
-        ['refused', (r) => r.finish(2, '', 'night.json: no color theme'), true],
+test('a read ended for a passing reason, killed after its time or ended otherwise than by a refusal, is read again '
+    + 'at the next css(), its message a sentence for each; a theme the report refuses is kept', async (t) => {
+    const FOR_NOW = "TIA objects are drawn in TIA's colours for now: ";
+    const NEXT = ' The theme is read again when a TIA object is shown next.';
+    const cases: [string, (r: FakeRun) => void, boolean, string][] = [
+        ['past its time', () => undefined, false,
+            `${FOR_NOW}The theme's colours took more than 0.05 s to read.${NEXT}`],
+        ['ended with exit code 1', (r) => r.finish(1, '', 'Traceback (most recent call last):\n  ...\nMemoryError\n'),
+            false, `${FOR_NOW}Traceback (most recent call last):\n  ...\nMemoryError.${NEXT}`],
+        ['killed by another', (r) => r.kill(), false,
+            `${FOR_NOW}python -m TiaChangeReports.vscode_theme ended by SIGTERM.${NEXT}`],
+        ['refused', (r) => r.finish(2, '', 'night.json: no color theme'), true,
+            "TIA objects are drawn in TIA's colours: night.json: no color theme"],
     ];
-    for (const [how, end, refused] of cases) {
+    for (const [how, end, refused, says] of cases) {
         const { spawn, runs } = fakeRuns();
-        const { s } = service(t, () => CLONE, spawn);
+        const { s } = service(t, () => CLONE, spawn, 50);
         const first = s.css();
         end(runs[0]);
         assert.equal(await first, '', how);
-        assert.equal(stub.errors.length, 1, how);
-        assert.match(stub.errors[0], /^TIA objects are drawn in TIA's colours/, how);
+        assert.equal(runs[0].signalCode, ['past its time', 'killed by another'].includes(how) ? 'SIGTERM' : null, how);
+        assert.deepEqual(stub.errors, [says], how);
         const again = s.css();
         if (refused) {
             assert.equal(runs.length, 1, `${how}: kept`);

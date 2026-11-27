@@ -90,6 +90,24 @@ test("a request's time runs only while it is the oldest waiting: the time the wo
     assert.deepEqual(await Promise.all([a, b]), ['a', 'b']);
 });
 
+test("a request's time is run once: a request sent after it starts no second one, so that restart() stops it",
+    async (t) => {
+        const { c, workers } = client(t, { timeouts: { slow: 200 } });
+        const slow = c.request('slow');
+        await delay(20);
+        const other = c.request('other');           // its send runs the oldest's time again: it is set already
+        await delay(130);
+        c.restart();                                // at 150: the time stops, and runs afresh on the new worker
+        await delay(110);                           // at 260: past the first send's time, short of the second's
+        const w = workers[1];
+        assert.deepEqual(w.received.map((r) => r.method), ['slow', 'other']);
+        for (const r of w.received) {
+            w.reply(r.id, r.method);
+        }
+        assert.deepEqual(await Promise.all([slow, other]), ['slow', 'other']);
+        assert.equal(workers.length, 2);
+    });
+
 test('a request out of time is refused, and a new worker answers the others', async (t) => {
     const { c, workers, lines } = client(t, { timeouts: { hangs: 40, other: 1000 } });
     const a = c.request('hangs');
@@ -185,14 +203,14 @@ test('an answer between two ends starts the count again', async (t) => {
 
 test('another clone, after the client gave up: it tries again, its ends counted afresh; the same clone does not',
     async (t) => {
-        const f = fakeSpawn();
+        const f = fakeSpawn((w, r) => r.method === 'z' && w.reply(r.id, 'Z'));
         let clone = fakeClone(t);
-        let ending = true;
+        let ending = Infinity;                    // so many workers end as they start
         const c = new WorkerClient({
             clone: () => clone, log: () => undefined, backoff: [5, 5],
             spawn: (...a) => {
                 const p = f.spawn(...a);
-                setImmediate(() => ending && (p as unknown as FakeWorker).end(1, null));
+                setImmediate(() => ending-- > 0 && (p as unknown as FakeWorker).end(1, null));
                 return p;
             },
         });
@@ -203,14 +221,12 @@ test('another clone, after the client gave up: it tries again, its ends counted 
         c.cloneChanged();
         assert.ok(await c.request('y').catch((x) => x) instanceof WorkerGaveUp, 'the same clone: still given up');
         clone = fakeClone(t);
-        ending = false;
+        ending = 1;                               // on the new clone the first worker ends too, the next answers
         c.cloneChanged();
-        const y = c.request('y');
-        const w = f.workers.at(-1)!;
-        await delay(5);
-        assert.equal(w.options.cwd, clone);
-        w.reply(w.received[0].id, 'Y');
-        assert.equal(await y, 'Y');
+        assert.ok(await c.request('y').catch((x) => x) instanceof WorkerStopped, 'tried again');
+        await delay(30);                          // the backoff, 5 ms: the end counted as the first in a row
+        assert.equal(await c.request('z'), 'Z');
+        assert.equal(f.workers.at(-1)!.options.cwd, clone);
     });
 
 test('another clone, in a backoff: a new worker on it at once, the ends counted afresh', async (t) => {

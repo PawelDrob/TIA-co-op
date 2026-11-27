@@ -122,7 +122,11 @@ test("the real worker ended unasked: a new one answers, without the old one's ma
     const old = workerProcesses(cacheDir);
     assert.equal(old.length, 2, 'the launcher and its interpreter');
     process.kill(pid);                            // the launcher: its interpreter ends with it
-    await delay(100);
+    // until Node tells its end: a request before would go to the old worker's stdin, and be refused as it ends
+    for (const until = Date.now() + 5_000; c.running && Date.now() < until;) {
+        await delay(5);
+    }
+    assert.equal(c.running, false, 'the end told within 5 s, the next worker not yet started');
     const e = await c.diffObject(manifest.manifest, manifest.objects[0].id).catch((x) => x);
     assert.ok(e instanceof WorkerError && e.code === UNKNOWN_MANIFEST, String(e));
     assert.notEqual(c.pid, pid);

@@ -42,7 +42,8 @@ test('the page: the policy, the title, the theme block in the head, the fragment
         assert.ok(scripts.every((s) => s.includes('nonce="N2"')));
     });
 
-// The page's script on a stand-in of its document: what it reads and sets
+// The page's script on a stand-in of its document: what it reads and sets. The fragment's --page is page, or the
+// one the theme's block sets once a message laid it
 function runShell(page: string) {
     const html = shellHtml({ cspSource: SOURCE, nonce: 'N', title: 't', themeCss: '', body: '' });
     const script = html.match(/<script nonce="N">([\s\S]*?)<\/script><\/body>/)![1];
@@ -61,7 +62,8 @@ function runShell(page: string) {
             querySelector: (sel: string) => (sel === '.ldiff' && page ? {} : null),
             documentElement: root, body,
         },
-        getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--page' ? ` ${page} ` : '') }),
+        getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--page'
+            ? ` ${/--page:([^;}]*)/.exec(style.textContent)?.[1] ?? page} ` : '') }),
     };
     vm.runInNewContext(script, sandbox);
     return { style, root, body, window, api, posted, send: (data: unknown) => onMessage({ data }) };
@@ -77,6 +79,8 @@ test("a theme message lays the new block over the page, and the page around the 
     assert.equal(s.root.style.background, 'rgba(30,30,30,1)');
     s.send(themeMessage('@media screen{.ldiff{--page:rgba(9,9,9,1);}}'));
     assert.equal(s.style.textContent, '@media screen{.ldiff{--page:rgba(9,9,9,1);}}');
+    assert.equal(s.body.style.background, 'rgba(9,9,9,1)');
+    assert.equal(s.root.style.background, 'rgba(9,9,9,1)');
     s.send({ type: 'other', css: 'x' });
     s.send({ type: THEME_MESSAGE, css: 7 });
     assert.equal(s.style.textContent, '@media screen{.ldiff{--page:rgba(9,9,9,1);}}', 'other messages change nothing');

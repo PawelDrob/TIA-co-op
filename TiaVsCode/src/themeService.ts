@@ -34,7 +34,7 @@ import * as vscode from 'vscode';
 import { interpreter, SetupError, type Spawn } from './python';
 import {
     customColors, drawnAsIs, includingTheme, installedThemes, PREFERRED_SETTINGS, runningTheme, themeBlock, ThemeError,
-    themeSettings, userTheme, type InstalledTheme, type ThemeChoice,
+    THEME_TIMEOUT, themeSettings, userTheme, type InstalledTheme, type ThemeChoice,
 } from './theme';
 import type { Log } from './workerClient';
 
@@ -62,7 +62,7 @@ export class ThemeService implements vscode.Disposable {
     private readonly subscriptions: vscode.Disposable[];
 
     constructor(private readonly storage: vscode.Uri, private readonly clone: () => string | undefined,
-        private readonly log: Log, private readonly spawn: Spawn = nodeSpawn) {
+        private readonly log: Log, private readonly spawn: Spawn = nodeSpawn, private readonly ms = THEME_TIMEOUT) {
         this.subscriptions = [
             this.changed,
             vscode.window.onDidChangeActiveColorTheme(() => this.refresh()),
@@ -108,12 +108,13 @@ export class ThemeService implements vscode.Disposable {
             if (spec !== 'tia') {
                 const clone = this.clone();
                 const python = interpreter(clone);
-                const block = await themeBlock(python, clone!, spec, process.env, this.spawn).catch((e: unknown) => {
+                const run = (file: string) => themeBlock(python, clone!, file, process.env, this.spawn, this.ms);
+                const block = await run(spec).catch((e: unknown) => {
                     if (text === undefined || fs.existsSync(spec)) {
                         throw e;
                     }
                     // removed by another window, as no window read it for a day, before the report read it
-                    return themeBlock(python, clone!, this.ownTheme(text), process.env, this.spawn);
+                    return run(this.ownTheme(text));
                 });
                 if (block.warning) {
                     this.log('warn', block.warning);
@@ -127,8 +128,10 @@ export class ThemeService implements vscode.Disposable {
             again = !refused;
             if (!(e instanceof SetupError) && !this.shownErrors.has(message)) {
                 this.shownErrors.add(message);
+                // the reason as a sentence: a spawn's error, an end and the report's stderr end with no stop
+                const said = /[.!?]$/.test(message) ? message : `${message}.`;
                 void vscode.window.showErrorMessage(refused ? `TIA objects are drawn in TIA's colours: ${message}`
-                    : `TIA objects are drawn in TIA's colours for now: ${message} The theme is read again when a TIA `
+                    : `TIA objects are drawn in TIA's colours for now: ${said} The theme is read again when a TIA `
                     + 'object is shown next.');
             }
         }

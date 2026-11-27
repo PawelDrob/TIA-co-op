@@ -290,16 +290,18 @@ test('a theme the report refuses is a ThemeError with its words; tia is a block 
 
 test('a run that ends otherwise than by a refusal is a ThemeError not refused, which may pass', async () => {
     const ends: [string, (r: FakeRun) => void, RegExp][] = [
+        ['past its time', () => undefined, /^The theme's colours took more than 0\.03 s to read\.$/],
         ['another exit code', (r) => r.finish(1, '', 'Traceback (most recent call last): ...'), /^Traceback/],
-        ['killed', (r) => r.kill(), /ended by SIGTERM/],
+        ['killed by another', (r) => r.kill(), /ended by SIGTERM/],
         ['not started', (r) => r.emit('error', new Error('spawn UNKNOWN')), /could not be read: spawn UNKNOWN/],
     ];
     for (const [how, end, says] of ends) {
         const { spawn, runs } = fakeRuns();
-        const block = themeBlock(PYTHON, CLONE, 'tia', process.env, spawn);
+        const block = themeBlock(PYTHON, CLONE, 'tia', process.env, spawn, 30);
         end(runs[0]);
         const e = await block.catch((x) => x);
         assert.ok(e instanceof ThemeError, `${how}: ${e}`);
+        assert.equal(runs[0].signalCode, ['past its time', 'killed by another'].includes(how) ? 'SIGTERM' : null, how);
         assert.equal(e.refused, false, how);
         assert.match(e.message, says, how);
     }
