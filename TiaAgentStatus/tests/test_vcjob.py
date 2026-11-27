@@ -189,8 +189,12 @@ class Jobs(unittest.TestCase):
                     self.bridge = None
                     r = self.run_job(job)
                     self.assertEqual(r['outcome'], 'refused')
-                    self.assertEqual(r['text'], 'Not run: the repo has no commit yet, and connecting to TIA would make its '
-                                                'first, of every file there. Make a first commit yourself, then run the job again.')
+                    self.assertEqual(r['text'], {
+                        'no commit': 'Not run: the repo zzLine has no commit yet. Connecting to TIA would commit every '
+                                     'file in it. Make a first commit in it, then run the job again.',
+                        'no .git': 'Not run: zzLine is not a git repo of its own. Connecting to TIA would make it one and '
+                                   'commit every file in it. Run git init in it and make a first commit, then run the job '
+                                   'again.'}[git_dir])
                     self.assertEqual(self.bridge, None)
                     self.assertEqual(sorted(os.listdir(repo)), (['.git'] if git_dir == 'no commit' else []) + ['docs', 'tiabridge.json'])
                     self.assertEqual(os.listdir(os.path.join(repo, 'docs')), ['notes.md'])

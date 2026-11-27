@@ -623,8 +623,11 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
         if bridge_on(root, repo, None, procs, None):
             raise Stop('refused', BRIDGE_ON_IT)
         if not job.clean and not has_commit(repo):
-            raise Stop('refused', 'Not run: the repo has no commit yet, and connecting to TIA would make its first, of every '
-                                  f'file there. Make a first commit yourself, then {job.again}.')
+            if os.path.exists(os.path.join(repo, '.git')):
+                raise Stop('refused', f'Not run: the repo {folder} has no commit yet. Connecting to TIA would commit every '
+                                      f'file in it. Make a first commit in it, then {job.again}.')
+            raise Stop('refused', f'Not run: {folder} is not a git repo of its own. Connecting to TIA would make it one and '
+                                  f'commit every file in it. Run git init in it and make a first commit, then {job.again}.')
         dirty = uncommitted(repo)
         if dirty and job.clean:
             raise Stop('refused', f"Not run: the repo has files not committed: {named(dirty)}. "
