@@ -1,10 +1,10 @@
 ---
 type: Guide
 title: TIA agent status
-description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
+description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, how the dashboard's button makes a change report without an agent, and how a version-control job shows.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T19:32:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T22:49:07-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -74,31 +74,33 @@ The next report, yours or an agent's, starts from that commit.
   attach of a program TIA asks whether to allow access: answer it in TIA.
 - **When it ends** the line says how, with the time: the commit, or TIA's own words when it failed. If the export did not
   reach every object, nothing is committed and the repo is as it was: a change no export reached would read as no change.
-  The same when the export or the commit fails: a file you save in the repo meanwhile goes back too.
+  The same when the export or the commit fails.
   If TIA holds what the last commit holds, there is nothing to report, unless the connect added a line to the repo's
   `.gitignore`: the run then commits that line, with the logs the connect took out of git, and makes the report of that
   commit.
 - **It waits, and says why,** while a bridge is connected to that TIA or that repo, or another program is attached to that
   TIA (two programs on one TIA have hung it), while another report run or a version-control job goes on, and
   while the repo has files not committed (the report would hold them). An agent's bridge in turn does not connect to that
-  TIA or repo while the run goes on. A file of the repo you save, make or remove while the run connects, as while TIA
-  asks whether to allow access, stays as you left it: the run stops before the export and names it, or, when the connect
-  fails or is refused, names it in its last line. The exceptions are files the connect writes itself. It writes
-  `tiabridge.json` anew, so what you do to it while TIA asks goes back. It writes `docs\project.md`, `index.md` and
-  `log.md` as stubs where they are missing: one of them you remove without staging the removal comes back when its stub
-  reads as the last commit has it, and one you write as that stub, in a text the last commit does not have, is removed.
-  A connect that is refused, or fails before TIA allows access, as when you answer No, writes no doc, so a doc you
-  remove stays removed. Of a doc it removes, the run says so when the last commit has that file, and says nothing when
-  it does not. Two cases it gets wrong, both where the last commit when the run started has the doc as the connect's
-  stub. An `index.md` a pull or checkout removes while the run connects comes back as that stub, and the run says it
-  leaves it as it is. A doc whose removal you staged, and which you wrote back as that commit has it while the run
-  connects, is removed as the connect's stub, its text still in that commit, and the run says it removed it.
-- **A version-control job** on the project, which a program such as the VS Code extension starts, shows on its part by
-  name and by the name of who runs it, as that program gives it, while it runs: `VS Code runs the job archive`, and
-  `Job of VS Code:` on the bridge's line. A program that gives no name shows as `vc-job`. The line under the button still
-  says how the last report run ended.
+  TIA or repo while the run goes on.
+- **While it connects,** TIA may be asking whether to allow access. A file you save, make or remove in the repo then is
+  left as you left it. If the report would hold it, the run stops before the export and names it. When the connect fails
+  or is refused, the line under the button names it. The exceptions are rare, and all of them are files the connect
+  writes itself, such as `tiabridge.json`: [the internals](../dev/tools/tia-agent-status.md#report-run) have them.
+- **While it exports,** leave the repo alone: the run commits the repo as it finds it, or, when the export or the commit
+  fails, puts it back as it was.
 - The run goes on when you close the dashboard, and the page shows it again when you open it. Its record and the bridge's
   output are in `<projects root>\_bridge\report-runs\`.
+
+## Version-control jobs
+
+A program such as the VS Code extension can run version-control jobs on your open TIA, without an agent: an export of the
+project or of some objects, an export with its commit and change report, or an archive. How to start one by hand is in
+[the README](../../TiaAgentStatus/README.md#how-to-use).
+
+While one of them runs, the project's part on the dashboard shows who runs which job in place of the button, with the name the
+program gives itself: for example `VS Code runs the job archive`. Once the job has connected, the line of its bridge
+starts with `Job of VS Code:`. A program that gives no name shows as `vc-job`. When the job ends, the button is back, and
+the line under it still says how the last report run ended.
 
 ## What the status line and the watcher show
 

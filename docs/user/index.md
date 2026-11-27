@@ -1,6 +1,6 @@
 # Guides
 
-* [TIA agent status](tia-agent-status.md) - What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
+* [TIA agent status](tia-agent-status.md) - What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, how the dashboard's button makes a change report without an agent, and how a version-control job shows.
 
 # How-Tos
 
