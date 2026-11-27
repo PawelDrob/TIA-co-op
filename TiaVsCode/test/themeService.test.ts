@@ -259,139 +259,214 @@ test("the extension's theme file removed by another window before its read is wr
         assert.deepEqual(ownThemes(storage), [name]);
     });
 
-// A webview host as Shells sees one: the html set, the messages posted, whether a message is delivered; load() is
-// VS Code making the page again from its html, whose script then says so. Disposed, it tells it once, and its webview
-// throws on html set or a message posted, as VS Code's does
-function host(delivered = true) {
+// A webview host as VS Code's extension host makes one, a WebviewPanel or a WebviewView, as read from its bundle
+// (extensionHostProcess.js: the classes of the panel, of the view and of their webview), before and after dispose:
+//
+//   member                       panel                            view
+//   webview                      the webview; then throws         the webview, after dispose too
+//   visible                      whether shown; then throws       whether shown; then as it was
+//   webview.html, get and set    the html; then throws ("Webview is disposed"), of both
+//   webview.postMessage          true, or false while hidden and not kept; then false, of both
+//   webview.cspSource            the source, after dispose too, of both
+//   onDidDispose and             take a listener; then none, as their emitters are disposed, of both
+//   webview.onDidReceiveMessage
+//
+// dispose() fires onDidDispose while the webview still takes its html, then disposes the webview and the emitters; a
+// second dispose does nothing. hide() and reveal() are the user hiding the host and showing it again: a page not kept
+// (no retainContextWhenHidden) drops messages while hidden, and VS Code makes it again from its html when it is shown.
+// load() is VS Code making the page from its html, whose script then says so. page and posted read the html set and
+// every message posted, delivered or not, after dispose too.
+type Kind = 'panel' | 'view';
+const KINDS: Kind[] = ['panel', 'view'];
+
+function host(kind: Kind) {
     const disposed = new EventEmitter<void>();
     const received = new EventEmitter<unknown>();
     const posted: unknown[] = [];
-    let html = '', gone = false;
-    const alive = () => {
+    let page = '', visible = true, hostGone = false, webviewGone = false;
+    const notGone = (gone: boolean) => {
         if (gone) {
             throw new Error('Webview is disposed');
         }
     };
     const webview = {
         get html() {
-            return html;
+            notGone(webviewGone);
+            return page;
         },
         set html(v: string) {
-            alive();
-            html = v;
+            notGone(webviewGone);
+            page = v;
         },
-        cspSource: 'vscode-resource:', posted, onDidReceiveMessage: received.event,
+        cspSource: 'vscode-resource:', onDidReceiveMessage: received.event,
         postMessage: async (m: unknown) => {
-            alive();
             posted.push(m);
-            return h.delivered;
+            return !webviewGone && visible;
         },
     };
+    const load = () => received.fire({ type: THEME_LOADED });
     const h = {
-        webview, onDidDispose: disposed.event, delivered,
+        get webview() {
+            notGone(kind === 'panel' && hostGone);
+            return webview;
+        },
+        get visible() {
+            notGone(kind === 'panel' && hostGone);
+            return visible;
+        },
+        onDidDispose: disposed.event, posted, load,
+        get page() {
+            return page;
+        },
+        hide: () => {
+            visible = hostGone ? visible : false;
+        },
+        reveal: () => {
+            if (!hostGone) {
+                visible = true;
+                if (page) {
+                    load();
+                }
+            }
+        },
         dispose: () => {
-            gone = true;
+            if (hostGone) {
+                return;
+            }
+            hostGone = true;
             disposed.fire();
+            webviewGone = true;
+            received.dispose();
             disposed.dispose();
         },
-        load: () => received.fire({ type: THEME_LOADED }),
     };
     return h as typeof h & ShellHost;
 }
 
-test('a page is in the theme it is shown in, and follows the next by a message', async (t) => {
-    const { s } = service(t);
-    const shells = new Shells(s);
-    t.after(() => shells.dispose());
-    const h = host();
-    await shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
-    const night = await s.css();
-    assert.ok(h.webview.html.includes(`<style id="tia-theme">${night}</style>`));
-    const html = h.webview.html;
-    const next = changed(s);
-    stub.setTheme('Paper', LIGHT);
-    const paper = await next;
-    await delay(10);
-    assert.deepEqual(h.webview.posted, [{ type: THEME_MESSAGE, css: paper }]);
-    assert.equal(h.webview.html, html, 'the page stays where it stands');
-});
-
-test('a page that drops the message gets its html again in the new theme; a page disposed gets nothing', async (t) => {
-    const { s } = service(t);
-    const shells = new Shells(s);
-    t.after(() => shells.dispose());
-    const hidden = host(false), gone = host();
-    await shells.show(hidden, 'A', '<div class="ldiff">a</div>');
-    await shells.show(gone, 'B', '<div class="ldiff">b</div>');
-    gone.dispose();
-    const next = changed(s);
-    stub.setTheme('Paper', LIGHT);
-    const paper = await next;
-    await delay(10);
-    assert.ok(hidden.webview.html.includes(`<style id="tia-theme">${paper}</style>`));
-    assert.ok(hidden.webview.html.includes('<div class="ldiff">a</div>'));
-    assert.deepEqual(gone.webview.posted, []);
-});
-
-test('a page that took the theme by message, made again from its html, gets the theme again; a page as new gets none',
-    async (t) => {
-        const { s } = service(t);
-        const shells = new Shells(s);
-        t.after(() => shells.dispose());
-        const h = host();
-        await shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
-        h.load();
-        await delay(10);
-        assert.deepEqual(h.webview.posted, [], 'its html is in the theme');
-        const html = h.webview.html;
-        const next = changed(s);
-        stub.setTheme('Paper', LIGHT);
-        const paper = await next;
-        await delay(10);
-        assert.equal(h.webview.html, html, 'the page stays where it stands');
-        h.load();                           // hidden, not kept, and shown again: its html holds the old theme
-        await delay(10);
-        assert.deepEqual(h.webview.posted, [{ type: THEME_MESSAGE, css: paper }, { type: THEME_MESSAGE, css: paper }]);
-    });
-
-test('a page disposed while it is shown, before the theme is read, is forgotten: no html, no message', async (t) => {
-    const { s } = service(t);
-    const shells = new Shells(s);
-    t.after(() => shells.dispose());
+// The promises that failed with no one to hear it while a test ran
+function unheard(t: T): unknown[] {
     const failed: unknown[] = [];
     const onFailed = (e: unknown) => failed.push(e);
     process.on('unhandledRejection', onFailed);
     t.after(() => process.off('unhandledRejection', onFailed));
-    const h = host(false);
-    const shown = shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
-    h.dispose();                            // closed while the theme is read
-    await shown;
-    const next = changed(s);
-    stub.setTheme('Paper', LIGHT);
-    await next;
-    await delay(10);
-    assert.equal(h.webview.html, '');
-    assert.deepEqual(h.webview.posted, []);
-    assert.deepEqual(failed, []);
-});
+    return failed;
+}
 
-test('of two shows of a page, the later one stays though the earlier one reads its theme longer', async (t) => {
-    stub.reset();
-    const reads: ((css: string) => void)[] = [];
-    const changes = new EventEmitter<string>();
-    const themes = {
-        latest: '', onDidChange: changes.event,
-        css: () => new Promise<string>((resolve) => reads.push(resolve)),
-    } as unknown as ThemeService;
+function shellsOf(t: T, themes: ThemeService): Shells {
     const shells = new Shells(themes);
     t.after(() => shells.dispose());
-    const h = host();
-    const notice = shells.show(h, 'FB_Pump', '<p>Drawing</p>');
-    const fragment = shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
-    reads[1]('');
-    await fragment;
-    reads[0]('');
-    await notice;
-    assert.ok(h.webview.html.includes('<div class="ldiff">x</div>'));
-    assert.ok(!h.webview.html.includes('<p>Drawing</p>'));
-});
+    return shells;
+}
+
+for (const kind of KINDS) {
+    test(`${kind}: a page is in the theme it is shown in, and follows the next by a message`, async (t) => {
+        const { s } = service(t);
+        const shells = shellsOf(t, s);
+        const h = host(kind);
+        await shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+        const night = await s.css();
+        assert.ok(h.page.includes(`<style id="tia-theme">${night}</style>`));
+        const html = h.page;
+        const next = changed(s);
+        stub.setTheme('Paper', LIGHT);
+        const paper = await next;
+        await delay(10);
+        assert.deepEqual(h.posted, [{ type: THEME_MESSAGE, css: paper }]);
+        assert.equal(h.page, html, 'the page stays where it stands');
+    });
+
+    test(`${kind}: a page that drops the message gets its html again in the new theme; a page disposed gets nothing`,
+        async (t) => {
+            const { s } = service(t);
+            const shells = shellsOf(t, s);
+            const hidden = host(kind), gone = host(kind);
+            await shells.show(hidden, 'A', '<div class="ldiff">a</div>');
+            await shells.show(gone, 'B', '<div class="ldiff">b</div>');
+            hidden.hide();
+            gone.dispose();
+            const next = changed(s);
+            stub.setTheme('Paper', LIGHT);
+            const paper = await next;
+            await delay(10);
+            assert.ok(hidden.page.includes(`<style id="tia-theme">${paper}</style>`));
+            assert.ok(hidden.page.includes('<div class="ldiff">a</div>'));
+            assert.deepEqual(gone.posted, []);
+        });
+
+    test(`${kind}: a page that took the theme by message, made again from its html, gets the theme again; `
+        + 'a page as new gets none', async (t) => {
+        const { s } = service(t);
+        const shells = shellsOf(t, s);
+        const h = host(kind);
+        await shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+        h.load();
+        await delay(10);
+        assert.deepEqual(h.posted, [], 'its html is in the theme');
+        const html = h.page;
+        const next = changed(s);
+        stub.setTheme('Paper', LIGHT);
+        const paper = await next;
+        await delay(10);
+        assert.equal(h.page, html, 'the page stays where it stands');
+        h.hide();
+        h.reveal();                         // made again from its html, which holds the old theme
+        await delay(10);
+        assert.deepEqual(h.posted, [{ type: THEME_MESSAGE, css: paper }, { type: THEME_MESSAGE, css: paper }]);
+    });
+
+    test(`${kind}: a page disposed while it is shown, before the theme is read, is forgotten: no html, no message`,
+        async (t) => {
+            const { s } = service(t);
+            const shells = shellsOf(t, s);
+            const failed = unheard(t);
+            const h = host(kind);
+            h.hide();                       // a message it drops would have its html written
+            const shown = shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+            h.dispose();                    // closed while the theme is read
+            await shown;
+            const next = changed(s);
+            stub.setTheme('Paper', LIGHT);
+            await next;
+            await delay(10);
+            assert.equal(h.page, '');
+            assert.deepEqual(h.posted, []);
+            assert.deepEqual(failed, []);
+        });
+
+    test(`${kind}: a page disposed before it is shown is forgotten: no html, no message, nothing thrown`, async (t) => {
+        const { s } = service(t);
+        const shells = shellsOf(t, s);
+        const failed = unheard(t);
+        const h = host(kind);
+        h.dispose();                        // closed while its provider waited for the fragment
+        await shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+        const next = changed(s);
+        stub.setTheme('Paper', LIGHT);
+        await next;
+        await delay(10);
+        assert.equal(h.page, '');
+        assert.deepEqual(h.posted, []);
+        assert.deepEqual(failed, []);
+    });
+
+    test(`${kind}: of two shows of a page, the later one stays though the earlier one reads its theme longer`,
+        async (t) => {
+            stub.reset();
+            const reads: ((css: string) => void)[] = [];
+            const changes = new EventEmitter<string>();
+            const themes = {
+                latest: '', onDidChange: changes.event,
+                css: () => new Promise<string>((resolve) => reads.push(resolve)),
+            } as unknown as ThemeService;
+            const shells = shellsOf(t, themes);
+            const h = host(kind);
+            const notice = shells.show(h, 'FB_Pump', '<p>Drawing</p>');
+            const fragment = shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+            reads[1]('');
+            await fragment;
+            reads[0]('');
+            await notice;
+            assert.ok(h.page.includes('<div class="ldiff">x</div>'));
+            assert.ok(!h.page.includes('<p>Drawing</p>'));
+        });
+}

@@ -2,19 +2,23 @@
 // (scripts/build.mjs --tests) takes it for the module vscode. stub holds what the tests set and what was said.
 type Listener<T> = (v: T) => void;
 
+// Disposed, it takes no listener and fires to none, as VS Code's does (its event gives Disposable.None)
 export class EventEmitter<T> {
-    private listeners: Listener<T>[] = [];
+    private listeners: Listener<T>[] | undefined = [];
     event = (l: Listener<T>) => {
+        if (!this.listeners) {
+            return { dispose: () => undefined };
+        }
         this.listeners.push(l);
-        return { dispose: () => { this.listeners = this.listeners.filter((x) => x !== l); } };
+        return { dispose: () => { this.listeners = this.listeners?.filter((x) => x !== l); } };
     };
     fire(v: T): void {
-        for (const l of [...this.listeners]) {
+        for (const l of [...this.listeners ?? []]) {
             l(v);
         }
     }
     dispose(): void {
-        this.listeners = [];
+        this.listeners = undefined;
     }
 }
 

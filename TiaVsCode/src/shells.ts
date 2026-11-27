@@ -3,8 +3,8 @@
 //   Shells.options        the webview options a shell needs: scripts on, no local files
 //   show(host, title, body) the page of that fragment or notice in the host's webview, in the theme's colours; the host
 //                         (a WebviewPanel or WebviewView) is followed until it is disposed, from before the theme is
-//                         read: one disposed meanwhile gets nothing. Of two shows of a host, the later one is
-//                         written, though the earlier one's theme is read later
+//                         read: one disposed meanwhile or before gets nothing. Of two shows of a host, the later one
+//                         is written, though the earlier one's theme is read later
 //
 // When the theme's block changes, each page gets it as a message, which keeps where the page stands. A webview that
 // is hidden and not kept drops messages, and VS Code makes it again from its html when shown: such a page gets its
@@ -50,20 +50,9 @@ export class Shells implements vscode.Disposable {
     }
 
     async show(host: ShellHost, title: string, body: string): Promise<void> {
-        let f = this.followed.get(host);
+        const f = this.followed.get(host) ?? this.follow(host);
         if (!f) {
-            f = {
-                subscriptions: [
-                    host.onDidDispose(() => this.forget(host)),
-                    host.webview.onDidReceiveMessage((m: unknown) => {
-                        if ((m as { type?: unknown } | undefined)?.type === THEME_LOADED) {
-                            this.made(host);
-                        }
-                    }),
-                ],
-                shows: 0,
-            };
-            this.followed.set(host, f);
+            return;                     // a panel disposed before
         }
         const show = ++f.shows;
         await this.themes.css();
@@ -82,12 +71,37 @@ export class Shells implements vscode.Disposable {
         }
     }
 
-    // The theme's block as last read, at the moment the html is set: a change after it comes as a message
+    // A host disposed before it is followed tells it no more: VS Code's emitters, disposed, take no listener. A
+    // panel's webview then throws, so nothing is kept of it; a view's is there, and its html throws at write.
+    private follow(host: ShellHost): Followed | undefined {
+        const subscriptions = [host.onDidDispose(() => this.forget(host))];
+        try {
+            subscriptions.push(host.webview.onDidReceiveMessage((m: unknown) => {
+                if ((m as { type?: unknown } | undefined)?.type === THEME_LOADED) {
+                    this.made(host);
+                }
+            }));
+        } catch {
+            subscriptions[0].dispose();
+            return undefined;
+        }
+        const f: Followed = { subscriptions, shows: 0 };
+        this.followed.set(host, f);
+        return f;
+    }
+
+    // The theme's block as last read, at the moment the html is set: a change after it comes as a message. A host
+    // whose html cannot be set is disposed, the one case VS Code throws there for, and is forgotten.
     private write(host: ShellHost, s: Shown): void {
         s.written = this.themes.latest;
-        host.webview.html = shellHtml({
-            cspSource: host.webview.cspSource, nonce: newNonce(), title: s.title, themeCss: s.written, body: s.body,
-        });
+        try {
+            host.webview.html = shellHtml({
+                cspSource: host.webview.cspSource, nonce: newNonce(), title: s.title, themeCss: s.written,
+                body: s.body,
+            });
+        } catch {
+            this.forget(host);
+        }
     }
 
     // The page is made from its html: when the theme changed since, it gets the block by message
