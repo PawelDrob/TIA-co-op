@@ -28,7 +28,7 @@ From the state files of [TiaBridge](../TiaBridge/README.md):
 
 - Write the state files, or start or stop an HMI preview.
 - Touch TIA, except through that button's report run and the version-control jobs. They save nothing and change nothing
-  in the project, and wait while a bridge or another program is connected to that TIA.
+  in the project. Neither starts while a bridge or another program is connected to that TIA: it says why instead.
 - Answer other machines: `127.0.0.1` or `localhost` only, as it has no login; a proxy such as `tailscale serve` gets 403.
   Anyone on this machine can read it.
 - See a message box of a TIA with a window as such: only as no CPU, after `--quiet-minutes`.
