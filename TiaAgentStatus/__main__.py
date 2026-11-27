@@ -62,7 +62,8 @@ def positive_seconds(text):
 
 
 VC_JOBS = {      # what each job does, as vc-job --help lists them
-    'full-export': 'full_export into the working tree, which may hold files not committed; commits nothing',
+    'full-export': 'full_export into the working tree, which may hold files not committed; commits nothing but '
+                   "connect's first commit in a repo without one",
     'snapshot-report': "the report run's export, commit and change report, in a repo with every file committed",
     'selective-export': 'export of objects of one kind by name, of one device or library, into the working tree',
     'archive': 'an archive of the project (.zap20) in archives\\ of the repo',
