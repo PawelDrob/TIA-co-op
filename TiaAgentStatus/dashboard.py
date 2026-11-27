@@ -766,14 +766,15 @@ def row_html(p, now):
 
 def program_of(s, runs):
     """Whose a bridge is when a program of this repo started it, '' for an agent's: the dashboard's report run, or a job
-    by who runs it, as the record whose bridge it is says (reportrun.caller_of)."""
+    by who runs it, as the record whose bridge it is says (reportrun.caller_of). Before the record names its bridge, the
+    name the job gave its bridge in initialize (clientName), which is the same caller."""
     client = s.get('client')
     if client == reportrun.CLIENT:
         return 'Report run'
     if client != reportrun.VC_CLIENT:
         return ''
     record = next((r for r in runs.values() if r.get('bridge') == s.get('pid') and st.same_path(r.get('repo'), s.get('repo'))), None)
-    return f'Job of {reportrun.caller_of(record)}'
+    return f'Job of {reportrun.caller_of(record if record else {"caller": s.get("clientName")})}'
 
 
 def label(p, i):

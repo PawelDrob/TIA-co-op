@@ -1,7 +1,9 @@
-# State.ps1 - the state file of this bridge process for observers (TiaAgentStatus: Claude Code status line, herdr
-# watcher): <projectsRoot>\_bridge\sessions\<bridge pid>.json, written at the start and end of every tool call and on
-# progress events (Write-BridgeProgress), removed when the bridge ends. Shape after the core's running\<pid>.json:
-# v, pid, client, session, project, operation. The bridge cannot write during one blocking
+# State.ps1 - the state file of this bridge process for observers (TiaAgentStatus: the TIA dashboard, the status line, the
+# watcher; the VS Code extension through its worker): <projectsRoot>\_bridge\sessions\<bridge pid>.json, written at the
+# start, after the client's initialize, at the start and end of every tool call and on progress events
+# (Write-BridgeProgress), removed when the bridge ends. Shape after the core's running\<pid>.json: v, pid, client,
+# clientName, session, project, operation. clientName is the name the client gave in initialize (clientInfo.name), null
+# before; claude, session and herdr are optional: a reader does without them. The bridge cannot write during one blocking
 # Openness call, so a reader computes elapsed time, memory and CPU itself from operation.since and tia.pid.
 # A file whose pid is dead (or whose pid started after `started`: reused) is an orphan: readers skip it, the next
 # bridge start deletes it. Best effort: a failed write goes to stderr and never fails a tool call.
@@ -14,8 +16,9 @@ function Get-BridgeStateDir([string]$ProjectsRoot) { Join-Path $ProjectsRoot '_b
 
 function Get-BridgeStateTime { (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffzzz') }
 
-# The Claude Code process this bridge belongs to: CLAUDE_PID when Claude passes it, else the nearest ancestor named
-# claude or node (a bridge Claude starts is its child), else the parent.
+# The process of the client that started this bridge, the state file's claude (named after the first client, kept for
+# readers of v 1): CLAUDE_PID when Claude Code passes it, else the nearest ancestor named claude or node, else the
+# parent, which is the client's process for a client that starts the bridge itself.
 function Get-BridgeClaudeProcess {
     if ($env:CLAUDE_PID -match '^\d+$') { return @{ pid = [int]$env:CLAUDE_PID; from = 'env' } }
     $id = $PID; $parent = 0
@@ -45,8 +48,9 @@ function Remove-OrphanBridgeStates([string]$Dir) {
     }
 }
 
-# The other bridges with a TIA among Ids (with no Ids, with any TIA), from their state files: pid, tia, project, session. A file that cannot be read, or whose
-# bridge is gone or whose pid was taken again, says nothing.
+# The other bridges with a TIA among Ids (with no Ids, with any TIA), from their state files: pid, tia, project, session,
+# clientName (null in a file without it). A file that cannot be read, or whose bridge is gone or whose pid was taken
+# again, says nothing.
 function Get-OtherBridges([string]$Dir, [int[]]$TiaIds) {
     foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Filter '*.json' -ErrorAction SilentlyContinue)) {
         if ($f.BaseName -notmatch '^\d+$' -or [int]$f.BaseName -eq $PID) { continue }
@@ -58,7 +62,7 @@ function Get-OtherBridges([string]$Dir, [int[]]$TiaIds) {
         }
         catch { continue }
         if (-not $doc.tia -or ($PSBoundParameters.ContainsKey('TiaIds') -and $TiaIds -notcontains [int]$doc.tia.pid)) { continue }
-        [ordered]@{ pid = [int]$f.BaseName; tia = [int]$doc.tia.pid; project = $doc.project; session = $doc.session }
+        [ordered]@{ pid = [int]$f.BaseName; tia = [int]$doc.tia.pid; project = $doc.project; session = $doc.session; clientName = $doc.clientName }
     }
 }
 
@@ -116,6 +120,7 @@ function Get-BridgeStateDocument {
     [ordered]@{
         v = $script:BridgeStateVersion
         pid = $PID; client = $(if ($b -and $b.clientMode) { [string]$b.clientMode } else { 'mcp' }); started = $st.started; updated = $now
+        clientName = $(if ($script:McpClientName) { [string]$script:McpClientName } else { $null })
         session = $st.session
         claude = $st.claude
         herdr = $st.herdr

@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the version-control jobs on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T16:07:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:40:00-05:00 }
 ---
 
 # TiaAgentStatus internals
@@ -26,18 +26,22 @@ Python's standard library only: a status line runs often, and Python starts far 
 
 ## The state file
 
-Every bridge process keeps `<projectsRoot>\_bridge\sessions\<bridge pid>.json` (`TiaBridge\State.ps1`). It is written at the start, at the start and end of every tool call and on progress events (object events at most once a second), as a temp file and a rename. A failed write goes to stderr and never fails a call. The bridge removes the file when it ends.
+Every bridge process keeps `<projectsRoot>\_bridge\sessions\<bridge pid>.json` (`TiaBridge\State.ps1`), whichever MCP client started it. It is written at the start, after the client's `initialize`, at the start and end of every tool call and on progress events (object events at most once a second), as a temp file and a rename. A failed write goes to stderr and never fails a call. The bridge removes the file when it ends.
 
 | Field | Content |
 |---|---|
 | `v` | Contract version, 1. Fields may be added; readers ignore what they do not know |
 | `pid`, `client`, `started`, `updated` | The bridge process, `mcp` (`report-run` for the bridge of a report run, `vc-ui` for the bridge of a version-control job), its start, the time of this write |
-| `session`, `claude.pid`, `claude.from` | The Claude session and process: `CLAUDE_PID` (`env`), else the nearest ancestor named claude or node (`ancestor`), else the parent |
-| `herdr.tab`, `herdr.pane` | `HERDR_TAB_ID`, `HERDR_PANE_ID`, when the bridge runs in herdr |
+| `clientName` | The name the client gave in `initialize` (`clientInfo.name`), such as `Visual Studio Code` or `claude-code`; for a job's bridge, who runs the job (`vc-job --caller`). Null before `initialize`, and missing in a file of a bridge from before it |
+| `claude.pid`, `claude.from` | The client's process: `CLAUDE_PID` (`env`), else the nearest ancestor named claude or node (`ancestor`), else the parent (`parent`), which is the client for one that starts the bridge itself. Named after the first client |
+| `session` | `CLAUDE_CODE_SESSION_ID`, under Claude Code; null elsewhere |
+| `herdr.tab`, `herdr.pane` | `HERDR_TAB_ID`, `HERDR_PANE_ID`, when the bridge runs in herdr; null elsewhere |
 | `project`, `repo`, `boundSince` | The bound project |
 | `tia.pid`, `tia.window` | The TIA process, and whether it has a window |
 | `operation` | The call that runs: `name`, `since`, and from progress `step`, `part`, `device`, `kind`, `n`, `of`. Null when idle |
 | `lastOperation`, `lastPrompt` | The last call (`name`, `ok`, `ended`, `ms`), and the last prompt of a background TIA (`at`, `kind`, `caption`, `text`, `answer`) |
+
+**Every field but `v`, `pid` and `started` may be missing or null.** `clientName`, `claude`, `session` and `herdr` are what a client happens to give; a reader does without them. `tests	est_client_name.py` holds that each reader reads a file from before `clientName`, under Claude Code and herdr, and one of another client alike.
 
 **The bridge cannot write during one blocking Openness call.** So a reader computes elapsed time, memory and CPU itself, from `operation.since` and `tia.pid`.
 
@@ -53,7 +57,7 @@ Every `--every` seconds, through the CLI of [herdr](https://herdr.dev), a termin
 
 - **Tab label:** the tab's own label plus ` · TIA <call>` or ` · TIA idle`, read anew each round so a rename stays. The tab comes from `herdr.tab`, else the pane whose foreground process is the bridge's Claude process. Several live bridges on one tab: the newest shows.
 - **Notifications:** a TIA without a window started or ended, a bridge ended without cleanup or holding such a TIA, a new `lastPrompt`, a TIA gone while its bridge runs, and a quiet TIA. A TIA without a window and a prompt already there at the watcher's start are not announced; a TIA already gone while its bridge runs is.
-- **Its own pane:** a table of the bridges and orphans, then the last notifications. On a console it redraws in place and never wraps; with `--once`, or when stdout is not a console, it prints plain ASCII.
+- **Its own pane:** a table of the bridges and orphans, then the last notifications. A bridge's agent is its tab, else its `clientName`. On a console it redraws in place and never wraps; with `--once`, or when stdout is not a console, it prints plain ASCII.
 
 **A quiet TIA.** During a call, a TIA that used under 2 s of CPU within `--quiet-minutes` is reported, once per quiet spell. The threshold comes from a measured upgrade, not a real hang. An idle TIA is not reported.
 
@@ -88,7 +92,7 @@ After the export the run commits when the repo holds a change outside `logs\`, a
 
 ## Version-control jobs
 
-`vcjob.py` runs the version-control calls of TiaBridge, or a change report from git alone, for a program that starts it without an agent: `python -m TiaAgentStatus vc-job <job> --repo <repo>`, with `--caller <name>` for every job but `change-report`. The VS Code extension ([ADR 0005](../../adr/0005-vs-code-extension-for-tia-vc-and-status.md)) is one such program. `--caller` says who runs the job, `vc-job` when it is not given or blank: the command that started the job is all that is known of such a caller, and as a plain word it stands as a client's name where a given name would. Its spaces are made one; the record keeps it as `caller` (`reportrun.caller_of` reads it, `vc-job` for a record without one), and the job's bridge gets it as the client's name in `initialize`. Every job but `change-report` runs on the report run's core (`reportrun.run` with a `Job`): the same hold, the same record with `job` set to the job's name, and the same checks before and after `tia_status`. So a job, a report run and an agent's bridge keep off each other. A job also refuses while a report run or another job of any repo runs, and the other way round. An agent's `connect` names the job and its `caller` in its refusal (`<caller> runs the job <job> of <project> on this TIA`), and so does a report run or job refused beside it (`Not now: <caller> runs the job <job> of <project>.`). The job's bridge is `TiaBridge.ps1 -ClientMode vc-ui` ([its tools](tia-bridge.md#report-runs-and-version-control-jobs)), and it minimizes TIA for an export as `minimizeTiaForExport` says. Its stderr goes to `<repo folder>.vc-job.log`, so the report run's log stays. The job's record keeps the last report run's record of the repo as `reportRun`, taken from the record it replaces. The dashboard shows a record whose `job` is not `report-run` as a job by name while it runs, `<caller> runs the job <job>`, labels its bridge `Job of <caller>:` (the record whose `bridge` and `repo` are the bridge's), and shows the kept `reportRun` as how the last report run ended.
+`vcjob.py` runs the version-control calls of TiaBridge, or a change report from git alone, for a program that starts it without an agent: `python -m TiaAgentStatus vc-job <job> --repo <repo>`, with `--caller <name>` for every job but `change-report`. The VS Code extension ([ADR 0005](../../adr/0005-vs-code-extension-for-tia-vc-and-status.md)) is one such program. `--caller` says who runs the job, `vc-job` when it is not given or blank: the command that started the job is all that is known of such a caller, and as a plain word it stands as a client's name where a given name would. Its spaces are made one; the record keeps it as `caller` (`reportrun.caller_of` reads it, `vc-job` for a record without one), and the job's bridge gets it as the client's name in `initialize`. Every job but `change-report` runs on the report run's core (`reportrun.run` with a `Job`): the same hold, the same record with `job` set to the job's name, and the same checks before and after `tia_status`. So a job, a report run and an agent's bridge keep off each other. A job also refuses while a report run or another job of any repo runs, and the other way round. An agent's `connect` names the job and its `caller` in its refusal (`<caller> runs the job <job> of <project> on this TIA`), and so does a report run or job refused beside it (`Not now: <caller> runs the job <job> of <project>.`). The job's bridge is `TiaBridge.ps1 -ClientMode vc-ui` ([its tools](tia-bridge.md#report-runs-and-version-control-jobs)), and it minimizes TIA for an export as `minimizeTiaForExport` says. Its stderr goes to `<repo folder>.vc-job.log`, so the report run's log stays. The job's record keeps the last report run's record of the repo as `reportRun`, taken from the record it replaces. The dashboard shows a record whose `job` is not `report-run` as a job by name while it runs, `<caller> runs the job <job>`, labels its bridge `Job of <caller>:` (the record whose `bridge` and `repo` are the bridge's; before the record names its bridge, the bridge's `clientName`, the same word), and shows the kept `reportRun` as how the last report run ended.
 
 Each job's options, with what they do, are in its help: `python -m TiaAgentStatus vc-job <job> --help`.
 

@@ -8,7 +8,8 @@ $script:McpProtocols = @('2025-06-18', '2025-03-26', '2024-11-05')
 
 # What initialize sends a client for its session, none when empty (TiaBridge.ps1 sets it: Guides.ps1).
 $script:McpInstructions = ''
-# The client's name from its initialize (clientInfo.name), '' before: Results.ps1 gives some clients the whole result.
+# The client's name from its initialize (clientInfo.name), '' before: Results.ps1 gives some clients the whole result, and
+# the state file names the client by it (State.ps1).
 $script:McpClientName = ''
 
 function Reset-McpTools { $script:McpTools = [ordered]@{} }
@@ -81,6 +82,7 @@ function Invoke-McpRequest([string]$Line) {
         'initialize' {
             $proto = $msg.params.protocolVersion
             $script:McpClientName = [string]$msg.params.clientInfo.name
+            if ($script:BridgeState) { Write-BridgeState }   # State.ps1: clientName
             if ($script:McpProtocols -notcontains $proto) { $proto = $script:McpProtocols[0] }
             $result = @{ protocolVersion = $proto
                          capabilities = @{ tools = @{} }

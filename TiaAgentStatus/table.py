@@ -37,7 +37,8 @@ def prompt_text(p):
 
 
 def cells(r, now):
-    """The texts of one row. r: {state, agent, info (TIA process or None), cpu (% of one core or None), orphan}."""
+    """The texts of one row. r: {state, agent, info (TIA process or None), cpu (% of one core or None), orphan}. The agent is
+    its herdr tab, else the name its client gave the bridge (clientName), else -."""
     s = r['state']
     tia, op, info = s.get('tia'), s.get('operation'), r['info']
     if r.get('orphan'):
@@ -52,7 +53,7 @@ def cells(r, now):
         mem = 'gone'
     else:
         mem = statusline.memory(info.get('memory')).replace(' ', '')
-    return {'agent': r.get('agent') or '-', 'project': s.get('project') or '-',
+    return {'agent': r.get('agent') or s.get('clientName') or '-', 'project': s.get('project') or '-',
             'win': '-' if not tia else 'yes' if tia.get('window', True) else 'no', 'call': call, 'time': time,
             'mem': mem, 'cpu': cpu(r.get('cpu')) if info else '', 'prompt': prompt_text(s.get('lastPrompt'))}
 

@@ -11,8 +11,8 @@ Describe 'Get-OtherBridges' {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     # a process that runs and is not this one, to stand for another bridge
     $other = Start-Process -FilePath "$env:SystemRoot\System32\ping.exe" -ArgumentList '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru
-    function Write-State([int]$Id, $Tia, [string]$Started = ((Get-Date).ToString('o'))) {
-        Set-Content (Join-Path $dir "$Id.json") (ConvertTo-Json @{ pid = $Id; started = $Started; project = 'P'; session = 's1'; tia = $Tia })
+    function Write-State([int]$Id, $Tia, [string]$Started = ((Get-Date).ToString('o')), [hashtable]$More = @{}) {
+        Set-Content (Join-Path $dir "$Id.json") (ConvertTo-Json (@{ pid = $Id; started = $Started; project = 'P'; session = 's1'; tia = $Tia } + $More))
     }
 
     It 'names a live bridge on one of the TIAs' {
@@ -23,6 +23,15 @@ Describe 'Get-OtherBridges' {
         $r[0].tia | Should Be 4711
         $r[0].project | Should Be 'P'
         $r[0].session | Should Be 's1'
+    }
+
+    It 'names the client a file names, and none for a file of a bridge before clientName' {
+        Write-State $other.Id @{ pid = 4711; window = $true } -More @{ clientName = 'Visual Studio Code' }
+        @(Get-OtherBridges $dir @(4711))[0].clientName | Should Be 'Visual Studio Code'
+        Write-State $other.Id @{ pid = 4711; window = $true }
+        $r = @(Get-OtherBridges $dir @(4711))
+        $r.Count | Should Be 1
+        $r[0].clientName | Should BeNullOrEmpty
     }
 
     It 'leaves out another TIA, no TIA, itself, a gone bridge, a pid taken again and a file it cannot read' {
@@ -78,6 +87,19 @@ Describe 'State file of the bridge process' {
         $s.tia | Should BeNullOrEmpty
         $s.operation | Should BeNullOrEmpty
         Stop-BridgeState
+    }
+
+    It 'names the client by its initialize, null before it, and writes it at once' {
+        $script:McpClientName = ''
+        Initialize-BridgeContext @{ projectsRoot = $root; maxResponseChars = 20000 }
+        try {
+            Start-BridgeState $root
+            (Read-StateFile).PSObject.Properties.Name -contains 'clientName' | Should Be $true
+            (Read-StateFile).clientName | Should BeNullOrEmpty
+            $null = Invoke-McpRequest '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cursor","version":"1"}}}'
+            (Read-StateFile).clientName | Should Be 'cursor'
+        }
+        finally { $script:McpClientName = ''; Stop-BridgeState }
     }
 
     It 'takes the Claude process and the herdr tab from the environment when given' {
@@ -262,6 +284,8 @@ Describe 'State file of TiaBridge.ps1 over stdio' {
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $p = [System.Diagnostics.Process]::Start($psi)
     $errTask = $p.StandardError.ReadToEndAsync()
+    $p.StandardInput.WriteLine('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"some-client","version":"1"}}}')
+    [void]$p.StandardOutput.ReadLine()
     $p.StandardInput.WriteLine('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"state","arguments":{}}}')
     $p.StandardInput.Flush()
     $r = ($p.StandardOutput.ReadLine() | ConvertFrom-Json).result.content[0].text | ConvertFrom-Json
@@ -274,6 +298,7 @@ Describe 'State file of TiaBridge.ps1 over stdio' {
         $r.path | Should Be (Join-Path $root "_bridge\sessions\$($p.Id).json")
         $r.state.pid | Should Be $p.Id
         $r.state.claude.pid | Should BeGreaterThan 0
+        $r.state.clientName | Should Be 'some-client'
         $r.state.operation.name | Should Be 'state'
     }
 
