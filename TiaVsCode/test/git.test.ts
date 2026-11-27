@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { discard, discardPlan, hasHead, show, stage, toplevel, unstage } from '../src/git';
+import { blob, blobText, discard, discardPlan, hasHead, stage, toplevel, unstage } from '../src/git';
 import { BLOCK, git, OTHER, put, read, repo, status } from './scmSupport';
 import { tempDir } from './support';
 
@@ -135,14 +135,16 @@ test('discard: a block renamed in the working tree is back under its old name, t
     assert.equal(read(top, BLOCK[0]), 'a1\n');
 });
 
-test('show: a file at a commit, in the index, and nothing for one not there', async (t) => {
+test('blob: a file at a commit and in the index, none where it is not nor on disk; blobText its text', async (t) => {
     const top = repo(t);
     put(top, { [BLOCK[0]]: 'a2\n' });
     git(top, 'add', '--', BLOCK[0]);
     put(top, { [BLOCK[0]]: 'a3\n' });
-    assert.equal(await show(top, 'HEAD', BLOCK[0]), 'a1\n');
-    assert.equal(await show(top, 'STAGED', BLOCK[0]), 'a2\n');
-    assert.equal(await show(top, 'WORKTREE', BLOCK[0]), 'a3\n');
-    assert.equal(await show(top, 'HEAD', NEW[0]), '');
-    assert.equal(await show(top, 'WORKTREE', NEW[0]), '');
+    const [head, index] = [await blob(top, 'HEAD', BLOCK[0]), await blob(top, 'STAGED', BLOCK[0])];
+    assert.deepEqual([head, index], [git(top, 'rev-parse', `HEAD:${BLOCK[0]}`).trim(),
+        git(top, 'rev-parse', `:${BLOCK[0]}`).trim()]);
+    assert.deepEqual(await Promise.all([blobText(top, head), blobText(top, index), blobText(top, '')]),
+        ['a1\n', 'a2\n', '']);
+    git(top, 'branch', 'WORKTREE');                              // a branch of that name is not the disk
+    assert.deepEqual(await Promise.all([blob(top, 'HEAD', NEW[0]), blob(top, 'WORKTREE', BLOCK[0])]), ['', '']);
 });

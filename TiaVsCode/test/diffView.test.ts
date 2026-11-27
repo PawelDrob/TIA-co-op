@@ -4,7 +4,7 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { DIFF_VIEW, diffPage, LAYOUT_MESSAGE, notes, RAW_MESSAGE, REV_SCHEME } from '../src/diffView';
+import { DIFF_VIEW, diffPage, LAYOUT_MESSAGE, notes, RAW_MESSAGE, REV_SCHEME, revUri } from '../src/diffView';
 import { Shells } from '../src/shells';
 import type { Comparison } from '../src/tiaTree';
 import { STALE_MANIFEST, UNKNOWN_MANIFEST, WorkerError, type ManifestObject } from '../src/workerClient';
@@ -179,44 +179,58 @@ test('Stacked chosen on the page: the next pages are stacked', async (t) => {
     assert.equal(d.shown[1].body, diffPage(`<div class="ldiff">${B.id}</div>`, 'stacked', []));
 });
 
-test('Raw Text Diff: the before side at rev1, the after side the file on disk, or at rev2', async (t) => {
-    const d = tab(t, (a) => (a.method === 'diffObject' ? { html: FRAGMENT, cached: true } : undefined));
-    d.open(A);
-    await until('shown', () => d.shown.length === 1);
-    stub.panels[0].send({ type: RAW_MESSAGE });
-    await until('raw', () => stub.executed.length === 1);
-    const [command, left, right, title] = stub.executed[0] as [string, Uri, Uri, string];
-    assert.deepEqual([command, left.scheme, left.path, JSON.parse(left.query), right.scheme, right.fsPath, title],
-        ['vscode.diff', REV_SCHEME, `/${BLOCK[0]}`, { top: d.top, rev: 'STAGED' }, 'file',
-            path.join(d.top, ...BLOCK[0].split('/')), 'A.s7dcl (Plant @ HEAD (abc1234) ↔ Plant (working tree))']);
+test('Raw Text Diff: the before side at rev1, the after side the file on disk or at rev2, each side a blob of git',
+    async (t) => {
+        const d = tab(t, (a) => (a.method === 'diffObject' ? { html: FRAGMENT, cached: true } : undefined));
+        put(d.top, { [BLOCK[0]]: 'a2\n' });
+        git(d.top, 'add', '--', BLOCK[0]);
+        git(d.top, 'commit', '-q', '-m', 'second');
+        const id = (rev: string) => git(d.top, 'rev-parse', `${rev}:${BLOCK[0]}`).trim();
+        const sides = (n: number) => {
+            const [, l, r] = stub.executed[n] as [string, Uri, Uri];
+            return [l, r].map((u) => (u.scheme === 'file' ? u.fsPath : `${u.path} ${JSON.parse(u.query).blob}`));
+        };
+        d.open(A);
+        await until('shown', () => d.shown.length === 1);
+        stub.panels[0].send({ type: RAW_MESSAGE });
+        await until('raw', () => stub.executed.length === 1);
+        const [command, left, , title] = stub.executed[0] as [string, Uri, Uri, string];
+        assert.deepEqual([command, left.scheme, JSON.parse(left.query).top, title],
+            ['vscode.diff', REV_SCHEME, d.top, 'A.s7dcl (Plant @ HEAD (abc1234) \u2194 Plant (working tree))']);
+        assert.deepEqual(sides(0), [`/${BLOCK[0]} ${id('')}`, path.join(d.top, ...BLOCK[0].split('/'))]);
 
-    const commit: Comparison = { ...d.cmp, rev1: 'HEAD~1', rev2: 'HEAD' };
-    const added = obj('N', [], null, ['plc/blocks/N.s7dcl']), gone = obj('G', [], ['plc/blocks/G.s7dcl'], null);
-    for (const [o, c, l, r] of [[added, commit, 'plc/blocks/N.s7dcl', 'plc/blocks/N.s7dcl'], [A, commit, BLOCK[0], BLOCK[0]],
-        [gone, d.cmp, 'plc/blocks/G.s7dcl', 'plc/blocks/G.s7dcl']] as const) {
+        const commit: Comparison = { ...d.cmp, rev1: 'HEAD~1', rev2: 'HEAD' };
+        const added = obj('N', [], null, ['plc/blocks/N.s7dcl']), gone = obj('G', [], ['plc/blocks/G.s7dcl'], null);
+        const cases = [
+            [A, commit, [`/${BLOCK[0]} ${id('HEAD~1')}`, `/${BLOCK[0]} ${id('HEAD')}`]],
+            [added, commit, ['/plc/blocks/N.s7dcl ', '/plc/blocks/N.s7dcl ']],
+            [gone, d.cmp, ['/plc/blocks/G.s7dcl ', '/plc/blocks/G.s7dcl ']],
+        ] as const;
+        for (const [o, c, want] of cases) {
+            stub.executed = [];
+            await d.diff.openRaw(c, o);
+            assert.deepEqual(sides(0), want, o.name);
+        }
         stub.executed = [];
-        await d.diff.openRaw(c, o);
-        const [, lu, ru] = stub.executed[0] as [string, Uri, Uri];
-        assert.deepEqual([lu.scheme, lu.path, JSON.parse(lu.query).rev, ru.scheme, ru.path, JSON.parse(ru.query).rev],
-            [REV_SCHEME, `/${l}`, c.rev1, REV_SCHEME, `/${r}`, c.rev2]);
-    }
-    stub.executed = [];
-    await stub.commands.get('tiaCoop.openRawDiff')!(d.cmp, 'plc/notes.txt');
-    const [, lu, ru] = stub.executed[0] as [string, Uri, Uri];
-    assert.deepEqual([lu.path, ru.scheme, ru.path], ['/plc/notes.txt', REV_SCHEME, '/plc/notes.txt'],
-        'a file not on disk: its side at rev2, empty');
-});
+        await stub.commands.get('tiaCoop.openRawDiff')!(d.cmp, 'plc/notes.txt');
+        assert.deepEqual(sides(0), ['/plc/notes.txt ', '/plc/notes.txt '], 'a file not on disk: empty sides');
+    });
 
-test("a raw diff's side at a revision is the file's text there from git, and empty where it is not", async (t) => {
-    const d = tab(t);
-    put(d.top, { [BLOCK[0]]: 'a2\n' });
-    git(d.top, 'add', '--', BLOCK[0]);
-    const provider = stub.contents.get(REV_SCHEME)!;
-    const text = (rev: string, p: string) => provider.provideTextDocumentContent(
-        { scheme: REV_SCHEME, path: `/${p}`, query: JSON.stringify({ top: d.top, rev }) } as never);
-    assert.deepEqual(await Promise.all([text('HEAD', BLOCK[0]), text('STAGED', BLOCK[0]), text('HEAD', 'plc/x.s7dcl')]),
-        ['a1\n', 'a2\n', '']);
-});
+test("a raw diff's side is the text of its blob, empty for none; opened again after a stage, the index as it is then",
+    async (t) => {
+        const d = tab(t);
+        const provider = stub.contents.get(REV_SCHEME)!;
+        const text = (u: Uri) => provider.provideTextDocumentContent(u);
+        const staged: Comparison = { ...d.cmp, rev1: 'HEAD', rev2: 'STAGED' };
+        await d.diff.openRaw(staged, A);
+        put(d.top, { [BLOCK[0]]: 'a2\n' });
+        git(d.top, 'add', '--', BLOCK[0]);
+        await d.diff.openRaw(staged, A);
+        const [[, l1, r1], [, , r2]] = stub.executed as [string, Uri, Uri][];
+        assert.notEqual(r1.query, r2.query);
+        assert.deepEqual(await Promise.all([text(l1), text(r1), text(r2)]), ['a1\n', 'a1\n', 'a2\n']);
+        assert.equal(await text(revUri(d.top, '', 'plc/x.s7dcl') as unknown as Uri), '');
+    });
 
 test("notes: the comparison's files not read, and those not compared but the object's own", () => {
     const m = manifest([A], {
@@ -243,6 +257,9 @@ test("diffPage: the bar's buttons, the notes escaped, the fragment, the bar's sc
     assert.match(page, /<div id="tia-page" class="tia-page">/);
     assert.ok(page.indexOf(FRAGMENT) < page.lastIndexOf('<script>'),
         'the script after the fragment, whose DOM it reads');
+    // the bar's script is JavaScript a page runs (what it does, only a page shows: the audit's renders)
+    const script = page.slice(page.lastIndexOf('<script>') + '<script>'.length, page.lastIndexOf('</script>'));
+    assert.doesNotThrow(() => new Function(script));
     const stacked = diffPage(FRAGMENT, 'stacked', []);
     assert.match(stacked, /<div id="tia-page" class="tia-page tia-stacked">/);
     assert.ok(stacked.includes('data-layout="stacked" aria-pressed="true"'));

@@ -10,10 +10,10 @@
 //   tiaCoop.refreshChanges, tiaCoop.refreshHistory  the views' refresh buttons, which also look for the repos again
 //   tiaCoop.moreHistory(top)         "Load more commits"
 //
-// TIA Changes is asked again DELAYS.refresh after the last change of a repo's files or index, TIA History when HEAD
-// or a ref changed too (repos.ts); both when the workspace's folders change, and when tiaCoop.language changes, as a
-// manifest is drawn in it. The views and the tab say a worker's error once for errors in a row of all of them
-// (SaidOnce). The badges of the rows are decorations of their resources (tiaTree.decoration); the raw diff's sides
+// TIA Changes is asked again delays.refresh (SCM_DELAYS) after the last change of a repo's files or index, TIA History
+// when HEAD or a ref changed too (repos.ts); both when the workspace's folders change, and when tiaCoop.language
+// changes, as a manifest is drawn in it. The views and the tab say a worker's error once for errors in a row of all of
+// them (SaidOnce). The badges of the rows are decorations of their resources (tiaTree.decoration); the raw diff's sides
 // at a revision are text of REV_SCHEME (diffView.revText).
 import * as vscode from 'vscode';
 import { ChangesTree, type ChangesNode } from './changesView';

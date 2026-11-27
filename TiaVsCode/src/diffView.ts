@@ -5,10 +5,12 @@
 //   DiffPanel.open(cmp, object)  the object's diff in the tab: the tab made when there is none, else given the
 //                   object's name and shown, keeping the focus where it is
 //   DiffPanel.openRaw(cmp, object | path)  VS Code's diff editor (vscode.diff) on the object's file (its .s7dcl or
-//                   .xml, the after side's path, else the before side's) or on the file of that path: the before side
-//                   at rev1, the after side at rev2, the file itself where rev2 is the working tree and it is there.
-//                   A side at a revision is a resource of REV_SCHEME, its text from git (git.show); a side that has
-//                   no such file is empty
+//                   .xml) or on the file of that path: the before side's path at rev1 (of an object new, the after
+//                   side's), the after side's at rev2 (of one removed, the before side's), the file itself where rev2
+//                   is the working tree and it is there. A side at a revision is a resource of REV_SCHEME naming the
+//                   file's blob there (git.blob), its text from git; a side that has no such file is empty. As the
+//                   resource names the blob, not the revision, a raw diff opened after a stage or a commit shows the
+//                   text as it is then, not a document VS Code keeps of an earlier one
 //   diffPage(fragment, layout, notes) -> the page's body: the bar, the notes, the fragment and the bar's script
 //   notes(manifest, object)     -> the notes of the comparison the fragment does not hold: the files it changed that
 //                   the report does not read (otherFiles), and those it does not compare (notCompared) but the
@@ -20,10 +22,11 @@
 // four times); Collapse All and Expand All (every block's own buttons of the report); Raw Text Diff (openRaw). The
 // layout and zoom buttons are there only when a network is drawn as LAD, the fold buttons when a block has them. The
 // layout chosen is kept for the next pages of the tab while the window is open; the zoom and what is folded start
-// afresh with each page, as in the TIA Viewer (ticket 16).
+// afresh with each page, as in the TIA Viewer.
 //
 // A draw, from the click until the next click or the tab is closed:
-//   - a notice that it is drawn after DELAYS.notice; a drawing that comes sooner is shown with no notice before it.
+//   - a notice that it is drawn after delays.notice (DIFF_DELAYS); a drawing that comes sooner is shown with no notice
+//     before it.
 //   - asks diff_object of the manifest it was clicked in. When the worker no longer has the manifest
 //     (UNKNOWN_MANIFEST: a new worker, or 16 newer manifests) or the working tree changed since it was made
 //     (STALE_MANIFEST), it asks diff_manifest of the same repo and revisions again, finds the object there by its id
@@ -31,17 +34,18 @@
 //   - an error is a notice in the tab and is said through SaidOnce.
 //   - only the answer of the last click is shown; one that comes after another click, or after the tab closed, is
 //     dropped. A page the same as the last written leaves the tab as it stands.
-// Each draw's time is logged, from the request to the page given to the shell.
+// Each draw's time is logged, from the request to the page made (or the error).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { show as gitShow, WORKTREE } from './git';
+import { blob, blobText } from './git';
 import { notice, sentence } from './objectViewer';
 import { Shells, type ShellHost } from './shells';
 import { count, errorText, objectPaths, why, type Comparison, type SaidOnce } from './tiaTree';
 import { escapeHtml } from './webview';
 import {
-    STALE_MANIFEST, UNKNOWN_MANIFEST, WorkerError, type DiffResult, type Log, type Manifest, type ManifestObject,
+    STALE_MANIFEST, UNKNOWN_MANIFEST, WORKTREE, WorkerError, type DiffResult, type Log, type Manifest,
+    type ManifestObject,
 } from './workerClient';
 
 export const DIFF_VIEW = 'tiaCoop.diff';
@@ -65,13 +69,14 @@ export interface DiffServices {
     log: Log;
 }
 
-export function revUri(top: string, rev: string, p: string): vscode.Uri {
-    return vscode.Uri.from({ scheme: REV_SCHEME, path: '/' + p, query: JSON.stringify({ top, rev }) });
+// A file's blob in a repo ('' for none), as a resource of REV_SCHEME, and its text
+export function revUri(top: string, id: string, p: string): vscode.Uri {
+    return vscode.Uri.from({ scheme: REV_SCHEME, path: '/' + p, query: JSON.stringify({ top, blob: id }) });
 }
 
 export async function revText(uri: vscode.Uri): Promise<string> {
-    const { top, rev } = JSON.parse(uri.query) as { top: string; rev: string };
-    return gitShow(top, rev, uri.path.slice(1));
+    const { top, blob: id } = JSON.parse(uri.query) as { top: string; blob: string };
+    return blobText(top, id);
 }
 
 export function notes(m: Manifest, o: ManifestObject): string[] {
@@ -251,13 +256,14 @@ export class DiffPanel implements vscode.Disposable {
         void this.draw();
     }
 
-    openRaw(cmp: Comparison, target: ManifestObject | string): Thenable<unknown> {
+    async openRaw(cmp: Comparison, target: ManifestObject | string): Promise<unknown> {
         const before = typeof target === 'string' ? target : (target.before ?? target.after)!.path;
         const after = typeof target === 'string' ? target : (target.after ?? target.before)!.path;
         const file = path.join(cmp.top, ...after.split('/'));
         const right = cmp.rev2 === WORKTREE && fs.existsSync(file)
-            ? vscode.Uri.file(file) : revUri(cmp.top, cmp.rev2, after);
-        return vscode.commands.executeCommand('vscode.diff', revUri(cmp.top, cmp.rev1, before), right,
+            ? vscode.Uri.file(file) : revUri(cmp.top, await blob(cmp.top, cmp.rev2, after), after);
+        const left = revUri(cmp.top, await blob(cmp.top, cmp.rev1, before), before);
+        return vscode.commands.executeCommand('vscode.diff', left, right,
             `${path.posix.basename(after)} (${cmp.manifest.before} ↔ ${cmp.manifest.after})`);
     }
 
@@ -306,7 +312,8 @@ export class DiffPanel implements vscode.Disposable {
                 + `${Math.round(performance.now() - started)} ms`);
         } catch (e) {
             failed = e;
-            this.services.log('warn', `diff_object ${object.id}: ${errorText(e)}`);
+            this.services.log('warn', `diff_object ${object.id}: ${errorText(e)} after `
+                + `${Math.round(performance.now() - started)} ms`);
             body = notice(`${name} could not be drawn: ${sentence(errorText(e))}`, false);
         }
         if (draw !== this.draws || this.panel !== panel) {

@@ -24,9 +24,13 @@
 //                    or staged, which package.json's inline actions read (Stage and Discard; Unstage), or history.
 //                    Each id is its key with its folder or object id, unique in its tree, so that VS Code keeps what
 //                    is open across a refresh
-//   entryPaths(node)  -> the files an entry's node stands for, which Stage, Unstage and Discard act on
+//   entryPaths(node) -> the files an entry's node stands for, which Stage, Unstage and Discard act on;
+//   entryName(node)  -> its object's name, or its file's path
+//   message(key, text) -> the node of a line of text, as "No changes." or an error
+//   why(reason)      -> a reason of notCompared without the "not compared: " some begin with
 //   SaidOnce         a worker's error said through showWorkerError once for errors in a row of all the views: the
 //                    next is said after a request of any of them that did not fail
+//   errorText(e), count(n, word) -> an error's message; n and the word, plural but for one
 import * as vscode from 'vscode';
 import type { Manifest, ManifestObject } from './workerClient';
 
@@ -73,7 +77,7 @@ export function why(reason: string): string {
     return reason.replace(/^not compared:\s*/i, '');
 }
 
-function path(o: ManifestObject): string {
+function pathOf(o: ManifestObject): string {
     return (o.after ?? o.before)?.path ?? '';
 }
 
@@ -91,7 +95,7 @@ export function groups(m: Manifest): Group[] {
     const out: Group[] = [...objects.keys()].sort((a, b) => order(a) - order(b) || byName(a, b)).map((folder) => ({
         folder,
         entries: objects.get(folder)!
-            .sort((a, b) => byName(a.name, b.name) || byName(path(a), path(b)))
+            .sort((a, b) => byName(a.name, b.name) || byName(pathOf(a), pathOf(b)))
             .map((object) => ({ type: 'object' as const, object, place: object.folder.slice(1).join(' / ') })),
     }));
     if (files.length) {
@@ -176,7 +180,7 @@ export function item(n: Node): vscode.TreeItem {
     const e = n.entry;
     if (e.type === 'object') {
         const o = e.object, b = badge(o);
-        const t = new vscode.TreeItem(changeUri(path(o), b));
+        const t = new vscode.TreeItem(changeUri(pathOf(o), b));
         t.label = o.name;
         t.id = `${n.key}/${o.id}`;
         t.description = e.place;

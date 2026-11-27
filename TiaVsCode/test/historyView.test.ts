@@ -6,6 +6,7 @@ import { ago, PAGE } from '../src/historyView';
 import { CHANGES_VIEW, HISTORY_VIEW } from '../src/scm';
 import { WorkerError, type Commit } from '../src/workerClient';
 import { BLOCK, commit, draw, manifest, node, obj, repo, tree, until, views, type Asked } from './scmSupport';
+import { delay } from './support';
 import { stub } from './vscodeStub';
 
 const NOW = Date.parse('2026-11-27T12:00:00Z');
@@ -153,3 +154,24 @@ test('ago: how long ago, in words', () => {
         '3 days ago', '6 days ago', '1 week ago', '1 month ago', '1 year ago', '3 years ago']);
     assert.equal(ago('no date', NOW), 'just now');
 });
+
+test("a commit's objects that fail after a newer request for them (another language): the newer one stays",
+    async (t) => {
+        const h = history(t, (a) => (a.method === 'commits' ? { commits: [C3], more: false } : undefined));
+        const [c3] = await h.p.getChildren();
+        const manifests = () => h.asked.filter((a) => a.method === 'diffManifest');
+        const older = h.p.getChildren(c3);
+        await until('asked', () => manifests().length === 1);
+        h.history.refresh(undefined, true);
+        const newer = h.p.getChildren(c3);
+        await until('asked again', () => manifests().length === 2);
+        manifests()[0].fail(new WorkerError(-32000, 'too late', 'diff_manifest'));
+        await older;
+        await delay(5);
+        const again = h.p.getChildren(c3);
+        manifests()[1].answer(manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]));
+        assert.equal(manifests().length, 2, 'the newer request kept, not asked a third time');
+        for (const nodes of [await newer, await again]) {
+            assert.deepEqual(nodes.map((n) => h.p.getTreeItem(n).label), ['Program blocks']);
+        }
+    });

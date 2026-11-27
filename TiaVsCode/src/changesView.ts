@@ -12,10 +12,10 @@
 //                   or committed, and each file deleted, which git has no copy of; nothing is done unless "Discard" is
 //                   chosen. A git error is said in an error message with git's words
 //
-// The two manifests of a repo are asked for once per refresh, by the first section drawn, and kept until the next.
-// A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
+// The two manifests of a repo are asked for once per refresh, when its sections are first listed, and kept until the
+// next. A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
 // later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce.
-// Each request's time is logged.
+// Each request's time is logged, of an answer or an error.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { discard, discardPlan, hasHead, stage, unstage } from './git';
@@ -32,8 +32,8 @@ export interface ChangesServices {
     log: Log;
 }
 
-// A section's content: the comparison, or why there is none
-type Part = { cmp: Comparison } | { error: string } | { none: string };
+// A section's content: the comparison, or a line saying why there is none
+type Part = { cmp: Comparison } | { error: string } | { note: string };
 
 interface Snapshot {
     staged: Part;
@@ -81,7 +81,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
                 const nodes = folderNodes(n.part.cmp, n.where, key);
                 return nodes.length ? nodes : [message(key, 'No changes.')];
             }
-            return [message(key, 'error' in n.part ? `Could not read the changes: ${n.part.error}` : n.part.none)];
+            return [message(key, 'error' in n.part ? `Could not read the changes: ${n.part.error}` : n.part.note)];
         }
         return children(n);
     }
@@ -99,8 +99,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
                 vscode.TreeItemCollapsibleState.Expanded);
             t.id = `changes:${n.top}:${n.where}`;
             if ('cmp' in n.part) {
-                const m = n.part.cmp.manifest;
-                t.description = String(m.objects.length + m.otherFiles.length + m.notCompared.length);
+                t.description = String(entries(n.part.cmp.manifest));
             }
             return t;
         }
@@ -158,8 +157,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
             snap = await s;
         } while (this.snapshots.get(top) !== s);
         const out: ChangesNode[] = [];
-        if (!('cmp' in snap.staged) || snap.staged.cmp.manifest.objects.length
-            || snap.staged.cmp.manifest.otherFiles.length || snap.staged.cmp.manifest.notCompared.length) {
+        if (!('cmp' in snap.staged) || entries(snap.staged.cmp.manifest)) {
             out.push({ type: 'section', top, where: 'staged', part: snap.staged });
         }
         out.push({ type: 'section', top, where: 'changes', part: snap.changes });
@@ -177,7 +175,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
 
     private async read(top: string): Promise<Snapshot> {
         const staged = await hasHead(top)
-            ? await this.part(top, 'HEAD', STAGED) : { none: NO_COMMIT };
+            ? await this.part(top, 'HEAD', STAGED) : { note: NO_COMMIT };
         const changes = await this.part(top, STAGED, WORKTREE);
         if (!('error' in staged) && !('error' in changes)) {
             this.services.said.ok();
@@ -193,9 +191,15 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
                 + `${count(manifest.objects.length, 'object')} in ${Math.round(performance.now() - started)} ms`);
             return { cmp: { top, rev1, rev2, manifest } };
         } catch (e) {
-            this.services.log('warn', `diff_manifest ${top} ${rev1} ${rev2}: ${errorText(e)}`);
+            this.services.log('warn', `diff_manifest ${top} ${rev1} ${rev2}: ${errorText(e)} after `
+                + `${Math.round(performance.now() - started)} ms`);
             this.services.said.failed(e);
             return { error: errorText(e) };
         }
     }
+}
+
+// The rows of a manifest: its objects and the files it does not read or compare
+function entries(m: Manifest): number {
+    return m.objects.length + m.otherFiles.length + m.notCompared.length;
 }

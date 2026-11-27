@@ -13,7 +13,8 @@
 //                   objects of each commit are kept, unless objectsToo (another tiaCoop.language)
 //
 // A page that comes after a refresh asked for the list again is dropped. A request that fails is a line with the
-// error, said through SaidOnce.
+// error, said through SaidOnce; a commit whose objects failed is asked again when next opened, unless a newer request
+// for it was made meanwhile (another tiaCoop.language), whose answer stays.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Repos } from './repos';
@@ -100,8 +101,15 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
             const k = `${n.top}\0${n.commit.sha}`;
             let o = this.objects.get(k);
             if (!o) {
-                o = this.commitObjects(n.top, n.commit);
-                this.objects.set(k, o);
+                const asked = this.commitObjects(n.top, n.commit);
+                const kept = asked.then((r) => r.nodes);
+                o = kept;
+                this.objects.set(k, kept);
+                void asked.then((r) => {
+                    if (r.failed && this.objects.get(k) === kept) {
+                        this.objects.delete(k);     // asked again when opened again; a newer request is kept
+                    }
+                });
             }
             return o;
         }
@@ -171,10 +179,11 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
         }
     }
 
-    private async commitObjects(top: string, c: Commit): Promise<HistoryNode[]> {
+    private async commitObjects(top: string, c: Commit): Promise<{ nodes: HistoryNode[]; failed: boolean }> {
         const key = `history:${top}:${c.sha}`;
         if (!c.parents.length) {
-            return [message(key, 'The first commit: there is no commit before it to compare with.')];
+            return { nodes: [message(key, 'The first commit: there is no commit before it to compare with.')],
+                failed: false };
         }
         const started = performance.now();
         try {
@@ -184,12 +193,12 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
             this.services.said.ok();
             const cmp: Comparison = { top, rev1: c.parents[0], rev2: c.sha, manifest };
             const nodes = folderNodes(cmp, 'history', key);
-            return nodes.length ? nodes : [message(key, 'No TIA object changed.')];
+            return { nodes: nodes.length ? nodes : [message(key, 'No TIA object changed.')], failed: false };
         } catch (e) {
-            this.services.log('warn', `diff_manifest ${top} ${c.parents[0]} ${c.sha}: ${errorText(e)}`);
+            this.services.log('warn', `diff_manifest ${top} ${c.parents[0]} ${c.sha}: ${errorText(e)} after `
+                + `${Math.round(performance.now() - started)} ms`);
             this.services.said.failed(e);
-            this.objects.delete(`${top}\0${c.sha}`);          // asked again when opened again
-            return [message(key, `Could not read the changes: ${errorText(e)}`)];
+            return { nodes: [message(key, `Could not read the changes: ${errorText(e)}`)], failed: true };
         }
     }
 }
@@ -212,6 +221,5 @@ export function ago(iso: string, now: number): string {
             [size, name] = [u, n];
         }
     }
-    const count = Math.max(1, Math.round(s / size));
-    return `${count} ${name}${count === 1 ? '' : 's'} ago`;
+    return `${count(Math.max(1, Math.round(s / size)), name)} ago`;
 }
