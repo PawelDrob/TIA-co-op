@@ -1,15 +1,20 @@
 // The extension's start on the stand-in of VS Code's API (vscodeStub.ts): its commands, the clone asked for again,
-// and what the message of a request gone wrong offers and does for each item chosen, and for none (the message
-// closed); the views of the agents it makes.
+// what the message of a request gone wrong offers and does for each item chosen, and for none (the message closed),
+// a worker that is down said once by all the views together, and the views of the agents it makes.
 import * as assert from 'node:assert/strict';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
 import { notRead, READING } from '../src/agentsTree';
 import { activate, type Services } from '../src/extension';
+import { VIEWER, type ObjectViewer } from '../src/objectViewer';
 import { SetupError } from '../src/python';
-import { WorkerGaveUp, WorkerStopped } from '../src/workerClient';
+import { CHANGES_VIEW, HISTORY_VIEW } from '../src/scm';
+import { WorkerGaveUp, WorkerStopped, type ViewResult } from '../src/workerClient';
+import { BLOCK, draw, repo, tree } from './scmSupport';
 import { delay, fakeClone, tempDir } from './support';
-import { agents, memento, stub } from './vscodeStub';
+import { agents, memento, stub, Uri } from './vscodeStub';
+import { host } from './webviewHost';
 
 type T = Parameters<typeof tempDir>[0];
 
@@ -127,6 +132,45 @@ test('a theme read that ends after the window closed: nothing written to the out
     s.close();
     assert.equal(await css, '');
 });
+
+test('a worker that is down, with a TIA Viewer and the Source Control views open: said once by all of them',
+    async (t) => {
+        const s = start(t);
+        const top = repo(t);
+        stub.folders = [{ uri: { fsPath: top } }];
+        let down = true;
+        // a request of the worker: fails while it is down, else gives r
+        const downOr = <R>(r: R) => async () => {
+            if (down) {
+                throw new Error('The worker is down.');
+            }
+            return r;
+        };
+        s.worker.viewObject = downOr<ViewResult>({ kind: 'block', title: 'A', html: '<p>A</p>' });
+        s.worker.diffManifest = downOr({ manifest: 'm', before: '', after: '', objects: [], otherFiles: [],
+            notCompared: [] });
+        s.worker.commits = downOr({ commits: [], more: false });
+        const viewer = stub.editors.get(VIEWER)!.provider as ObjectViewer;
+        const openViewer = () => viewer.resolveCustomEditor(
+            viewer.openCustomDocument(Uri.file(path.join(top, BLOCK[0])) as unknown as vscode.Uri),
+            host('panel') as unknown as vscode.WebviewPanel);
+        const all = async () => {
+            openViewer();
+            await draw(tree(CHANGES_VIEW));
+            await draw(tree(HISTORY_VIEW));
+            await delay(5);
+        };
+        await all();
+        assert.deepEqual(stub.errors, ['The worker is down.']);
+        down = false;
+        openViewer();                           // a draw of the viewer that did not fail
+        await delay(5);
+        down = true;
+        await stub.commands.get('tiaCoop.refreshChanges')!();
+        await draw(tree(CHANGES_VIEW));
+        await delay(5);
+        assert.equal(stub.errors.length, 2, 'after an answer of any view, the next error is said');
+    });
 
 test('the views of the agents: their commands, and a report opened only when Change Reports lists it', async (t) => {
     const s = start(t);

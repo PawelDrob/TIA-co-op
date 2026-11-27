@@ -10,14 +10,17 @@
 // afresh (WorkerClient.cloneChanged). showWorkerError says what went wrong with a request in a message, with the
 // action that helps: the setting when the clone is missing or wrong, a new worker or the output after the client
 // gave up, the output otherwise (a missing .venv or a python.exe of it that does not start among them, its message
-// naming first setup and uv sync). A new worker asked for, by "TIA: Restart the worker" or that message's button,
-// that cannot start is said by it too. Another clone that cannot start a worker is only logged, as the Settings editor
-// writes tiaCoop.clonePath while it is typed, a second after each pause (SETTING_UPDATE_SLOW_DEBOUNCE): the next
-// request says it. The output is closed first when the window closes; what is logged after is dropped.
+// naming first setup and uv sync). The views say a request's error through one SaidOnce (said), so that errors in a
+// row of all views are said once, the TIA Viewer's and the Source Control views' together. A new worker asked for,
+// by "TIA: Restart the worker" or that message's button, that cannot start is said by showWorkerError too. Another
+// clone that cannot start a worker is only logged, as the Settings editor writes tiaCoop.clonePath while it is typed,
+// a second after each pause (SETTING_UPDATE_SLOW_DEBOUNCE): the next request says it. The output is closed first
+// when the window closes; what is logged after is dropped.
 import * as vscode from 'vscode';
 import { registerAgents } from './agents';
 import { registerObjectViewer } from './objectViewer';
 import { findClone, SetupError } from './python';
+import { SaidOnce } from './saidOnce';
 import { registerScmViews } from './scm';
 import { Shells } from './shells';
 import { ThemeService } from './themeService';
@@ -32,6 +35,7 @@ export interface Services {
     shells: Shells;
     clone: () => string | undefined;
     showWorkerError: (e: unknown) => Promise<void>;
+    said: SaidOnce;
 }
 
 export function activate(context: vscode.ExtensionContext): Services {
@@ -78,6 +82,7 @@ export function activate(context: vscode.ExtensionContext): Services {
             output.show(true);
         }
     };
+    const said = new SaidOnce(showWorkerError);
 
     context.subscriptions.push(
         { dispose: () => { open = false; output.dispose(); } }, themes, shells,
@@ -90,12 +95,12 @@ export function activate(context: vscode.ExtensionContext): Services {
             }
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => cloneAgain()),
-        ...registerObjectViewer({ worker, shells, showWorkerError, log }),
-        ...registerScmViews({ worker, shells, showWorkerError, log }).disposables,
+        ...registerObjectViewer({ worker, shells, said, log }),
+        ...registerScmViews({ worker, shells, said, log }).disposables,
         // what the agents do in TIA
         ...registerAgents({ worker, shells, log, memento: context.globalState }),
     );
-    return { output, worker, themes, shells, clone, showWorkerError };
+    return { output, worker, themes, shells, clone, showWorkerError, said };
 }
 
 export function deactivate(): void {

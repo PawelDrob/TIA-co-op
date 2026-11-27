@@ -137,11 +137,13 @@
     "viewsWelcome": [
       {
         "view": "tiaCoop.changes",
-        "contents": "No git repo is open. Open the folder of a TIA project repo to see what changed in its TIA objects."
+        "contents": "No git repo is open. Open the folder of a TIA project repo to see what changed in its TIA objects.",
+        "when": "tiaCoop.noRepo"
       },
       {
         "view": "tiaCoop.history",
-        "contents": "No git repo is open. Open the folder of a TIA project repo to see its commits."
+        "contents": "No git repo is open. Open the folder of a TIA project repo to see its commits.",
+        "when": "tiaCoop.noRepo"
       }
     ],
     "customEditors": [

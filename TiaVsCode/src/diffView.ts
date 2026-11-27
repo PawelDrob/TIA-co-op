@@ -40,8 +40,9 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { blob, blobText } from './git';
 import { notice, sentence } from './objectViewer';
+import type { SaidOnce } from './saidOnce';
 import { Shells, type ShellHost } from './shells';
-import { count, errorText, objectPaths, why, type Comparison, type SaidOnce } from './tiaTree';
+import { count, errorText, objectPaths, why, type Comparison } from './tiaTree';
 import { escapeHtml } from './webview';
 import {
     STALE_MANIFEST, UNKNOWN_MANIFEST, WORKTREE, WorkerError, type DiffResult, type Log, type Manifest,

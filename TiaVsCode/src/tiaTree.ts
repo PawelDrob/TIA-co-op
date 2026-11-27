@@ -28,8 +28,6 @@
 //   entryName(node)  -> its object's name, or its file's path
 //   message(key, text) -> the node of a line of text, as "No changes." or an error
 //   why(reason)      -> a reason of notCompared without the "not compared: " some begin with
-//   SaidOnce         a worker's error said through showWorkerError once for errors in a row of all the views: the
-//                    next is said after a request of any of them that did not fail
 //   errorText(e), count(n, word) -> an error's message; n and the word, plural but for one
 import * as vscode from 'vscode';
 import type { Manifest, ManifestObject } from './workerClient';
@@ -210,20 +208,6 @@ export function entryPaths(n: Node): string[] {
 
 export function entryName(n: Node): string {
     return n.type !== 'entry' ? '' : n.entry.type === 'object' ? n.entry.object.name : n.entry.path;
-}
-
-export class SaidOnce {
-    private failing = false;
-    constructor(private readonly say: (e: unknown) => Promise<void>) {}
-    ok(): void {
-        this.failing = false;
-    }
-    failed(e: unknown): void {
-        if (!this.failing) {
-            this.failing = true;
-            void this.say(e);
-        }
-    }
 }
 
 export function errorText(e: unknown): string {

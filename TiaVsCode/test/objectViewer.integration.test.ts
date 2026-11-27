@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
 import { registerObjectViewer, VIEWER, type ObjectViewer } from '../src/objectViewer';
+import { SaidOnce } from '../src/saidOnce';
 import { Shells } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { WorkerClient } from '../src/workerClient';
@@ -66,7 +67,7 @@ test('each kind of file is drawn in its panel by the real worker, and an .xml of
         const shells = new Shells(themes);
         const said: unknown[] = [];
         const disposables = registerObjectViewer(
-            { worker, shells, showWorkerError: async (e) => { said.push(e); }, log: l.log });
+            { worker, shells, said: new SaidOnce(async (e) => { said.push(e); }), log: l.log });
         t.after(async () => {
             disposables.forEach((d) => d.dispose());
             shells.dispose();

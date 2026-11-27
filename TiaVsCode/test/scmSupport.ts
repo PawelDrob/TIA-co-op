@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { processEnv } from '../src/python';
+import { SaidOnce } from '../src/saidOnce';
 import { registerScmViews, type ScmDelays } from '../src/scm';
 import type { Commit, CommitPage, DiffResult, Manifest, ManifestObject } from '../src/workerClient';
 import { logs, tempDir } from './support';
@@ -131,7 +132,7 @@ export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, f
     const said: unknown[] = [];
     const l = logs();
     const v = registerScmViews({
-        worker: w.worker, shells: shells as never, showWorkerError: async (e) => { said.push(e); }, log: l.log,
+        worker: w.worker, shells: shells as never, said: new SaidOnce(async (e) => { said.push(e); }), log: l.log,
     }, DELAYS);
     t.after(() => v.disposables.forEach((d) => d.dispose()));
     return { ...v, ...w, shown, said, lines: l.lines };

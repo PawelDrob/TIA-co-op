@@ -3,23 +3,32 @@
 //
 //   HistoryTree     the tree's data: with one repo, its commits; with several, a node per repo holding them. A page is
 //                   PAGE commits of the worker's commits(); "Load more commits" after the last, while there are more,
-//                   adds the next page (more(top))
+//                   adds the next page (more(top)). A repo with no commit yet: a line saying so (NO_COMMITS)
 //   a commit        its subject; as description its short id, author, how long ago (ago()) and its change reports
 //                   (the worker's reports, those of changes\reports\ made of it); its tooltip has the rest. Opened, its
 //                   objects: diff_manifest of its first parent -> it, asked for when first opened and kept, as a commit
 //                   does not change; the groups of tiaTree.groups. The first commit has no parent to compare with: a
 //                   line says so
-//   refresh(top?, objectsToo?) the commits asked for again from the first page, when HEAD or a ref changed; the
-//                   objects of each commit are kept, unless objectsToo (another tiaCoop.language)
+//   refresh(top?, objectsToo?) the commits asked for again from the first page (scm.ts says when: HEAD, a ref or a
+//                   change report changed, among others); the objects of each commit are kept, unless objectsToo
+//                   (another tiaCoop.language)
 //
-// A page that comes after a refresh asked for the list again is dropped. A request that fails is a line with the
-// error, said through SaidOnce; a commit whose objects failed is asked again when next opened, unless a newer request
-// for it was made meanwhile (another tiaCoop.language), whose answer stays.
+// A page that comes after the list changed meanwhile (a refresh, or another page added) is dropped. A request that
+// fails is a line with the error, said through SaidOnce; a commit whose objects failed is asked again when next
+// opened, unless a newer request for it was made meanwhile (another tiaCoop.language), whose answer stays.
+//
+// What the view shows when there is nothing to list:
+//   no repo found (no folder open, or none in a git repo)  no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
+//   a repo with no commit                                   NO_COMMITS
+//   the worker fails                                        the error line
+//   the first read not back yet                             no rows and no welcome text; VS Code's progress bar
+// With several repos, a repo's node holds these lines.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Repos } from './repos';
+import type { SaidOnce } from './saidOnce';
 import {
-    children, count, errorText, folderNodes, item, message, type Comparison, type Node, type SaidOnce,
+    children, count, errorText, folderNodes, item, message, type Comparison, type Node,
 } from './tiaTree';
 import type { Commit, CommitPage, Log, Manifest } from './workerClient';
 
@@ -34,6 +43,7 @@ export interface HistoryServices {
 
 export const PAGE = 50;
 export const MORE = 'tiaCoop.moreHistory';
+export const NO_COMMITS = 'No commits yet.';
 
 export type HistoryNode =
     | Node
@@ -78,9 +88,9 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
         if (!shown) {
             return;
         }
-        const now = await shown;
-        const next = this.page(top, now.commits.length).then((p) => ({
-            commits: [...now.commits, ...p.commits], more: p.error ? now.more : p.more, error: p.error,
+        const old = await shown;
+        const next = this.page(top, old.commits.length).then((p) => ({
+            commits: [...old.commits, ...p.commits], more: p.error ? old.more : p.more, error: p.error,
         }));
         await next;
         if (this.pages.get(top) === shown) {
@@ -163,6 +173,8 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
             out.push(message(`history:${top}:${pages.commits.length}`, `Could not read the commits: ${pages.error}`));
         } else if (pages.more) {
             out.push({ type: 'more', top });
+        } else if (!out.length) {
+            out.push(message(`history:${top}`, NO_COMMITS));
         }
         return out;
     }

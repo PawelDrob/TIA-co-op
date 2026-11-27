@@ -16,13 +16,22 @@
 // next. A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
 // later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce.
 // Each request's time is logged, of an answer or an error.
+//
+// What the view shows when there is nothing to list:
+//   no repo found (no folder open, or none in a git repo)  no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
+//   a repo with no commit                                   NO_COMMIT, then Changes
+//   nothing changed                                         Changes, "No changes."
+//   the worker fails                                        each section's error line
+//   the first read not back yet                             no rows and no welcome text; VS Code's progress bar
+// With several repos, a repo's node holds these lines.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { discard, discardPlan, hasHead, stage, unstage } from './git';
 import type { Repos } from './repos';
+import type { SaidOnce } from './saidOnce';
 import {
     children, count, entryName, entryPaths, errorText, folderNodes, item, message, type Comparison, type Node,
-    type SaidOnce, type Where,
+    type Where,
 } from './tiaTree';
 import { STAGED, WORKTREE, type Log, type Manifest } from './workerClient';
 
@@ -99,7 +108,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
                 vscode.TreeItemCollapsibleState.Expanded);
             t.id = `changes:${n.top}:${n.where}`;
             if ('cmp' in n.part) {
-                t.description = String(entries(n.part.cmp.manifest));
+                t.description = String(rows(n.part.cmp.manifest));
             }
             return t;
         }
@@ -157,7 +166,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
             snap = await s;
         } while (this.snapshots.get(top) !== s);
         const out: ChangesNode[] = [];
-        if (!('cmp' in snap.staged) || entries(snap.staged.cmp.manifest)) {
+        if (!('cmp' in snap.staged) || rows(snap.staged.cmp.manifest)) {
             out.push({ type: 'section', top, where: 'staged', part: snap.staged });
         }
         out.push({ type: 'section', top, where: 'changes', part: snap.changes });
@@ -199,7 +208,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
     }
 }
 
-// The rows of a manifest: its objects and the files it does not read or compare
-function entries(m: Manifest): number {
+// How many rows a manifest has: its objects and the files it does not read or compare
+function rows(m: Manifest): number {
     return m.objects.length + m.otherFiles.length + m.notCompared.length;
 }

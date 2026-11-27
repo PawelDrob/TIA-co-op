@@ -8,8 +8,9 @@
 //                           .s7res the object never had) is passed over
 //   unstage(top, paths)     git restore --staged -- <the paths in HEAD or in the index>: the index as HEAD has the
 //                           files, the working tree as it stands (a staged new file is untracked again, a staged
-//                           removal or rename back as it was). With no commit yet: git rm --cached -q -- <the paths in
-//                           the index>
+//                           removal or rename back as it was). With no commit yet: git rm --cached -f -q -- <the paths
+//                           in the index>, each untracked again; -f as git refuses a file staged and changed again
+//                           without it, and --cached writes the index only
 //   discardPlan(top, paths) -> {restore, remove}: restore, the paths whose working tree differs from the index (changed
 //                           or removed); remove, the untracked ones, which git has no copy of. What Discard loses: the
 //                           working tree's changes of restore, and the files of remove
@@ -19,6 +20,11 @@
 //                           WORKTREE (the disk has no blob)
 //   blobText(top, id)       -> the blob's text; '' for no id
 //   git(top, args)          -> git's stdout, run as said below
+//
+// Each write holds in every state of an object: new, changed, removed or renamed; staged, not, or both (staged, then
+// changed again); with a commit and without; of one file and of several (git.test.ts, the table). The rows of TIA
+// Changes offer fewer: Stage and Discard a row of Changes, whose working tree differs from the index; Unstage a row
+// of Staged Changes, which lists nothing before the first commit, so no row offers Unstage there.
 //
 // Paths are the repo's, with /, as the worker names them. Every command runs with --literal-pathspecs, as a TIA name
 // may hold a character a glob reads ([, *, ?), and with no name git reads a repo from in its environment
@@ -96,7 +102,7 @@ export async function unstage(top: string, paths: string[]): Promise<void> {
     if (!await hasHead(top)) {
         const staged = paths.filter((p) => index.has(p));
         if (staged.length) {
-            await git(top, ['rm', '--cached', '-q', '--', ...staged]);
+            await git(top, ['rm', '--cached', '-f', '-q', '--', ...staged]);
         }
         return;
     }

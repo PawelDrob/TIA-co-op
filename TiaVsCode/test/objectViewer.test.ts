@@ -10,6 +10,7 @@ import type * as vscode from 'vscode';
 import {
     ANY_XML_VIEWER, notice, OPEN_TEXT, registerObjectViewer, VIEWER, type ObjectViewer,
 } from '../src/objectViewer';
+import { SaidOnce } from '../src/saidOnce';
 import { Shells } from '../src/shells';
 import type { ViewResult } from '../src/workerClient';
 import { delay, logs, tempDir, unheard } from './support';
@@ -56,7 +57,7 @@ function viewers(t: T, failing?: string) {
     const said: unknown[] = [];
     const l = logs();
     const disposables = registerObjectViewer(
-        { worker, shells, showWorkerError: async (e) => { said.push(e); }, log: l.log }, DELAYS);
+        { worker, shells, said: new SaidOnce(async (e) => { said.push(e); }), log: l.log }, DELAYS);
     t.after(() => disposables.forEach((d) => d.dispose()));
     const provider = stub.editors.get(VIEWER)!.provider as ObjectViewer;
     const open = (uri: Uri = Uri.file(FILE)) => {

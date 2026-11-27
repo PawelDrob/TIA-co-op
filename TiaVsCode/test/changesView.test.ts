@@ -1,12 +1,14 @@
 // TIA Changes (changesView.ts, repos.ts) on the stand-in of VS Code, a worker whose answers the test gives and repos
 // made in temp folders: the sections and groups drawn, the repos listed, the git writes of a row's buttons read back
-// from the repo, when it is asked again, and which answer is shown; and what package.json gives the two views.
+// from the repo, what makes each view read again, which answer is shown, what a root with no rows shows; and what
+// package.json gives the two views.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { NO_COMMIT } from '../src/changesView';
-import { CHANGES_VIEW, HISTORY_VIEW } from '../src/scm';
+import { Repos, type RepoEvent, type RepoGit } from '../src/repos';
+import { CHANGES_VIEW, HISTORY_VIEW, NO_REPO } from '../src/scm';
 import { changeUri, decoration, type Comparison } from '../src/tiaTree';
 import { WorkerError } from '../src/workerClient';
 import {
@@ -114,7 +116,8 @@ test('several repos: a node each, a repo once though two of its folders are open
             `Plant (${plant})`, '  Changes (0)', '    No changes.',
             `Line (${line})`, '  Changes (0)', '    No changes.',
         ]);
-        assert.deepEqual(await draw(tree(HISTORY_VIEW)), [`Plant (${plant})`, `Line (${line})`]);
+        assert.deepEqual(await draw(tree(HISTORY_VIEW)),
+            [`Plant (${plant})`, '  No commits yet.', `Line (${line})`, '  No commits yet.']);
     });
 
 test('a manifest that fails: its line says why, and the error is said once for the errors in a row', async (t) => {
@@ -237,8 +240,8 @@ function watcher(folder: string) {
     return stub.watchers.find((w) => (w.pattern.base as { fsPath: string }).fsPath === folder && !w.disposed)!;
 }
 
-test('a change of a file or of the index asks TIA Changes again, once, a while after the last; one of HEAD or a ref '
-    + 'TIA History too; another file of .git nothing', async (t) => {
+test('a change of a file or of the index asks TIA Changes again, once, a while after the last; one of HEAD, a ref '
+    + 'or a change report TIA History too; another file of .git nothing', async (t) => {
     const top = repo(t);
     const v = views(t, [top], answers());
     await draw(tree(CHANGES_VIEW));
@@ -259,14 +262,120 @@ test('a change of a file or of the index asks TIA Changes again, once, a while a
     w.changed.fire(Uri.file(path.join(top, 'plc', 'x.s7dcl')));
     await delay(DELAYS.refresh / 2);
     assert.deepEqual(await fire('plc/y.s7dcl', 'created'), [4, 1], 'two events, one refresh');
-    assert.deepEqual(events, [{ top, head: false }]);
+    assert.deepEqual(events, [{ top, head: false, reports: false }]);
     assert.deepEqual(await fire('.git/index'), [6, 1]);
     assert.deepEqual(await fire('.git/objects/ab/cdef'), [6, 1]);
     assert.deepEqual(await fire('.git/index.lock', 'created'), [6, 1]);
     assert.deepEqual(await fire('.git/refs/heads/main'), [8, 2]);
     assert.deepEqual(await fire('.git/HEAD'), [10, 3]);
     assert.deepEqual(await fire('.git/packed-refs', 'deleted'), [12, 4]);
+    assert.deepEqual(await fire('changes/reports/2026-11-27_0123abc.html', 'created'), [14, 5], 'a change report');
+    assert.deepEqual(await fire('Changes/Reports/old.html', 'deleted'), [16, 6], 'of any case, as on Windows');
+    assert.deepEqual(await fire('changes/notes.txt'), [18, 6], 'beside the reports: a file of the working tree');
+    assert.deepEqual(events.slice(1).map((e) => [(e as RepoEvent).head, (e as RepoEvent).reports]), [
+        [false, false], [true, false], [true, false], [true, false], [false, true], [false, true], [false, false],
+    ]);
 });
+
+test('the open folders changed: both views asked again; a refresh button its own view, the repos looked for again',
+    async (t) => {
+        const plant = repo(t), line = repo(t, true, 'Line');
+        const v = views(t, [plant], answers());
+        const counts = async () => {
+            await draw(tree(CHANGES_VIEW));
+            await draw(tree(HISTORY_VIEW));
+            return [manifestsAsked(v.asked).length, v.asked.filter((a) => a.method === 'commits').length];
+        };
+        assert.deepEqual(await counts(), [2, 1]);
+        stub.setFolders([plant]);
+        assert.deepEqual(await counts(), [4, 2], 'the folders changed');
+        stub.folders = [{ uri: { fsPath: plant } }, { uri: { fsPath: line } }];  // no event: a refresh looks again
+        await stub.commands.get('tiaCoop.refreshChanges')!();
+        assert.deepEqual(await counts(), [8, 3], 'refresh of TIA Changes: two repos now, History of the new one');
+        assert.deepEqual(await v.repos.list(), [plant, line]);
+        await stub.commands.get('tiaCoop.refreshHistory')!();
+        assert.deepEqual(await counts(), [8, 5], 'refresh of TIA History: its two repos');
+    });
+
+// A git whose answers the test gives: toplevel and gitDirs wait until the test ends them
+function slowGit() {
+    const tops: { folder: string; end: (top: string | undefined) => void }[] = [];
+    const dirs: { top: string; end: () => void }[] = [];
+    const look: RepoGit = {
+        toplevel: (folder) => new Promise((end) => tops.push({ folder, end })),
+        gitDirs: (top) => new Promise((end) => dirs.push({ top, end: () => end([path.join(top, '.git')]) })),
+    };
+    return { look, tops, dirs };
+}
+
+const watchedNow = () => stub.watchers.filter((w) => !w.disposed).map((w) => w.pattern.base.fsPath);
+
+test('two looks for the repos, the older ending last: the newer decides what is watched and what is found',
+    async (t) => {
+        stub.reset();
+        const plant = repo(t), line = repo(t, true, 'Line');
+        let folders = [plant];
+        const g = slowGit();
+        const repos = new Repos(() => folders, DELAYS.refresh, g.look);
+        t.after(() => repos.dispose());
+        const found: string[][] = [];
+        repos.onDidFind((tops) => found.push(tops));
+        const older = repos.list();
+        folders = [line];
+        repos.foldersChanged();
+        const newer = repos.list();
+        g.tops[1].end(line);
+        await until('the newer one watches', () => g.dirs.length === 1);
+        g.dirs[0].end();
+        assert.deepEqual(await newer, [line]);
+        g.tops[0].end(plant);
+        await older;
+        assert.deepEqual([watchedNow(), found], [[line], [[line]]]);
+    });
+
+test('a look for the repos still asking for a git folder when a newer one ends: it watches nothing', async (t) => {
+    stub.reset();
+    const plant = repo(t);
+    let folders = [plant];
+    const g = slowGit();
+    const repos = new Repos(() => folders, DELAYS.refresh, g.look);
+    t.after(() => repos.dispose());
+    const found: string[][] = [];
+    repos.onDidFind((tops) => found.push(tops));
+    const older = repos.list();
+    g.tops[0].end(plant);
+    await until('the older one asks for the git folder', () => g.dirs.length === 1);
+    folders = [];
+    repos.foldersChanged();
+    assert.deepEqual(await repos.list(), []);
+    g.dirs[0].end();
+    await older;
+    assert.deepEqual([watchedNow(), found], [[], [[]]]);
+});
+
+// What each view's root shows when it has no rows of a repo, and VS Code's welcome text (package.json, when NO_REPO)
+const noRepo = () => stub.executed.filter((c) => c[0] === 'setContext' && c[1] === NO_REPO).map((c) => c[2]);
+
+test('no folder open, or none in a repo: no rows, and NO_REPO set, which shows the welcome text', async (t) => {
+    for (const folders of [[], [tempDir(t)]]) {
+        views(t, folders, answers());
+        assert.deepEqual([await draw(tree(CHANGES_VIEW)), await draw(tree(HISTORY_VIEW))], [[], []]);
+        assert.deepEqual(noRepo(), [true]);
+    }
+});
+
+test('the first read not back yet: NO_REPO is false, so VS Code shows no welcome text but its progress bar',
+    async (t) => {
+        const top = repo(t);
+        const v = views(t, [top]);
+        let rows: unknown[] | undefined;
+        void Promise.resolve(tree(CHANGES_VIEW).getChildren()).then((r) => { rows = r; });
+        await until('the first manifest asked', () => v.asked.length === 1);
+        assert.deepEqual([noRepo(), rows], [[false], undefined]);
+        stub.setFolders([]);
+        await v.repos.list();
+        assert.deepEqual(noRepo(), [false, true], 'the folder closed');
+    });
 
 test("a worktree of git: its git folder and the common one, outside the tree, are watched too", async (t) => {
     const top = repo(t);
@@ -325,6 +434,6 @@ test("package.json: the two views in the Source Control sidebar, their buttons o
             'tiaCoop.discardObject', 'tiaCoop.moreHistory']) {
             assert.ok(hidden.includes(c), `${c} is not in the command palette: it takes a row`);
         }
-        assert.deepEqual(PKG.contributes.viewsWelcome.map((w: { view: string }) => w.view),
-            [CHANGES_VIEW, HISTORY_VIEW]);
+        assert.deepEqual(PKG.contributes.viewsWelcome.map((w: { view: string; when: string }) => [w.view, w.when]),
+            [[CHANGES_VIEW, NO_REPO], [HISTORY_VIEW, NO_REPO]], 'the welcome text only when no repo is found');
     });

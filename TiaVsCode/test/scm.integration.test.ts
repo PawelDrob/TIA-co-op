@@ -1,9 +1,10 @@
 // TIA Changes, TIA History and the TIA Diff tab on the real worker, shells and theme service, in a project repo made
 // from the change report's fixtures (as the worker's test_changes.py makes one): staged, changed, renamed, removed
 // and HMI objects, a file the report does not read and one it does not compare. The objects are listed, staged and
-// unstaged together with their files, drawn in the tab (side by side and stacked), and a commit's objects listed. The
-// times, from the request to the tree drawn or the tab's html, are told as the test's diagnostic: diff_manifest of each
-// section and commit, and diff_object of each object, first and again.
+// unstaged together with their files, drawn in the tab (side by side and stacked), and a commit's objects listed; in
+// a repo of two PLCs too, whose objects are grouped by device and have the same names in each. The times, from the
+// request to the tree drawn or the tab's html, are told as the test's diagnostic: diff_manifest of each section and
+// commit, and diff_object of each object, first and again.
 //
 // TIA_VSCODE_PAGES=<folder>: the tab's html of each object drawn is also written there (<name>-side.html,
 // <name>-stacked.html), whole pages for a browser to render, the notes of the comparison on the Changes ones.
@@ -16,6 +17,7 @@ import { test } from 'node:test';
 import type * as vscode from 'vscode';
 import { LAYOUT_MESSAGE } from '../src/diffView';
 import { CHANGES_VIEW, HISTORY_VIEW, registerScmViews } from '../src/scm';
+import { SaidOnce } from '../src/saidOnce';
 import { Shells } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { WorkerClient } from '../src/workerClient';
@@ -44,12 +46,37 @@ _put(root, {FILLER: screen('Filler', 10, rect('lamp', 40), template='Main'), 'pl
 os.remove(os.path.join(root, B))
 `;
 
+// Two PLCs with a block X each (.s7dcl and .s7res) and a tag table each, as test_changes.py has them: the tables
+// changed in a commit; X of PLC_1 changed and staged, X of PLC_2 changed in both files and not staged
+const MAKE_DEVICES = `
+import os, sys
+from TiaChangeReports.tests.test_change_reports import RES, SRC, _git, _put
+from TiaChangeReports.tests.test_plc_tags import table, tag
+from TiaVsCode.worker.tests.test_changes import X, commit
+root = sys.argv[1]
+os.makedirs(root)
+_git(root, 'init', '-q')
+_git(root, 'config', 'core.autocrlf', 'false')
+plcs = ('PLC_1', 'PLC_2')
+first = {}
+for p in plcs:
+    first.update({'plc/%s/blocks/X.s7dcl' % p: X, 'plc/%s/blocks/X.s7res' % p: RES,
+                  'plc/%s/tags/Tags.xml' % p: table('Tags', tag('run', '%M1.0'))})
+commit(root, first, 'The first export')
+commit(root, {'plc/%s/tags/Tags.xml' % p: table('Tags', tag('run', '%M1.1')) for p in plcs}, 'run on M1.1')
+changed = X.replace('I_Contact( #b )', 'I_Contact( #a )')
+_put(root, {'plc/PLC_1/blocks/X.s7dcl': changed, 'plc/PLC_2/blocks/X.s7dcl': changed,
+            'plc/PLC_2/blocks/X.s7res': RES + '\\n'})
+_git(root, 'add', '--', 'plc/PLC_1/blocks/X.s7dcl')
+`;
+
 const CALLER = ['plc/blocks/Calls/Caller.s7dcl', 'plc/blocks/Calls/Caller.s7res'];
 const CALLER2 = ['plc/blocks/Calls/Caller2.s7dcl', 'plc/blocks/Calls/Caller2.s7res'];
 
-test('the views and the tab on the real worker: listed, staged, unstaged, drawn, with their times', async (t) => {
+// The views on the real worker, shells and theme service, over a project repo made by the script given
+function realViews(t: Parameters<typeof tempDir>[0], make: string) {
     const root = path.join(tempDir(t), 'Plant');
-    execFileSync(PYTHON, ['-X', 'utf8', '-c', MAKE_PROJECT, root], { cwd: CLONE });
+    execFileSync(PYTHON, ['-X', 'utf8', '-c', make, root], { cwd: CLONE });
     stub.reset();
     stub.config['tiaCoop.theme'] = 'tia';
     stub.folders = [{ uri: { fsPath: root } }];
@@ -59,7 +86,7 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     const themes = new ThemeService({ fsPath: tempDir(t) } as vscode.Uri, () => CLONE, l.log);
     const shells = new Shells(themes);
     const said: unknown[] = [];
-    const v = registerScmViews({ worker, shells, showWorkerError: async (e) => { said.push(e); }, log: l.log });
+    const v = registerScmViews({ worker, shells, said: new SaidOnce(async (e) => { said.push(e); }), log: l.log });
     t.after(async () => {
         v.disposables.forEach((d) => d.dispose());
         shells.dispose();
@@ -67,6 +94,11 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
         await worker.dispose();
         fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
     });
+    return { root, v, said, l };
+}
+
+test('the views and the tab on the real worker: listed, staged, unstaged, drawn, with their times', async (t) => {
+    const { root, v, said, l } = realViews(t, MAKE_PROJECT);
     const pagesDir = process.env.TIA_VSCODE_PAGES;
     const times: string[] = [];
     const timed = async <R>(what: string, f: () => Promise<R>) => {
@@ -150,4 +182,42 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     assert.deepEqual(l.lines.filter((x) => x.level !== 'info'), []);
     times.push(...l.lines.filter((x) => x.text.startsWith('diff_manifest')).map((x) => x.text.replace(root, 'Plant')));
     t.diagnostic(times.join('; '));
+});
+
+// The row of an object in a section of TIA Changes and a group (a device here)
+async function row(p: ReturnType<typeof tree>, section: string, group: string, label: string): Promise<unknown> {
+    const find = async (n: unknown, l: string) => (await p.getChildren(n)).find((c) => p.getTreeItem(c).label === l);
+    return find(await find(await find(undefined, section), group), label);
+}
+
+test('a repo of two PLCs on the real worker: listed by device, an object of two files staged and unstaged, '
+    + 'a commit opened', async (t) => {
+    const { root, said, l } = realViews(t, MAKE_DEVICES);
+    const changes = tree(CHANGES_VIEW);
+    const x1 = 'plc/PLC_1/blocks/X.s7dcl', x2 = ['plc/PLC_2/blocks/X.s7dcl', 'plc/PLC_2/blocks/X.s7res'];
+    assert.deepEqual(await draw(changes), [
+        'Staged Changes (1)', '  PLC_1 (1)', '    X [M] (Program blocks)',
+        'Changes (1)', '  PLC_2 (1)', '    X [M] (Program blocks)',
+    ]);
+    const files = () => {
+        const s = status(root);
+        return [x1, ...x2].map((f) => s[f]);
+    };
+    await stub.commands.get('tiaCoop.stageObject')!(await row(changes, 'Changes', 'PLC_2', 'X'));
+    assert.deepEqual(files(), ['M ', 'M ', 'M '], 'X of PLC_2 staged, both its files');
+    assert.deepEqual(await draw(changes), [
+        'Staged Changes (2)', '  PLC_1 (1)', '    X [M] (Program blocks)', '  PLC_2 (1)', '    X [M] (Program blocks)',
+        'Changes (0)', '  No changes.',
+    ]);
+    await stub.commands.get('tiaCoop.unstageObject')!(await row(changes, 'Staged Changes', 'PLC_2', 'X'));
+    assert.deepEqual(files(), ['M ', ' M', ' M'], 'X of PLC_2 unstaged, both its files; X of PLC_1 as it was');
+
+    const history = await draw(tree(HISTORY_VIEW), () => true);
+    assert.deepEqual(history.map((x) => x.replace(/ \([0-9a-f]{7} · .*\)$/, '')),
+        [
+            'run on M1.1', '  PLC_1 (1)', '    Tags [M] (PLC tags)', '  PLC_2 (1)', '    Tags [M] (PLC tags)',
+            'The first export', '  The first commit: there is no commit before it to compare with.',
+        ]);
+    assert.deepEqual(said, []);
+    assert.deepEqual(l.lines.filter((x) => x.level !== 'info'), []);
 });

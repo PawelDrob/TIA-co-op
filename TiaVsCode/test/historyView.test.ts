@@ -2,8 +2,8 @@
 // at a time, a commit's objects asked for when it is opened and kept, and which answer is shown.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ago, PAGE } from '../src/historyView';
-import { CHANGES_VIEW, HISTORY_VIEW } from '../src/scm';
+import { ago, NO_COMMITS, PAGE } from '../src/historyView';
+import { CHANGES_VIEW, HISTORY_VIEW, NO_REPO } from '../src/scm';
 import { WorkerError, type Commit } from '../src/workerClient';
 import { BLOCK, commit, draw, manifest, node, obj, repo, tree, until, views, type Asked } from './scmSupport';
 import { delay } from './support';
@@ -77,6 +77,21 @@ test('a page that comes after a refresh is dropped', async (t) => {
         'Load more commits']);
 });
 
+test('"Load more commits" clicked twice while the next page is read, the older ending last: the newer one shown',
+    async (t) => {
+        const h = history(t, (a) => (a.method === 'commits' && a.args[1] === 0 ? { commits: [C3], more: true }
+            : undefined));
+        await draw(h.p);
+        const first = h.history.more(h.top), second = h.history.more(h.top);
+        await until('both pages asked', () => pages(h.asked).length === 3);
+        const [older, newer] = h.asked.filter((a) => a.method === 'commits').slice(1);
+        newer.answer({ commits: [C2], more: true });
+        await second;
+        older.answer({ commits: [C1], more: false });
+        await first;
+        assert.deepEqual((await draw(h.p)).map((l) => l.split(' (')[0]), ['Seal-in on A', 'Tags', 'Load more commits']);
+    });
+
 test('a refresh while the commits are read: the newer list is shown, not the older one that comes later',
     async (t) => {
         const h = history(t, () => undefined);
@@ -132,6 +147,25 @@ test('a commit of no TIA object, and one whose objects fail: a line each; the fa
         assert.deepEqual((await draw(h.p, () => true)).filter((l) => l.startsWith('  ')),
             ['  No TIA object changed.', '  No TIA object changed.']);
     });
+
+test('a repo with no commit: a line says so, not the welcome text of no repo', async (t) => {
+    const top = repo(t, false);
+    views(t, [top], (a) => (a.method === 'commits' ? { commits: [], more: false } : undefined));
+    assert.deepEqual(await draw(tree(HISTORY_VIEW)), [NO_COMMITS]);
+});
+
+test('the first read of the commits not back yet: no rows, and NO_REPO false, so no welcome text', async (t) => {
+    const top = repo(t);
+    const v = views(t, [top]);
+    let rows: unknown[] | undefined;
+    void Promise.resolve(tree(HISTORY_VIEW).getChildren()).then((r) => { rows = r; });
+    await until('the commits asked', () => v.asked.length === 1);
+    const noRepo = stub.executed.filter((c) => c[0] === 'setContext' && c[1] === NO_REPO).map((c) => c[2]);
+    assert.deepEqual([noRepo, rows], [[false], undefined]);
+    v.asked[0].answer({ commits: [C1], more: false });
+    await until('drawn', () => rows !== undefined);
+    assert.equal(rows!.length, 1);
+});
 
 test('commits that fail: a line says why, and it is said', async (t) => {
     const h = history(t, (a) => (a.method === 'commits' ? new Error('git log failed') : undefined));

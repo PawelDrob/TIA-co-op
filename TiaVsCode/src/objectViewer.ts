@@ -17,10 +17,11 @@
 //     notice that it is drawn; a drawing that comes sooner is shown with no notice before it.
 //   - shows the drawing (a block, a PLC tag table, an HMI object), else a notice with "Open in Text Editor": the
 //     worker's reason for a file it does not draw (raw_fallback), or the error of the request, which is also said
-//     through showWorkerError, once for errors in a row of all views: the next is said after a draw of any view
-//     that did not fail, so that a worker that is down is said once, not by each view open. A resource that is no
-//     file on disk (a file at a git revision) is not asked for, nor a file not there (removed, or not yet written
-//     again by an export): their notices say so, and the latter is drawn when the file is made.
+//     through the extension's one SaidOnce, shared with the Source Control views: once for errors in a row of all
+//     views, the next after a request of any view that did not fail, so that a worker that is down is said once, not
+//     by each view open. A resource that is no file on disk (a file at a git revision) is not asked for, nor a file
+//     not there (removed, or not yet written again by an export): their notices say so, and the latter is drawn when
+//     the file is made.
 //   - draws again when the file, or the .s7res beside an .s7dcl, is written, made or removed, DELAYS.reload after
 //     the last of such events, as a save or an export writes in several steps. The page is written only when the
 //     drawing differs from the last one written: the same drawing leaves the page as it stands. A page written again
@@ -30,6 +31,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import type { SaidOnce } from './saidOnce';
 import { Shells, type ShellHost } from './shells';
 import { escapeHtml } from './webview';
 import type { Log, ViewResult } from './workerClient';
@@ -53,7 +55,7 @@ const TEXT_EDITOR = 'default';
 export interface ViewerServices {
     worker: { viewObject(path: string): Promise<ViewResult> };
     shells: { show(host: ShellHost, title: string, body: string): Promise<void> };
-    showWorkerError: (e: unknown) => Promise<void>;
+    said: SaidOnce;
     log: Log;
 }
 
@@ -89,16 +91,9 @@ export class ObjectViewer implements vscode.CustomReadonlyEditorProvider {
         return { uri, dispose: () => undefined };
     }
 
-    private readonly errors: Errors = { failing: false };
-
     resolveCustomEditor(document: vscode.CustomDocument, panel: vscode.WebviewPanel): void {
-        new View(document.uri, panel, this.services, this.delays, this.errors);
+        new View(document.uri, panel, this.services, this.delays);
     }
-}
-
-// What the views share of their errors
-interface Errors {
-    failing: boolean;                   // a draw failed and was said, and none has succeeded since
 }
 
 class View {
@@ -111,7 +106,7 @@ class View {
     private disposed = false;
 
     constructor(private readonly uri: vscode.Uri, private readonly panel: vscode.WebviewPanel,
-        private readonly services: ViewerServices, private readonly delays: Delays, private readonly errors: Errors) {
+        private readonly services: ViewerServices, private readonly delays: Delays) {
         this.name = path.basename(uri.fsPath);
         panel.webview.options = Shells.options;
         this.subscriptions.push(
@@ -164,10 +159,9 @@ class View {
         clearTimeout(this.noticeTimer);
         this.show(title, body);
         if (failed === undefined) {
-            this.errors.failing = false;
-        } else if (!this.errors.failing) {
-            this.errors.failing = true;
-            void this.services.showWorkerError(failed);
+            this.services.said.ok();
+        } else {
+            this.services.said.failed(failed);
         }
     }
 

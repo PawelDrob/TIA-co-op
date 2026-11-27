@@ -10,21 +10,34 @@
 //   tiaCoop.refreshChanges, tiaCoop.refreshHistory  the views' refresh buttons, which also look for the repos again
 //   tiaCoop.moreHistory(top)         "Load more commits"
 //
-// TIA Changes is asked again delays.refresh (SCM_DELAYS) after the last change of a repo's files or index, TIA History
-// when HEAD or a ref changed too (repos.ts); both when the workspace's folders change, and when tiaCoop.language
-// changes, as a manifest is drawn in it. The views and the tab say a worker's error once for errors in a row of all of
-// them (SaidOnce). The badges of the rows are decorations of their resources (tiaTree.decoration); the raw diff's sides
-// at a revision are text of REV_SCHEME (diffView.revText).
+// What makes a view read again, delays.refresh (SCM_DELAYS) after the last event of a repo (repos.ts):
+//   a file of the working tree, the index          TIA Changes, of that repo
+//   HEAD, a branch or tag                          both, of that repo
+//   a file in changes\reports\ (a change report)   both, of that repo: History for its count of reports
+//   the workspace's folders                        both, all repos, looked for again
+//   the setting tiaCoop.language                   both, all repos, and History the objects of each commit too
+//   a refresh button                               its view, all repos, looked for again
+// Which answer a view shows when two reads are in flight is in its module's head; which repos, in repos.ts.
+//
+// NO_REPO, a context key, is true when the newest look for the repos found none. The views' welcome text (package.json,
+// viewsWelcome) shows only then. Without the key, VS Code would show it whenever a tree has no rows, also while the
+// first read is not back, and say "No git repo is open" while a repo's changes are read.
+//
+// The views and the tab say a worker's error through services.said, the extension's one SaidOnce. The badges of the
+// rows are decorations of their resources (tiaTree.decoration); the raw diff's sides at a revision are text of
+// REV_SCHEME (diffView.revText).
 import * as vscode from 'vscode';
 import { ChangesTree, type ChangesNode } from './changesView';
 import { DIFF_DELAYS, DiffPanel, REV_SCHEME, revText, type DiffDelays, type DiffServices } from './diffView';
 import { HistoryTree } from './historyView';
 import { REFRESH, Repos } from './repos';
-import { decoration, SaidOnce, type Comparison } from './tiaTree';
+import type { SaidOnce } from './saidOnce';
+import { decoration, type Comparison } from './tiaTree';
 import type { CommitPage, Log, Manifest } from './workerClient';
 
 export const CHANGES_VIEW = 'tiaCoop.changes';
 export const HISTORY_VIEW = 'tiaCoop.history';
+export const NO_REPO = 'tiaCoop.noRepo';
 
 export interface ScmServices {
     worker: DiffServices['worker'] & {
@@ -32,7 +45,7 @@ export interface ScmServices {
         diffManifest(repo: string, rev1: string, rev2?: string): Promise<Manifest>;
     };
     shells: DiffServices['shells'];
-    showWorkerError: (e: unknown) => Promise<void>;
+    said: SaidOnce;
     log: Log;
 }
 
@@ -50,8 +63,7 @@ export interface ScmViews {
 }
 
 export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_DELAYS): ScmViews {
-    const { worker, shells, log } = services;
-    const said = new SaidOnce(services.showWorkerError);
+    const { worker, shells, said, log } = services;
     const repos = new Repos(() => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath), delays.refresh);
     const changes = new ChangesTree(repos, { worker, said, log });
     const history = new HistoryTree(repos, { worker, said, log });
@@ -62,9 +74,10 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
         vscode.window.createTreeView(HISTORY_VIEW, { treeDataProvider: history, showCollapseAll: true }),
         vscode.window.registerFileDecorationProvider({ provideFileDecoration: decoration }),
         vscode.workspace.registerTextDocumentContentProvider(REV_SCHEME, { provideTextDocumentContent: revText }),
+        repos.onDidFind((tops) => void vscode.commands.executeCommand('setContext', NO_REPO, !tops.length)),
         repos.onDidChange((e) => {
             changes.refresh(e.top);
-            if (e.head) {
+            if (e.head || e.reports) {
                 history.refresh(e.top);
             }
         }),
