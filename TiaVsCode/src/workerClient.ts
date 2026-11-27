@@ -3,7 +3,7 @@
 //
 //   request(method, params, timeoutMs?) -> the result; WorkerError with the worker's code when it refuses,
 //                                          SetupError (python.ts) when no clone is found, tiaCoop.clonePath is
-//                                          no clone or the clone has no .venv,
+//                                          no clone, the clone has no .venv or its python.exe does not start,
 //                                          WorkerTimeout, WorkerStopped
 //   viewObject, diffManifest, diffObject, commits, statusSnapshot -> request of that method, the language added
 //   start()      starts the worker now, not at the first request
@@ -257,7 +257,13 @@ export class WorkerClient {
         if (this.opts.cacheDir) {
             args.push('--cache-dir', this.opts.cacheDir);
         }
-        const proc = startPython(this.spawn, python, clone!, args, this.opts.env ?? process.env);
+        let proc: ChildProcess;
+        try {
+            proc = startPython(this.spawn, python, clone!, args, this.opts.env ?? process.env);
+        } catch (e) {
+            this.failAll(e as SetupError);          // no end to count: the next request tries again
+            return;
+        }
         this.proc = proc;
         this.stderrTail = [];
         let ended = false;

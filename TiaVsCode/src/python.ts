@@ -5,10 +5,13 @@
 //                                  extension's folder, the workspace's folders) that lies in a clone, else undefined
 //   isClone(folder)             -> whether a folder is a TIA-co-op clone: it holds the worker and the change report
 //   interpreter(clone)          -> <clone>\.venv\Scripts\python.exe, checked: SetupError when no clone is found,
-//                                  tiaCoop.clonePath is no clone or the clone has no .venv, with what to do
+//                                  tiaCoop.clonePath is no clone (one without the two files of MARKS) or the
+//                                  clone has no .venv, with what to do
 //   processEnv(env)             -> env without the names git reads a repo from (GIT_CONTEXT)
 //   startPython(spawn, python, clone, args, env) -> python <args> started in the clone's folder, with processEnv(env),
-//                                  its stdio piped and no window
+//                                  its stdio piped and no window; SetupError (noVenv) when python is no program
+//                                  Windows can start, as Node's spawn then throws (EFTYPE) instead of telling it by
+//                                  'error'
 //   endedHow(code, signal)      -> how a process ended, in words
 //
 // A worktree of the clone is a clone too, with a .venv of its own.
@@ -31,7 +34,8 @@ export const SETUP = 'powershell -NoProfile -ExecutionPolicy Bypass -File tools/
 
 export type SetupProblem = 'noClone' | 'notAClone' | 'noVenv';
 
-// A clone or its .venv that is not there: message says what to do; problem tells the three apart
+// A clone or its .venv that is not there, or a .venv whose python.exe does not start: message says what to do;
+// problem tells the three apart
 export class SetupError extends Error {
     constructor(readonly problem: SetupProblem, message: string) {
         super(message);
@@ -78,7 +82,7 @@ export function interpreter(clone: string | undefined): string {
     }
     if (!isClone(clone)) {
         throw new SetupError('notAClone', `tiaCoop.clonePath is ${clone}, which is no TIA-co-op clone `
-            + '(it has no TiaVsCode\\worker): set it to the folder of your clone.');
+            + `(a clone holds ${MARKS.join(' and ')}): set it to the folder of your clone.`);
     }
     const py = path.join(clone, '.venv', 'Scripts', 'python.exe');
     if (!fs.existsSync(py)) {
@@ -92,7 +96,12 @@ export type Spawn = (command: string, args: readonly string[], options: SpawnOpt
 
 export function startPython(spawn: Spawn, python: string, clone: string, args: readonly string[],
     env: NodeJS.ProcessEnv): ChildProcess {
-    return spawn(python, args, { cwd: clone, env: processEnv(env), stdio: 'pipe', windowsHide: true });
+    try {
+        return spawn(python, args, { cwd: clone, env: processEnv(env), stdio: 'pipe', windowsHide: true });
+    } catch (e) {
+        throw new SetupError('noVenv', `${python} could not be started (${(e as Error).message}): run first setup `
+            + `in the clone, ${SETUP}, or uv sync.`);
+    }
 }
 
 export function endedHow(code: number | null, signal: NodeJS.Signals | null): string {

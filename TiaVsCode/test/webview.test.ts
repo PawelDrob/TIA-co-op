@@ -7,7 +7,7 @@ import { csp, shellHtml, THEME_LOADED, THEME_MESSAGE, themeMessage, withNonce } 
 
 const SOURCE = 'https://file+.vscode-resource.vscode-cdn.net';
 
-test('the policy fetches nothing and runs only scripts with the nonce', () => {
+test("the policy fetches only the webview's own resources, and runs only scripts with the nonce", () => {
     const p = csp(SOURCE, 'N1');
     assert.ok(p.startsWith("default-src 'none'; "));
     assert.match(p, /script-src 'nonce-N1'$/);
@@ -27,7 +27,7 @@ test("the nonce goes on every <script> tag and nothing inside a script's text", 
         + '<p>&lt;script&gt;</p><script nonce="N">\nf()</script ></div>');
 });
 
-test('the page: the policy, the title, the theme block after the head, the fragment and the script, all with the nonce',
+test('the page: the policy, the title, the theme block in the head, the fragment and the script, all with the nonce',
     () => {
         const html = shellHtml({ cspSource: SOURCE, nonce: 'N2', title: 'FB_<Motor> & "Pump"',
             themeCss: '@media screen{.ldiff{--page:rgba(1,2,3,1);}}</style>',
@@ -36,6 +36,7 @@ test('the page: the policy, the title, the theme block after the head, the fragm
         assert.ok(html.includes('<title>FB_&lt;Motor&gt; &amp; &quot;Pump&quot;</title>'));
         assert.ok(html.includes('<style id="tia-theme">@media screen{.ldiff{--page:rgba(1,2,3,1);}}<\\/style></style>'),
             'a </ in the block does not end its element');
+        assert.ok(html.indexOf('<style id="tia-theme">') < html.indexOf('</head>'));
         const scripts = html.match(/<script[^>]*>/g)!;
         assert.equal(scripts.length, 2);
         assert.ok(scripts.every((s) => s.includes('nonce="N2"')));

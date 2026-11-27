@@ -12,21 +12,23 @@ import { stub } from './vscodeStub';
 
 type T = Parameters<typeof tempDir>[0];
 
-function start(t: T): Services & { restarts: () => number; cloneAsked: () => number } {
+// The services, and close(): the window closed, every subscription of the extension disposed
+function start(t: T): Services & { restarts: () => number; cloneAsked: () => number; close: () => void } {
     stub.reset();
     stub.config['tiaCoop.theme'] = 'tia';
     const subscriptions: vscode.Disposable[] = [];
     const context = { extensionPath: fakeClone(t), globalStorageUri: { fsPath: tempDir(t) }, subscriptions };
     const services = activate(context as unknown as vscode.ExtensionContext);
-    t.after(() => {
+    const close = () => {
         for (const s of subscriptions) {
             s.dispose();
         }
-    });
+    };
+    t.after(close);
     let restarts = 0, cloneAsked = 0;
     services.worker.restart = () => { restarts++; };
     services.worker.cloneChanged = () => { cloneAsked++; };
-    return { ...services, restarts: () => restarts, cloneAsked: () => cloneAsked };
+    return { ...services, restarts: () => restarts, cloneAsked: () => cloneAsked, close };
 }
 
 test('the commands: a new worker, and the output', (t) => {
@@ -85,3 +87,12 @@ test('a clone missing or wrong: the message opens the setting; another error the
         await s.showWorkerError(new SetupError('noVenv', 'No .venv: run first setup.'));
         assert.equal(stub.outputShown, 1, 'a missing .venv is not mended in the settings');
     });
+
+test('a theme read that ends after the window closed: nothing written to the output, closed by then', async (t) => {
+    const s = start(t);
+    stub.config['tiaCoop.theme'] = 'file';
+    stub.config['tiaCoop.themeFile'] = 'C:\\t\\mine.json';
+    const css = s.themes.css();             // the fake clone's python.exe is no program: the read fails, later
+    s.close();
+    assert.equal(await css, '');
+});

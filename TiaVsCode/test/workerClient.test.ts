@@ -140,7 +140,7 @@ test('a new worker starts after an end unasked though nothing waits, after the b
     assert.ok(c.running);
 });
 
-test('after as many ends in a row as the backoff has steps the client gives up, until restart', async (t) => {
+test('at the end in a row after the last step of the backoff the client gives up, until restart', async (t) => {
     const f = fakeSpawn();
     const workers = f.workers;
     const c = new WorkerClient({
@@ -281,7 +281,7 @@ test('a clone that is missing, no clone or has no .venv is a SetupError that say
     async (t) => {
         const cases: [string | undefined, string, RegExp][] = [
             [undefined, 'noClone', /set tiaCoop\.clonePath/],
-            [tempDir(t), 'notAClone', /no TIA-co-op clone/],
+            [tempDir(t), 'notAClone', /no TIA-co-op clone.*worker\\__main__\.py.*TiaChangeReports\\vscode_theme\.py/s],
             [fakeClone(t, false), 'noVenv', /setup\.ps1/],
         ];
         for (const [clone, problem, says] of cases) {
@@ -318,3 +318,24 @@ test('a line that is no JSON, or answers nothing waiting, is logged and the clie
     assert.equal(await a, 'A');
     assert.equal(lines.filter((l) => l.level === 'warn').length, 2);
 });
+
+test('a python.exe that is no program is a SetupError naming uv sync, refused at once, tried again at the next request',
+    async (t) => {
+        const clone = fakeClone(t);
+        let tried = 0;
+        // as Node's spawn throws, not telling it by an error event, for a file that is no program (Windows: EFTYPE)
+        const spawn = () => {
+            tried++;
+            throw Object.assign(new Error('spawn EFTYPE'), { code: 'EFTYPE' });
+        };
+        const c = new WorkerClient({ clone: () => clone, log: () => undefined, spawn });
+        t.after(() => c.dispose());
+        for (const method of ['a', 'b']) {
+            const e = await c.request(method).catch((x) => x);
+            assert.ok(e instanceof SetupError, String(e));
+            assert.equal(e.problem, 'noVenv');
+            assert.match(e.message, /EFTYPE.*uv sync/s);
+        }
+        assert.equal(tried, 2);
+        assert.equal(c.running, false);
+    });

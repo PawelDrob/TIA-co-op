@@ -5,7 +5,8 @@
 // of the worker, and again when tiaCoop.clonePath or the workspace's folders change: another clone starts the client
 // afresh (WorkerClient.cloneChanged). showWorkerError says what went wrong with a request in a message, with the
 // action that helps: the setting when the clone is missing or wrong, a new worker or the output after the client
-// gave up, the output otherwise (a missing .venv among them, its message naming first setup and uv sync).
+// gave up, the output otherwise (a missing .venv or a python.exe of it that does not start among them, its message
+// naming first setup and uv sync). The output is closed first when the window closes; what is logged after is dropped.
 import * as vscode from 'vscode';
 import { findClone, SetupError } from './python';
 import { Shells } from './shells';
@@ -28,7 +29,13 @@ export function activate(context: vscode.ExtensionContext): Services {
     const settings = () => vscode.workspace.getConfiguration('tiaCoop');
     const clone = () => findClone(settings().get<string>('clonePath'),
         [context.extensionPath, ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)]);
-    const log: Log = (level, text) => output[level](text);
+    // VS Code's channel throws once disposed; a worker's stderr or a theme read may still come in as the window closes
+    let open = true;
+    const log: Log = (level, text) => {
+        if (open) {
+            output[level](text);
+        }
+    };
     const worker = new WorkerClient({ clone, log, language: () => settings().get<string>('language', 'en-US') });
     const themes = new ThemeService(context.globalStorageUri, clone, log);
     const shells = new Shells(themes);
@@ -56,7 +63,8 @@ export function activate(context: vscode.ExtensionContext): Services {
     };
 
     context.subscriptions.push(
-        output, themes, shells, { dispose: () => void worker.dispose() },
+        { dispose: () => { open = false; output.dispose(); } }, themes, shells,
+        { dispose: () => void worker.dispose() },
         vscode.commands.registerCommand('tiaCoop.restartWorker', () => worker.restart()),
         vscode.commands.registerCommand('tiaCoop.showOutput', () => output.show()),
         vscode.workspace.onDidChangeConfiguration((e) => {

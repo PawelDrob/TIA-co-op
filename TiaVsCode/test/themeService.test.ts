@@ -10,7 +10,7 @@ import { Shells, type ShellHost } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { HIGH_CONTRAST, LIGHT } from '../src/theme';
 import { THEME_LOADED, THEME_MESSAGE } from '../src/webview';
-import { CLONE, delay, logs, PYTHON, tempDir } from './support';
+import { CLONE, delay, fakeClone, logs, PYTHON, tempDir } from './support';
 import { EventEmitter, stub } from './vscodeStub';
 
 type T = Parameters<typeof tempDir>[0];
@@ -133,7 +133,8 @@ test("tia: no block, the fragment's own colours; and back to VS Code's", async (
     assert.equal(await next, night);
 });
 
-test("file: the theme file set, watched; with none set the report's own, else TIA's", async (t) => {
+test("file: the theme file set, watched; with none set, TIA's while the report's own is not there, watched for it",
+    async (t) => {
     const { s } = service(t);
     const mine = path.join(tempDir(t), 'mine.json');
     fs.writeFileSync(mine, JSON.stringify({ include: path.join(THEMES, 'night.json'),
@@ -200,14 +201,22 @@ test("a theme no extension has: the one VS Code ran before, else its default of 
         assert.deepEqual(stub.errors, []);
     });
 
-test("a clone or .venv missing is only logged: the worker's request says it", async (t) => {
-    const { s, lines } = service(t, () => undefined);
-    assert.equal(await s.css(), '');
-    assert.deepEqual(stub.errors, []);
-    assert.ok(lines.some((l) => l.level === 'error' && /No TIA-co-op clone/.test(l.text)));
-});
+test("no clone, no .venv or a python.exe that does not start is only logged: the worker's request says it",
+    async (t) => {
+        // fakeClone's python.exe is an empty file, which Node's spawn does not start
+        const cases: [string | undefined, RegExp][] = [
+            [undefined, /No TIA-co-op clone/], [fakeClone(t, false), /no Python environment/],
+            [fakeClone(t), /could not be started/],
+        ];
+        for (const [clone, says] of cases) {
+            const { s, lines } = service(t, () => clone);
+            assert.equal(await s.css(), '');
+            assert.deepEqual(stub.errors, []);
+            assert.ok(lines.some((l) => l.level === 'error' && says.test(l.text)), JSON.stringify(lines));
+        }
+    });
 
-test('a read that found no clone or .venv is read again at the next css(), as nothing tells when one is made',
+test('a read failed for the setup, here no clone, is read again at the next css(), as nothing tells when it is mended',
     async (t) => {
         let clone: string | undefined;
         const { s } = service(t, () => clone);
@@ -234,20 +243,40 @@ test("the extension's theme file removed by another window before its read is wr
     });
 
 // A webview host as Shells sees one: the html set, the messages posted, whether a message is delivered; load() is
-// VS Code making the page again from its html, whose script then says so
+// VS Code making the page again from its html, whose script then says so. Disposed, it tells it once, and its webview
+// throws on html set or a message posted, as VS Code's does
 function host(delivered = true) {
     const disposed = new EventEmitter<void>();
     const received = new EventEmitter<unknown>();
     const posted: unknown[] = [];
+    let html = '', gone = false;
+    const alive = () => {
+        if (gone) {
+            throw new Error('Webview is disposed');
+        }
+    };
     const webview = {
-        html: '', cspSource: 'vscode-resource:', posted, onDidReceiveMessage: received.event,
+        get html() {
+            return html;
+        },
+        set html(v: string) {
+            alive();
+            html = v;
+        },
+        cspSource: 'vscode-resource:', posted, onDidReceiveMessage: received.event,
         postMessage: async (m: unknown) => {
+            alive();
             posted.push(m);
             return h.delivered;
         },
     };
     const h = {
-        webview, onDidDispose: disposed.event, delivered, dispose: () => disposed.fire(),
+        webview, onDidDispose: disposed.event, delivered,
+        dispose: () => {
+            gone = true;
+            disposed.fire();
+            disposed.dispose();
+        },
         load: () => received.fire({ type: THEME_LOADED }),
     };
     return h as typeof h & ShellHost;
@@ -307,3 +336,24 @@ test('a page that took the theme by message, made again from its html, gets the 
         await delay(10);
         assert.deepEqual(h.webview.posted, [{ type: THEME_MESSAGE, css: paper }, { type: THEME_MESSAGE, css: paper }]);
     });
+
+test('a page disposed while it is shown, before the theme is read, is forgotten: no html, no message', async (t) => {
+    const { s } = service(t);
+    const shells = new Shells(s);
+    t.after(() => shells.dispose());
+    const failed: unknown[] = [];
+    const onFailed = (e: unknown) => failed.push(e);
+    process.on('unhandledRejection', onFailed);
+    t.after(() => process.off('unhandledRejection', onFailed));
+    const h = host(false);
+    const shown = shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+    h.dispose();                            // closed while the theme is read
+    await shown;
+    const next = changed(s);
+    stub.setTheme('Paper', LIGHT);
+    await next;
+    await delay(10);
+    assert.equal(h.webview.html, '');
+    assert.deepEqual(h.webview.posted, []);
+    assert.deepEqual(failed, []);
+});

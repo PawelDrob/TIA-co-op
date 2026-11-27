@@ -1,17 +1,18 @@
 // ThemeService: the block of the theme chosen (tiaCoop.theme, theme.ts), kept up as VS Code's theme, the settings,
 // the extensions and the chosen theme file change.
 //
-//   css()        -> the block, '' for TIA's: read once, then kept; after a read that found no clone or .venv, read
-//                   again at the next css(), as no event tells when first setup or uv sync makes one
+//   css()        -> the block, '' for TIA's: read once, then kept; after a read that failed with a SetupError (no
+//                   clone, no .venv, or a python.exe that does not start), read again at the next css(), as no event
+//                   tells when first setup or uv sync mends it
 //   latest       -> the block as last read ('' before)
 //   refresh()    reads it again soon (several changes at once read it once); onDidChange fires when it differs
 //
 // A theme the report refuses is said in an error message, once for each message, and drawn in TIA's colours; what it
 // says of a theme it draws (pairs under their bound) goes to the log. No clone, a tiaCoop.clonePath that is no clone,
-// or a clone with no .venv is only logged: every fragment needs the worker, whose request fails with the same
-// SetupError (python.ts interpreter), and extension.ts showWorkerError says it, so that the user gets one message for
-// it: for the clone with Open Settings on tiaCoop.clonePath, for the .venv with Show Output, its message naming first
-// setup and uv sync.
+// or a clone with no .venv or with a python.exe that does not start is only logged: every fragment needs the worker,
+// whose request fails with the same SetupError (python.ts interpreter and startPython), and extension.ts
+// showWorkerError says it, so that the user gets one message for it: for the clone with Open Settings on
+// tiaCoop.clonePath, for the .venv with Show Output, its message naming first setup and uv sync.
 //
 // The theme file of the extension's own (themeToDraw) is named by its text, vscode-theme-<hash>.json in the storage
 // every window shares: a window writes only a file that is not there, as each text has its file, so no window writes
@@ -43,7 +44,7 @@ export class ThemeService implements vscode.Disposable {
     readonly onDidChange = this.changed.event;
     latest = '';
     private reading?: Promise<string>;
-    private readAgain = false;                  // the last read found no clone or .venv
+    private readAgain = false;                  // the last read failed with a SetupError
     private timer?: NodeJS.Timeout;
     private generation = 0;
     private readonly shownErrors = new Set<string>();
@@ -92,7 +93,7 @@ export class ThemeService implements vscode.Disposable {
     }
 
     private async read(g: number): Promise<string> {
-        let css = '', noClone = false;
+        let css = '', setupMissing = false;
         try {
             const { spec, watch, text } = this.themeToDraw();
             this.watch(watch);
@@ -114,15 +115,15 @@ export class ThemeService implements vscode.Disposable {
         } catch (e) {
             const message = (e as Error).message;
             this.log('error', message);
-            noClone = e instanceof SetupError;
-            if (!noClone && !this.shownErrors.has(message)) {
+            setupMissing = e instanceof SetupError;
+            if (!setupMissing && !this.shownErrors.has(message)) {
                 this.shownErrors.add(message);
                 void vscode.window.showErrorMessage(e instanceof ThemeError
                     ? `TIA objects are drawn in TIA's colours: ${message}` : message);
             }
         }
         if (g === this.generation) {
-            this.readAgain = noClone;
+            this.readAgain = setupMissing;
             if (css !== this.latest) {
                 this.latest = css;
                 this.changed.fire(css);

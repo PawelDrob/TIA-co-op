@@ -21,7 +21,8 @@
 //   userTheme(env)                            -> the change report's own theme file (TiaChangeReports\theme.py
 //                                                user_theme)
 //   themeBlock(python, clone, spec, env)      -> {css, warning}: the block vscode_theme writes for a spec, 'tia' or a
-//                                                file; ThemeError with the report's words for a theme it refuses
+//                                                file; ThemeError with the report's words for a theme it refuses,
+//                                                SetupError when python does not start (python.ts startPython)
 //
 // What VS Code does is read from its workbench (colorThemeData.ts, colorThemeStore.ts, workbenchThemeService.ts,
 // color.ts; read in the bundle of VS Code 1.147).
@@ -48,10 +49,9 @@ const PREFERRED: Readonly<Record<number, string>> = {
     [HIGH_CONTRAST]: 'workbench.preferredHighContrastColorTheme',
     [HIGH_CONTRAST_LIGHT]: 'workbench.preferredHighContrastLightColorTheme',
 };
-// The theme VS Code runs when the setting it reads, at its start, names one no extension has: of the kind it showed,
-// light's for a light one, else dark's (workbenchThemeService.ts initialize, ThemeSettingDefaults)
+// VS Code's default themes (ThemeSettingDefaults) as VS Code 1.147 has them: the ids an old id is now
 const DEFAULT_LIGHT = 'Light 2026', DEFAULT_DARK = 'Dark 2026';
-// The old ids VS Code still takes in a theme setting, and the theme it runs for each (findThemeBySettingsId)
+// The old ids VS Code 1.147 still takes in a theme setting, and the theme it runs for each (findThemeBySettingsId)
 const RENAMED: ReadonlyMap<string, string> = new Map([
     ['Default Dark Modern', 'Dark Modern'], ['Default Light Modern', 'Light Modern'], ['Default Dark+', 'Dark+'],
     ['Default Light+', 'Light+'], ['Experimental Dark', DEFAULT_DARK], ['VS Code Dark', DEFAULT_DARK],
@@ -126,10 +126,14 @@ export function drawnAsIs(t: InstalledTheme): boolean {
 //   else                                                                               workbench.colorTheme
 // Its picker writes the theme picked, of any kind, into that same setting (setColorTheme), and a pick of the
 // setting's default takes the user's value away (writeConfiguration). A setting not set gives its default, which is
-// of its own scheme's kind: Dark 2026, Light 2026, Default High Contrast, Default High Contrast Light, and Dark 2026
-// for workbench.colorTheme. VS Code takes the theme of the id read (an old id as it is now, RENAMED); for an id no
-// extension has, it keeps the theme it runs (restoreColorTheme), or at its start runs its default of the kind it
-// showed (DEFAULT_LIGHT, DEFAULT_DARK).
+// of its own scheme's kind (in 1.147): Dark 2026, Light 2026, Default High Contrast, Default High Contrast Light,
+// and Dark 2026 for workbench.colorTheme. VS Code takes the theme of the id read (an old id as it is now, RENAMED);
+// for an id no extension has, it keeps the theme it runs (restoreColorTheme), or at its start runs its default of the
+// kind it showed: light's for a light one, else dark's, the defaults of Light and Dark (initialize,
+// ThemeSettingDefaults).
+// A VS Code of the engines range from before its built-in themes were renamed has them by the old ids, and its own
+// defaults: so an id is looked up as written first, then as renamed, and the defaults are read from the settings.
+// VS Code 1.147 looks it up as renamed alone; the two differ only for an extension's theme of an old id.
 //
 // What the extension knows: the kind of the theme shown, each setting's value (its default when not set) and, by
 // inspect, whether the user set it. It is not told the state of the OS, so not which setting VS Code read. So:
@@ -148,15 +152,16 @@ export function drawnAsIs(t: InstalledTheme): boolean {
 //        off                           light, high contrast light  workbench.colorTheme, HCLight, HC
 //        on                            dark, high contrast dark    Dark, Light, HC, HCLight
 //        on                            light, high contrast light  Light, Dark, HCLight, HC
-//   4. of none: ran, when an extension still has it and it is of the kind shown; else VS Code's default of that kind
-//      (it has none for high contrast). A theme of another kind than shown is not the one VS Code runs.
+//   4. of none: ran, when an extension still has it and it is of the kind shown; else VS Code's default of that kind,
+//      Light's default or Dark's (it has none for high contrast). A theme of another kind than shown is not the one
+//      VS Code runs.
 // What is left that the extension cannot tell: two settings the user set, both to a theme of the kind shown (Dark and
 // Light both dark, say, with detection on). 3 takes the first of its order, which is right while the OS is in the
 // state that order puts first: not in high contrast, and of the kind's scheme.
 export function runningTheme(settings: Settings, kind: number, themes: readonly InstalledTheme[],
     ran?: InstalledTheme): InstalledTheme | undefined {
-    const find = (id: unknown) => typeof id === 'string'
-        ? themes.find((t) => t.settingsId === (RENAMED.get(id) ?? id)) : undefined;
+    const byId = (id: unknown) => themes.find((t) => t.settingsId === id);
+    const find = (id: unknown) => typeof id === 'string' ? byId(id) ?? byId(RENAMED.get(id)) : undefined;
     const ofKind = (t: InstalledTheme | undefined) => (t && kindOf(t) === kind ? t : undefined);
     const kept = ran && themes.find((t) => t.settingsId === ran.settingsId && t.file === ran.file);
     const read = themeSettings(settings, kind).map((key) => {
@@ -164,14 +169,15 @@ export function runningTheme(settings: Settings, kind: number, themes: readonly 
         return { set, theme: ofKind(find(settings.get(key)) ?? (set ? kept : undefined)) };
     }).filter((s) => s.theme);
     return (read.find((s) => s.set) ?? read[0])?.theme
-        ?? ofKind(kept) ?? ofKind(find(kind === LIGHT ? DEFAULT_LIGHT : DEFAULT_DARK));
+        ?? ofKind(kept) ?? ofKind(find(settings.inspect(PREFERRED[kind === LIGHT ? LIGHT : DARK])?.defaultValue));
 }
 
 // The settings as vscode.WorkspaceConfiguration gives them
 export interface Settings {
     get(key: string): unknown;
-    inspect(key: string): { globalValue?: unknown; workspaceValue?: unknown; workspaceFolderValue?: unknown }
-        | undefined;
+    inspect(key: string): {
+        defaultValue?: unknown; globalValue?: unknown; workspaceValue?: unknown; workspaceFolderValue?: unknown;
+    } | undefined;
 }
 
 // Whether the user set it, in the user's settings, the workspace's or a folder's

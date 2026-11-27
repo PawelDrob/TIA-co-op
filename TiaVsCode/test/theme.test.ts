@@ -6,8 +6,9 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import {
     customColors, DARK, drawnAsIs, HIGH_CONTRAST, HIGH_CONTRAST_LIGHT, includingTheme, installedThemes, kindOf, LIGHT,
-    runningTheme, themeBlock, ThemeError, userTheme, type InstalledTheme,
+    runningTheme, themeBlock, ThemeError, userTheme, type InstalledTheme, type Settings,
 } from '../src/theme';
+import { SetupError } from '../src/python';
 import { CLONE, PYTHON, tempDir } from './support';
 import { configuration } from './vscodeStub';
 
@@ -33,7 +34,7 @@ const EXTENSIONS = [
 // The settings as VS Code gives them, of the values the user set: VS Code's default for any other
 const settings = (values: Record<string, unknown>) => configuration(values);
 
-test("every theme the extensions contribute, by its id, else its label, else its file's name; dark unless it says",
+test("every theme the extensions contribute, by its id, else its label, else its file's name; dark but of a kind known",
     () => {
         const themes = installedThemes(EXTENSIONS);
         const night = 'C:\\Users\\u\\.vscode\\extensions\\a.night-1.0.0\\themes\\';
@@ -48,7 +49,7 @@ test("every theme the extensions contribute, by its id, else its label, else its
         ]);
     });
 
-test('the theme VS Code runs: workbench.colorTheme, else the preferred one of the kind shown while detecting', () => {
+test('the theme VS Code runs: workbench.colorTheme, or while detecting the preferred one; of the kind shown', () => {
     const themes = installedThemes(EXTENSIONS);
     const set = { 'workbench.colorTheme': 'Night Sky', 'workbench.preferredLightColorTheme': 'Light Modern',
         'workbench.preferredDarkColorTheme': 'Dark Modern',
@@ -188,6 +189,30 @@ test("a setting of a theme no extension has: the theme VS Code ran, else its def
         assert.equal(running({ 'workbench.colorTheme': 'VS Code Light' }, LIGHT), 'Light 2026');
     });
 
+test('on a VS Code from before its themes were renamed: an old id as written, and the defaults of that VS Code', () => {
+    // its built-in themes carry the old ids, and its settings' defaults are of them
+    const themes = installedThemes([{ extensionPath: 'C:\\vscode\\extensions\\theme-defaults',
+        packageJSON: { contributes: { themes: [
+            { id: 'Default Dark Modern', label: 'Dark Modern', uiTheme: 'vs-dark', path: './themes/dark_modern.json' },
+            { id: 'Default Light Modern', label: 'Light Modern', uiTheme: 'vs', path: './themes/light_modern.json' },
+        ] } } }]);
+    const defaults: Record<string, unknown> = {
+        'workbench.colorTheme': 'Default Dark Modern', 'workbench.preferredDarkColorTheme': 'Default Dark Modern',
+        'workbench.preferredLightColorTheme': 'Default Light Modern', 'window.autoDetectHighContrast': true,
+    };
+    const old = (values: Record<string, unknown>): Settings => ({
+        get: (k) => (k in values ? values[k] : defaults[k]),
+        inspect: (k) => ({ defaultValue: defaults[k], globalValue: values[k] }),
+    });
+    const running = (s: Record<string, unknown>, kind: number) => runningTheme(old(s), kind, themes)?.settingsId;
+    assert.equal(running({}, DARK), 'Default Dark Modern');
+    assert.equal(running({ 'workbench.colorTheme': 'Default Light Modern' }, LIGHT), 'Default Light Modern');
+    assert.equal(running({ 'window.autoDetectColorScheme': true }, LIGHT), 'Default Light Modern');
+    // an id no extension has: its default of the kind shown
+    assert.equal(running({ 'workbench.colorTheme': 'Gone' }, LIGHT), 'Default Light Modern');
+    assert.equal(running({ 'workbench.colorTheme': 'Gone' }, DARK), 'Default Dark Modern');
+});
+
 const NIGHT: InstalledTheme = {
     settingsId: 'Night Sky', label: 'Night Sky', file: 'C:\\t\\night.json', uiTheme: 'vs-dark',
 };
@@ -260,4 +285,13 @@ test('a theme the report refuses is a ThemeError with its words; tia is a block 
     assert.match(e.message, /bad\.json/);
     const tia = await themeBlock(PYTHON, CLONE, 'tia', process.env);
     assert.match(tia.css, /--page:rgba\(255,255,255,1\)/);
+});
+
+test('a python.exe that is no program: the block is refused with the SetupError the worker gets', async () => {
+    const spawn = () => {
+        throw Object.assign(new Error('spawn EFTYPE'), { code: 'EFTYPE' });
+    };
+    const e = await themeBlock(PYTHON, CLONE, 'tia', process.env, spawn).catch((x) => x);
+    assert.ok(e instanceof SetupError, String(e));
+    assert.equal(e.problem, 'noVenv');
 });

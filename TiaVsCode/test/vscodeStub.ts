@@ -84,10 +84,22 @@ export const window = {
         stub.errors.push(m);
         return stub.reply !== undefined && items.includes(stub.reply) ? stub.reply : undefined;
     },
-    createOutputChannel: (name: string) => ({
-        name, info: () => undefined, warn: () => undefined, error: () => undefined, dispose: () => undefined,
-        show: () => { stub.outputShown++; },
-    }),
+    // a channel that, disposed, throws on every write and on show, as VS Code's does ("Channel has been closed")
+    createOutputChannel: (name: string) => {
+        let disposed = false;
+        const open = () => {
+            if (disposed) {
+                throw new Error('Channel has been closed');
+            }
+        };
+        return {
+            name, info: open, warn: open, error: open, dispose: () => { disposed = true; },
+            show: () => {
+                open();
+                stub.outputShown++;
+            },
+        };
+    },
 };
 
 export const commands = {
@@ -101,7 +113,8 @@ export const commands = {
 };
 
 // VS Code's defaults of the settings of its theme (its schema, ThemeSettingDefaults; workbench.colorTheme's on the
-// desktop): get gives them for a setting not set, inspect tells the two apart
+// desktop), of VS Code 1.147: get gives them for a setting not set, inspect gives them as defaultValue and tells the
+// two apart
 const DEFAULTS: Readonly<Record<string, unknown>> = {
     'workbench.colorTheme': 'Dark 2026',
     'workbench.preferredDarkColorTheme': 'Dark 2026',
