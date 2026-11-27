@@ -1,0 +1,217 @@
+// TIA History (tiaCoop.history, in the Source Control sidebar): the commits of each repo of the workspace, newest
+// first, a page at a time, and the TIA objects each changed.
+//
+//   HistoryTree     the tree's data: with one repo, its commits; with several, a node per repo holding them. A page is
+//                   PAGE commits of the worker's commits(); "Load more commits" after the last, while there are more,
+//                   adds the next page (more(top))
+//   a commit        its subject; as description its short id, author, how long ago (ago()) and its change reports
+//                   (the worker's reports, those of changes\reports\ made of it); its tooltip has the rest. Opened, its
+//                   objects: diff_manifest of its first parent -> it, asked for when first opened and kept, as a commit
+//                   does not change; the groups of tiaTree.groups. The first commit has no parent to compare with: a
+//                   line says so
+//   refresh(top?, objectsToo?) the commits asked for again from the first page, when HEAD or a ref changed; the
+//                   objects of each commit are kept, unless objectsToo (another tiaCoop.language)
+//
+// A page that comes after a refresh asked for the list again is dropped. A request that fails is a line with the
+// error, said through SaidOnce.
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import type { Repos } from './repos';
+import {
+    children, count, errorText, folderNodes, item, message, type Comparison, type Node, type SaidOnce,
+} from './tiaTree';
+import type { Commit, CommitPage, Log, Manifest } from './workerClient';
+
+export interface HistoryServices {
+    worker: {
+        commits(repo: string, skip?: number, limit?: number): Promise<CommitPage>;
+        diffManifest(repo: string, rev1: string, rev2?: string): Promise<Manifest>;
+    };
+    said: SaidOnce;
+    log: Log;
+}
+
+export const PAGE = 50;
+export const MORE = 'tiaCoop.moreHistory';
+
+export type HistoryNode =
+    | Node
+    | { type: 'repo'; top: string }
+    | { type: 'commit'; top: string; commit: Commit }
+    | { type: 'more'; top: string };
+
+interface Pages {
+    commits: Commit[];
+    more: boolean;
+    error?: string;
+}
+
+export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode.Disposable {
+    private readonly changed = new vscode.EventEmitter<HistoryNode | undefined>();
+    readonly onDidChangeTreeData = this.changed.event;
+    private readonly pages = new Map<string, Promise<Pages>>();
+    private readonly objects = new Map<string, Promise<HistoryNode[]>>();   // by repo and commit
+
+    constructor(private readonly repos: Repos, private readonly services: HistoryServices,
+        private readonly now: () => number = Date.now) {}
+
+    refresh(top?: string, objectsToo = false): void {
+        if (objectsToo) {
+            this.objects.clear();
+        }
+        if (top === undefined) {
+            this.pages.clear();
+        } else {
+            this.pages.delete(top);
+        }
+        this.changed.fire(undefined);
+    }
+
+    dispose(): void {
+        this.changed.dispose();
+    }
+
+    // The next page after those shown, added to them; none after a refresh meanwhile
+    async more(top: string): Promise<void> {
+        const shown = this.pages.get(top);
+        if (!shown) {
+            return;
+        }
+        const now = await shown;
+        const next = this.page(top, now.commits.length).then((p) => ({
+            commits: [...now.commits, ...p.commits], more: p.error ? now.more : p.more, error: p.error,
+        }));
+        await next;
+        if (this.pages.get(top) === shown) {
+            this.pages.set(top, next);
+            this.changed.fire(undefined);
+        }
+    }
+
+    async getChildren(n?: HistoryNode): Promise<HistoryNode[]> {
+        if (!n) {
+            const tops = await this.repos.list();
+            return tops.length === 1 ? this.commits(tops[0]) : tops.map((top) => ({ type: 'repo', top }));
+        }
+        if (n.type === 'repo') {
+            return this.commits(n.top);
+        }
+        if (n.type === 'commit') {
+            const k = `${n.top}\0${n.commit.sha}`;
+            let o = this.objects.get(k);
+            if (!o) {
+                o = this.commitObjects(n.top, n.commit);
+                this.objects.set(k, o);
+            }
+            return o;
+        }
+        return n.type === 'more' ? [] : children(n);
+    }
+
+    getTreeItem(n: HistoryNode): vscode.TreeItem {
+        if (n.type === 'repo') {
+            const t = new vscode.TreeItem(path.basename(n.top), vscode.TreeItemCollapsibleState.Expanded);
+            t.id = `history:${n.top}`;
+            t.description = n.top;
+            t.iconPath = new vscode.ThemeIcon('repo');
+            return t;
+        }
+        if (n.type === 'more') {
+            const t = new vscode.TreeItem('Load more commits');
+            t.id = `history:${n.top}:more`;
+            t.iconPath = new vscode.ThemeIcon('more');
+            t.command = { command: MORE, title: 'Load more commits', arguments: [n.top] };
+            return t;
+        }
+        if (n.type === 'commit') {
+            const c = n.commit;
+            const t = new vscode.TreeItem(c.subject || c.short, vscode.TreeItemCollapsibleState.Collapsed);
+            t.id = `history:${n.top}:${c.sha}`;
+            t.description = [c.short, c.author, ago(c.date, this.now()), reports(c.reports)].filter(Boolean)
+                .join(' · ');
+            t.tooltip = [c.subject, '', `${c.sha}${c.refs.length ? ` (${c.refs.join(', ')})` : ''}`,
+                `${c.author}, ${c.date}`,
+                ...c.reportFiles.map((f) => `Change report: changes\\reports\\${f}`)].join('\n');
+            t.iconPath = new vscode.ThemeIcon('git-commit');
+            t.contextValue = 'commit';
+            return t;
+        }
+        return item(n);
+    }
+
+    private async commits(top: string): Promise<HistoryNode[]> {
+        let p: Promise<Pages> | undefined;
+        let pages: Pages;
+        do {                                // a refresh while it was read: the newer one's
+            p = this.pages.get(top);
+            if (!p) {
+                p = this.page(top, 0);
+                this.pages.set(top, p);
+            }
+            pages = await p;
+        } while (this.pages.get(top) !== p);
+        const out: HistoryNode[] = pages.commits.map((commit) => ({ type: 'commit', top, commit }));
+        if (pages.error) {
+            out.push(message(`history:${top}:${pages.commits.length}`, `Could not read the commits: ${pages.error}`));
+        } else if (pages.more) {
+            out.push({ type: 'more', top });
+        }
+        return out;
+    }
+
+    private async page(top: string, skip: number): Promise<Pages> {
+        try {
+            const p = await this.services.worker.commits(top, skip, PAGE);
+            this.services.said.ok();
+            return { commits: p.commits, more: p.more };
+        } catch (e) {
+            this.services.log('warn', `commits ${top} from ${skip}: ${errorText(e)}`);
+            this.services.said.failed(e);
+            return { commits: [], more: false, error: errorText(e) };
+        }
+    }
+
+    private async commitObjects(top: string, c: Commit): Promise<HistoryNode[]> {
+        const key = `history:${top}:${c.sha}`;
+        if (!c.parents.length) {
+            return [message(key, 'The first commit: there is no commit before it to compare with.')];
+        }
+        const started = performance.now();
+        try {
+            const manifest = await this.services.worker.diffManifest(top, c.parents[0], c.sha);
+            this.services.log('info', `diff_manifest ${top} ${c.parents[0]} ${c.sha}: `
+                + `${count(manifest.objects.length, 'object')} in ${Math.round(performance.now() - started)} ms`);
+            this.services.said.ok();
+            const cmp: Comparison = { top, rev1: c.parents[0], rev2: c.sha, manifest };
+            const nodes = folderNodes(cmp, 'history', key);
+            return nodes.length ? nodes : [message(key, 'No TIA object changed.')];
+        } catch (e) {
+            this.services.log('warn', `diff_manifest ${top} ${c.parents[0]} ${c.sha}: ${errorText(e)}`);
+            this.services.said.failed(e);
+            this.objects.delete(`${top}\0${c.sha}`);          // asked again when opened again
+            return [message(key, `Could not read the changes: ${errorText(e)}`)];
+        }
+    }
+}
+
+function reports(n: number): string {
+    return n ? count(n, 'change report') : '';
+}
+
+// How long ago an ISO time was, in words, as Git's views say it
+export function ago(iso: string, now: number): string {
+    const s = (now - Date.parse(iso)) / 1000;
+    if (!(s >= 45)) {
+        return 'just now';
+    }
+    const units: [number, string][] = [[60, 'minute'], [3600, 'hour'], [86_400, 'day'], [604_800, 'week'],
+        [2_629_800, 'month'], [31_557_600, 'year']];
+    let [size, name] = units[0];
+    for (const [u, n] of units) {
+        if (s >= u * 0.9 || u === 60) {
+            [size, name] = [u, n];
+        }
+    }
+    const count = Math.max(1, Math.round(s / size));
+    return `${count} ${name}${count === 1 ? '' : 's'} ago`;
+}

@@ -26,32 +26,9 @@
 //   memento()           a globalState: get, update, as VS Code's Memento
 import type { WebviewOptions } from 'vscode';
 import { host } from './webviewHost';
-import { EventEmitter } from './vscodeStub';
+import { EventEmitter, type TreeItem, TreeItemCollapsibleState } from './vscodeStub';
 
 export enum StatusBarAlignment { Left = 1, Right = 2 }
-
-export enum TreeItemCollapsibleState { None = 0, Collapsed = 1, Expanded = 2 }
-
-export class ThemeColor {
-    constructor(readonly id: string) {}
-}
-
-export class ThemeIcon {
-    constructor(readonly id: string, readonly color?: ThemeColor) {}
-}
-
-export class TreeItem {
-    label?: string;
-    id?: string;
-    description?: string;
-    tooltip?: string;
-    iconPath?: ThemeIcon;
-    contextValue?: string;
-    command?: { command: string; title: string; arguments?: unknown[] };
-    constructor(label: string, public collapsibleState: TreeItemCollapsibleState = TreeItemCollapsibleState.None) {
-        this.label = label;
-    }
-}
 
 interface Provider {
     getChildren(e?: unknown): unknown;

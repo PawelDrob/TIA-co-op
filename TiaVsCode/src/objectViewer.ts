@@ -222,8 +222,8 @@ class View {
     }
 }
 
-// A text ended as a sentence, whatever it ends with
-function sentence(text: string): string {
+// A text ended as a sentence, whatever it ends with (the TIA Diff tab's notices too)
+export function sentence(text: string): string {
     const t = text.trim();
     return /[.!?]$/.test(t) ? t : `${t}.`;
 }

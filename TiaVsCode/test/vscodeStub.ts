@@ -1,6 +1,8 @@
 // A stand-in for VS Code's API, the part the extension uses, so that it runs headless: the test build
 // (scripts/build.mjs --tests) takes it for the module vscode. stub holds what the tests set and what was said.
+import type { WebviewOptions } from 'vscode';
 import { agentsWindow } from './agentsStub';
+import { panel } from './webviewHost';
 
 type Listener<T> = (v: T) => void;
 
@@ -28,16 +30,87 @@ export class RelativePattern {
     constructor(readonly base: { fsPath: string }, readonly pattern: string) {}
 }
 
-// A resource as VS Code names one: its scheme and, for a file, its path on disk
+// A resource as VS Code names one: its scheme and, for a file, its path on disk; from() one of another scheme, its
+// path and query as given (VS Code's fsPath of such a one is its path)
 export class Uri {
-    constructor(readonly scheme: string, readonly fsPath: string) {}
+    readonly path: string;
+    constructor(readonly scheme: string, readonly fsPath: string, path?: string, readonly query = '') {
+        this.path = path ?? fsPath;
+    }
     static file(fsPath: string): Uri {
-        return new Uri('file', fsPath);
+        return new Uri('file', fsPath, '/' + fsPath.replace(/\\/g, '/'));
+    }
+    static from(c: { scheme: string; path?: string; query?: string }): Uri {
+        return new Uri(c.scheme, c.path ?? '', c.path ?? '', c.query ?? '');
     }
 }
 
-// The column VS Code opens an editor in: the group beside the active one
-export enum ViewColumn { Beside = -2 }
+// The column VS Code opens an editor in: the active group's, or the group beside it
+export enum ViewColumn { Active = -1, Beside = -2 }
+
+// What a tree item and a decoration are made of, as vscode.d.ts has them
+export enum TreeItemCollapsibleState { None = 0, Collapsed = 1, Expanded = 2 }
+
+export class ThemeIcon {
+    constructor(readonly id: string, readonly color?: ThemeColor) {}
+}
+
+export class ThemeColor {
+    constructor(readonly id: string) {}
+}
+
+// A Uri given makes the item of that resource, its label from the resource; else the label given
+export class TreeItem {
+    label?: string;
+    resourceUri?: Uri;
+    id?: string;
+    description?: string;
+    tooltip?: string;
+    iconPath?: ThemeIcon;
+    contextValue?: string;
+    command?: { command: string; title: string; arguments?: unknown[] };
+    constructor(labelOrUri: string | Uri, public collapsibleState: TreeItemCollapsibleState =
+    TreeItemCollapsibleState.None) {
+        if (labelOrUri instanceof Uri) {
+            this.resourceUri = labelOrUri;
+        } else {
+            this.label = labelOrUri;
+        }
+    }
+}
+
+// A decoration as the extension host takes one from a provider (extensionHostProcess.js, FileDecoration.validate):
+// a badge of one or two characters, and not empty
+export class FileDecoration {
+    constructor(readonly badge?: string, readonly tooltip?: string, readonly color?: ThemeColor) {}
+    static validate(d: FileDecoration): void {
+        if (typeof d.badge === 'string' && [...d.badge].length > 2) {
+            throw new Error("The 'badge'-property must be undefined or a short character");
+        }
+        if (!d.color && !d.badge && !d.tooltip) {
+            throw new Error('The decoration is empty');
+        }
+    }
+}
+
+// A tree view registered: its provider, as createTreeView keeps it
+interface Tree {
+    provider: {
+        getChildren(e?: unknown): unknown;
+        getTreeItem(e: unknown): unknown;
+        onDidChangeTreeData?: (l: (e: unknown) => void) => { dispose(): void };
+    };
+    disposed: boolean;
+}
+
+// A message shown, as the extension host reads its arguments: options when the first after the message is neither a
+// text nor an item ({title})
+interface Message {
+    level: 'warning' | 'information';
+    text: string;
+    options?: { modal?: boolean; detail?: string };
+    items: string[];
+}
 
 // A file system watcher: an emitter for each kind of event, as VS Code's has, disposed with it
 interface Watcher {
@@ -66,6 +139,11 @@ export const stub = {
     outputShown: 0,
     logged: [] as string[],                     // every line written to the output channel
     folders: undefined as { uri: { fsPath: string } }[] | undefined,
+    trees: new Map<string, Tree>(),             // the tree views made, by their id
+    decorations: [] as { provideFileDecoration(u: Uri): unknown }[],
+    contents: new Map<string, { provideTextDocumentContent(u: Uri): unknown }>(),  // by scheme
+    panels: [] as ReturnType<typeof panel>[],   // the webview panels made
+    messages: [] as Message[],                  // the warnings and informations shown
     // VS Code shows another theme: its setting, then the theme, as VS Code tells them
     setTheme(id: string, kind: number): void {
         this.config['workbench.colorTheme'] = id;
@@ -94,10 +172,58 @@ export const stub = {
         this.outputShown = 0;
         this.logged = [];
         this.folders = undefined;
+        this.trees = new Map();
+        this.decorations = [];
+        this.contents = new Map();
+        this.panels = [];
+        this.messages = [];
+    },
+    // The decoration VS Code draws for a resource: the first provider's that gives one, checked as VS Code checks it
+    async decoration(u: Uri): Promise<FileDecoration | undefined> {
+        for (const p of this.decorations) {
+            const d = await p.provideFileDecoration(u) as FileDecoration | undefined;
+            if (d) {
+                FileDecoration.validate(d);
+                return d;
+            }
+        }
+        return undefined;
     },
 };
 
+function message(level: Message['level']) {
+    return async (text: string, ...rest: unknown[]) => {
+        const first = rest[0];
+        const options = typeof first === 'object' && first !== null && !('title' in first)
+            ? first as Message['options'] : undefined;
+        const items = (options ? rest.slice(1) : rest) as string[];
+        stub.messages.push({ level, text, options, items });
+        return stub.reply !== undefined && items.includes(stub.reply) ? stub.reply : undefined;
+    };
+}
+
 export const window = {
+    showWarningMessage: message('warning'),
+    showInformationMessage: message('information'),
+    // with no provider it throws, as VS Code's does
+    createTreeView: (id: string, options: { treeDataProvider?: Tree['provider'] }) => {
+        if (!options?.treeDataProvider) {
+            throw new Error('Options with treeDataProvider is mandatory');
+        }
+        const tree: Tree = { provider: options.treeDataProvider, disposed: false };
+        stub.trees.set(id, tree);
+        return { dispose: () => { tree.disposed = true; } };
+    },
+    registerFileDecorationProvider: (p: { provideFileDecoration(u: Uri): unknown }) => {
+        stub.decorations.push(p);
+        return { dispose: () => { stub.decorations = stub.decorations.filter((x) => x !== p); } };
+    },
+    // a panel of webviewHost.ts, with the options given set on its webview, as VS Code makes it
+    createWebviewPanel: (viewType: string, title: string, _show: unknown, options: WebviewOptions = {}) => {
+        const p = panel(viewType, title, options);
+        stub.panels.push(p);
+        return p;
+    },
     get activeColorTheme() {
         return { kind: stub.kind };
     },
@@ -175,6 +301,10 @@ export function configuration(values: Record<string, unknown>, section?: string)
 }
 
 export const workspace = {
+    registerTextDocumentContentProvider: (scheme: string, p: { provideTextDocumentContent(u: Uri): unknown }) => {
+        stub.contents.set(scheme, p);
+        return { dispose: () => stub.contents.delete(scheme) };
+    },
     getConfiguration: (section?: string) => configuration(stub.config, section),
     onDidChangeConfiguration: configChanged.event,
     get workspaceFolders() {
@@ -204,8 +334,27 @@ export const extensions = {
     onDidChange: extensionsChanged.event,
 };
 
-// The part of the views of the agents, in a module of its own: agentsStub.ts
-export { agents, env, memento, StatusBarAlignment, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState } from './agentsStub';
+// The part of the views of the agents, in a module of its own: agentsStub.ts. Its trees and panels are the views of
+// the TIA-co-op container (AGENTS_VIEW, REPORTS_VIEW) and the TIA Status tabs (TIA_STATUS), the others this module's,
+// so that each part's tests read theirs where they did, in agents and in stub; a message goes to both, and its reply
+// is agents.reply, else stub.reply.
+export { agents, env, memento, StatusBarAlignment } from './agentsStub';
+const own = { createTreeView: window.createTreeView, createWebviewPanel: window.createWebviewPanel };
+const AGENT_VIEWS = new Set(['tiaCoop.agents', 'tiaCoop.reports']);
+const said = (level: Message['level'], agentsSaid: (text: string, ...items: string[]) => Promise<string | undefined>) =>
+    async (text: string, ...rest: unknown[]) => {
+        const reply = await message(level)(text, ...rest);
+        return await agentsSaid(text, ...stub.messages[stub.messages.length - 1].items) ?? reply;
+    };
 Object.defineProperties(window, Object.getOwnPropertyDescriptors(agentsWindow));      // its getters as getters
+Object.assign(window, {
+    createTreeView: (id: string, options: Parameters<typeof own.createTreeView>[1]) =>
+        AGENT_VIEWS.has(id) ? agentsWindow.createTreeView(id, options) : own.createTreeView(id, options),
+    createWebviewPanel: (viewType: string, title: string, show: unknown, options?: WebviewOptions) =>
+        viewType === 'tiaCoop.tiaStatus' ? agentsWindow.createWebviewPanel(viewType, title, show, options)
+            : own.createWebviewPanel(viewType, title, show, options),
+    showWarningMessage: said('warning', agentsWindow.showWarningMessage),
+    showInformationMessage: said('information', agentsWindow.showInformationMessage),
+});
 // A resource of any scheme, as Uri.parse names it: an address of the browser
 Object.assign(Uri, { parse: (s: string) => new Uri(s.split(':')[0], s) });

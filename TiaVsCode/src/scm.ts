@@ -1,0 +1,99 @@
+// The Source Control sidebar's TIA views, beside Git's own: TIA Changes (changesView.ts) and TIA History
+// (historyView.ts), the TIA Diff tab they open (diffView.ts), and their commands. Git's own rows get nothing of them.
+//
+//   registerScmViews(services, delays?) -> the views, the tab and the commands, to dispose with the extension
+//
+//   tiaCoop.openDiff(cmp, object)    an object's row clicked: its diff in the TIA Diff tab
+//   tiaCoop.openRawDiff(cmp, path)   a file's row clicked (one the report does not read or compare): its raw diff
+//   tiaCoop.stageObject(node)        a row's + in Changes; tiaCoop.unstageObject(node) its - in Staged Changes;
+//   tiaCoop.discardObject(node)      its discard in Changes, which asks first (changesView.ts)
+//   tiaCoop.refreshChanges, tiaCoop.refreshHistory  the views' refresh buttons, which also look for the repos again
+//   tiaCoop.moreHistory(top)         "Load more commits"
+//
+// TIA Changes is asked again DELAYS.refresh after the last change of a repo's files or index, TIA History when HEAD
+// or a ref changed too (repos.ts); both when the workspace's folders change, and when tiaCoop.language changes, as a
+// manifest is drawn in it. The views and the tab say a worker's error once for errors in a row of all of them
+// (SaidOnce). The badges of the rows are decorations of their resources (tiaTree.decoration); the raw diff's sides
+// at a revision are text of REV_SCHEME (diffView.revText).
+import * as vscode from 'vscode';
+import { ChangesTree, type ChangesNode } from './changesView';
+import { DIFF_DELAYS, DiffPanel, REV_SCHEME, revText, type DiffDelays, type DiffServices } from './diffView';
+import { HistoryTree } from './historyView';
+import { REFRESH, Repos } from './repos';
+import { decoration, SaidOnce, type Comparison } from './tiaTree';
+import type { CommitPage, Log, Manifest } from './workerClient';
+
+export const CHANGES_VIEW = 'tiaCoop.changes';
+export const HISTORY_VIEW = 'tiaCoop.history';
+
+export interface ScmServices {
+    worker: DiffServices['worker'] & {
+        commits(repo: string, skip?: number, limit?: number): Promise<CommitPage>;
+        diffManifest(repo: string, rev1: string, rev2?: string): Promise<Manifest>;
+    };
+    shells: DiffServices['shells'];
+    showWorkerError: (e: unknown) => Promise<void>;
+    log: Log;
+}
+
+export interface ScmDelays extends DiffDelays {
+    refresh: number;
+}
+export const SCM_DELAYS: ScmDelays = { ...DIFF_DELAYS, refresh: REFRESH };
+
+export interface ScmViews {
+    repos: Repos;
+    changes: ChangesTree;
+    history: HistoryTree;
+    diff: DiffPanel;
+    disposables: vscode.Disposable[];
+}
+
+export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_DELAYS): ScmViews {
+    const { worker, shells, log } = services;
+    const said = new SaidOnce(services.showWorkerError);
+    const repos = new Repos(() => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath), delays.refresh);
+    const changes = new ChangesTree(repos, { worker, said, log });
+    const history = new HistoryTree(repos, { worker, said, log });
+    const diff = new DiffPanel({ worker, shells, said, log }, delays);
+    const disposables: vscode.Disposable[] = [
+        repos, changes, history, diff,
+        vscode.window.createTreeView(CHANGES_VIEW, { treeDataProvider: changes, showCollapseAll: true }),
+        vscode.window.createTreeView(HISTORY_VIEW, { treeDataProvider: history, showCollapseAll: true }),
+        vscode.window.registerFileDecorationProvider({ provideFileDecoration: decoration }),
+        vscode.workspace.registerTextDocumentContentProvider(REV_SCHEME, { provideTextDocumentContent: revText }),
+        repos.onDidChange((e) => {
+            changes.refresh(e.top);
+            if (e.head) {
+                history.refresh(e.top);
+            }
+        }),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => {
+            repos.foldersChanged();
+            changes.refresh();
+            history.refresh();
+        }),
+        vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('tiaCoop.language')) {
+                changes.refresh();
+                history.refresh(undefined, true);
+            }
+        }),
+        vscode.commands.registerCommand('tiaCoop.openDiff',
+            (cmp: Comparison, object: Manifest['objects'][number]) => diff.open(cmp, object)),
+        vscode.commands.registerCommand('tiaCoop.openRawDiff', (cmp: Comparison, p: string) => diff.openRaw(cmp, p)),
+        vscode.commands.registerCommand('tiaCoop.stageObject', (n: ChangesNode) => changes.stage(n)),
+        vscode.commands.registerCommand('tiaCoop.unstageObject', (n: ChangesNode) => changes.unstage(n)),
+        vscode.commands.registerCommand('tiaCoop.discardObject', (n: ChangesNode) => changes.discard(n)),
+        vscode.commands.registerCommand('tiaCoop.refreshChanges', () => {
+            repos.foldersChanged();
+            changes.refresh();
+        }),
+        vscode.commands.registerCommand('tiaCoop.refreshHistory', () => {
+            repos.foldersChanged();
+            history.refresh();
+        }),
+        vscode.commands.registerCommand('tiaCoop.moreHistory', (top: string) => history.more(top)),
+    ];
+    return { repos, changes, history, diff, disposables };
+}

@@ -56,6 +56,51 @@
         "command": "tiaCoop.openReport",
         "title": "Open the Change Report in the Browser",
         "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.openDiff",
+        "title": "Open the TIA Diff",
+        "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.openRawDiff",
+        "title": "Open the Raw Text Diff",
+        "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.stageObject",
+        "title": "Stage Object",
+        "category": "TIA",
+        "icon": "$(add)"
+      },
+      {
+        "command": "tiaCoop.unstageObject",
+        "title": "Unstage Object",
+        "category": "TIA",
+        "icon": "$(remove)"
+      },
+      {
+        "command": "tiaCoop.discardObject",
+        "title": "Discard Object",
+        "category": "TIA",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "tiaCoop.refreshChanges",
+        "title": "Refresh TIA Changes",
+        "category": "TIA",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tiaCoop.refreshHistory",
+        "title": "Refresh TIA History",
+        "category": "TIA",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "tiaCoop.moreHistory",
+        "title": "Load more commits",
+        "category": "TIA"
       }
     ],
     "viewsContainers": {
@@ -77,8 +122,28 @@
           "id": "tiaCoop.reports",
           "name": "Change Reports"
         }
+      ],
+      "scm": [
+        {
+          "id": "tiaCoop.changes",
+          "name": "TIA Changes"
+        },
+        {
+          "id": "tiaCoop.history",
+          "name": "TIA History"
+        }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "tiaCoop.changes",
+        "contents": "No git repo is open. Open the folder of a TIA project repo to see what changed in its TIA objects."
+      },
+      {
+        "view": "tiaCoop.history",
+        "contents": "No git repo is open. Open the folder of a TIA project repo to see its commits."
+      }
+    ],
     "customEditors": [
       {
         "viewType": "tiaCoop.objectViewer",
@@ -106,6 +171,16 @@
           "command": "tiaCoop.chooseReportsProject",
           "when": "view == tiaCoop.reports",
           "group": "navigation"
+        },
+        {
+          "command": "tiaCoop.refreshChanges",
+          "when": "view == tiaCoop.changes",
+          "group": "navigation"
+        },
+        {
+          "command": "tiaCoop.refreshHistory",
+          "when": "view == tiaCoop.history",
+          "group": "navigation"
         }
       ],
       "editor/title": [
@@ -114,6 +189,38 @@
           "alt": "tiaCoop.openRawSourceBeside",
           "when": "activeCustomEditorId == tiaCoop.objectViewer || activeCustomEditorId == tiaCoop.anyXmlViewer",
           "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "tiaCoop.discardObject",
+          "when": "view == tiaCoop.changes && viewItem == changes",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaCoop.stageObject",
+          "when": "view == tiaCoop.changes && viewItem == changes",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaCoop.unstageObject",
+          "when": "view == tiaCoop.changes && viewItem == staged",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaCoop.stageObject",
+          "when": "view == tiaCoop.changes && viewItem == changes",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "tiaCoop.discardObject",
+          "when": "view == tiaCoop.changes && viewItem == changes",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "tiaCoop.unstageObject",
+          "when": "view == tiaCoop.changes && viewItem == staged",
+          "group": "1_modification@1"
         }
       ],
       "commandPalette": [
@@ -127,6 +234,30 @@
         },
         {
           "command": "tiaCoop.openReport",
+          "when": "false"
+        },
+        {
+          "command": "tiaCoop.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "tiaCoop.openRawDiff",
+          "when": "false"
+        },
+        {
+          "command": "tiaCoop.stageObject",
+          "when": "false"
+        },
+        {
+          "command": "tiaCoop.unstageObject",
+          "when": "false"
+        },
+        {
+          "command": "tiaCoop.discardObject",
+          "when": "false"
+        },
+        {
+          "command": "tiaCoop.moreHistory",
           "when": "false"
         }
       ]

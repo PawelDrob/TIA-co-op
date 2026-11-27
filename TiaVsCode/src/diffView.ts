@@ -1,0 +1,350 @@
+// The TIA Diff tab: one webview panel (DIFF_VIEW), reused for each object clicked in TIA Changes or TIA History,
+// which shows the object's diff as the change report draws it (the worker's diff_object), in a shell (shells.ts),
+// with a bar of the page's controls above it.
+//
+//   DiffPanel.open(cmp, object)  the object's diff in the tab: the tab made when there is none, else given the
+//                   object's name and shown, keeping the focus where it is
+//   DiffPanel.openRaw(cmp, object | path)  VS Code's diff editor (vscode.diff) on the object's file (its .s7dcl or
+//                   .xml, the after side's path, else the before side's) or on the file of that path: the before side
+//                   at rev1, the after side at rev2, the file itself where rev2 is the working tree and it is there.
+//                   A side at a revision is a resource of REV_SCHEME, its text from git (git.show); a side that has
+//                   no such file is empty
+//   diffPage(fragment, layout, notes) -> the page's body: the bar, the notes, the fragment and the bar's script
+//   notes(manifest, object)     -> the notes of the comparison the fragment does not hold: the files it changed that
+//                   the report does not read (otherFiles), and those it does not compare (notCompared) but the
+//                   object's own files, which the fragment names itself
+//
+// The bar: Side by Side / Stacked (the LAD networks' before above after, as the report's stacked view lays them, each
+// half with its title and comment and a strip naming its side; text stays side by side, as its line diff is one
+// table); LAD zoom out and in (each ladder one step of the report's Ctrl+wheel zoom about its middle, from fit up to
+// four times); Collapse All and Expand All (every block's own buttons of the report); Raw Text Diff (openRaw). The
+// layout and zoom buttons are there only when a network is drawn as LAD, the fold buttons when a block has them. The
+// layout chosen is kept for the next pages of the tab while the window is open; the zoom and what is folded start
+// afresh with each page, as in the TIA Viewer (ticket 16).
+//
+// A draw, from the click until the next click or the tab is closed:
+//   - a notice that it is drawn after DELAYS.notice; a drawing that comes sooner is shown with no notice before it.
+//   - asks diff_object of the manifest it was clicked in. When the worker no longer has the manifest
+//     (UNKNOWN_MANIFEST: a new worker, or 16 newer manifests) or the working tree changed since it was made
+//     (STALE_MANIFEST), it asks diff_manifest of the same repo and revisions again, finds the object there by its id
+//     and draws it from that one, which the tab keeps; an object no longer there is a notice saying so.
+//   - an error is a notice in the tab and is said through SaidOnce.
+//   - only the answer of the last click is shown; one that comes after another click, or after the tab closed, is
+//     dropped. A page the same as the last written leaves the tab as it stands.
+// Each draw's time is logged, from the request to the page given to the shell.
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { show as gitShow, WORKTREE } from './git';
+import { notice, sentence } from './objectViewer';
+import { Shells, type ShellHost } from './shells';
+import { count, errorText, objectPaths, why, type Comparison, type SaidOnce } from './tiaTree';
+import { escapeHtml } from './webview';
+import {
+    STALE_MANIFEST, UNKNOWN_MANIFEST, WorkerError, type DiffResult, type Log, type Manifest, type ManifestObject,
+} from './workerClient';
+
+export const DIFF_VIEW = 'tiaCoop.diff';
+export const REV_SCHEME = 'tia-rev';
+export const LAYOUT_MESSAGE = 'tia-layout';           // the page's: {type, layout}, a layout chosen
+export const RAW_MESSAGE = 'tia-raw';                 // the page's: Raw Text Diff clicked
+export type Layout = 'side' | 'stacked';
+
+export interface DiffDelays {
+    notice: number;           // ms before a notice while a drawing takes longer
+}
+export const DIFF_DELAYS: DiffDelays = { notice: 150 };
+
+export interface DiffServices {
+    worker: {
+        diffObject(manifest: string, object: string): Promise<DiffResult>;
+        diffManifest(repo: string, rev1: string, rev2?: string): Promise<Manifest>;
+    };
+    shells: { show(host: ShellHost, title: string, body: string): Promise<void> };
+    said: SaidOnce;
+    log: Log;
+}
+
+export function revUri(top: string, rev: string, p: string): vscode.Uri {
+    return vscode.Uri.from({ scheme: REV_SCHEME, path: '/' + p, query: JSON.stringify({ top, rev }) });
+}
+
+export async function revText(uri: vscode.Uri): Promise<string> {
+    const { top, rev } = JSON.parse(uri.query) as { top: string; rev: string };
+    return gitShow(top, rev, uri.path.slice(1));
+}
+
+export function notes(m: Manifest, o: ManifestObject): string[] {
+    const own = new Set(objectPaths(o));
+    const out: string[] = [];
+    const n = m.otherFiles.length;
+    if (n) {
+        out.push(`${count(n, 'other file')} changed, not read: ${m.otherFiles.join(', ')}.`);
+    }
+    const left = m.notCompared.filter((x) => !own.has(x.path));
+    if (left.length) {
+        out.push(`Not compared: ${left.map((x) => `${x.path} (${why(x.reason)})`).join('; ')}.`);
+    }
+    return out;
+}
+
+const PAGE_CSS = '.tia-bar{position:sticky;top:0;z-index:40;display:flex;flex-wrap:wrap;gap:6px 14px;'
+    + 'align-items:center;padding:6px 12px;background:var(--vscode-editor-background);'
+    + 'border-bottom:1px solid var(--vscode-panel-border,transparent);font-family:var(--vscode-font-family);'
+    + 'font-size:var(--vscode-font-size);color:var(--vscode-foreground)}'
+    + '.tia-bar [hidden]{display:none!important}.tia-bar .tia-g{display:inline-flex;gap:2px}'
+    + '.tia-bar button{font:inherit;color:var(--vscode-button-secondaryForeground);'
+    + 'background:var(--vscode-button-secondaryBackground);border:none;border-radius:2px;padding:2px 10px;'
+    + 'cursor:pointer}.tia-bar button:hover{background:var(--vscode-button-secondaryHoverBackground)}'
+    + '.tia-bar button[aria-pressed="true"]{color:var(--vscode-button-foreground);'
+    + 'background:var(--vscode-button-background)}'
+    + '.tia-notes{padding:4px 12px;font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);'
+    + 'color:var(--vscode-descriptionForeground);background:var(--vscode-editor-background)}.tia-notes p{margin:2px 0}'
+    // Stacked: as the report stacks a LAD network (TiaChangeReports\page.py, .nw.stk and labels())
+    + '.tia-stacked .ldiff .nw.tia-lad>.nwt,.tia-stacked .ldiff .nw.tia-lad>.nwc{display:none}'
+    + '.tia-stacked .ldiff .nw.tia-lad>.panes{grid-template-columns:1fr}'
+    + '.tia-stacked .ldiff .nw.tia-lad>.panes>.pane{position:relative;min-height:64px;padding-left:22px;'
+    + 'border-right:0}'
+    + '.tia-stacked .ldiff .nw.tia-lad>.panes>.pane+.pane{border-top:1px solid var(--line)}'
+    + '.ldiff .pane>.tia-sh,.ldiff .pane>.tia-sl{display:none}'
+    + '.tia-stacked .ldiff .nw.tia-lad .pane>.tia-sh{display:block}'
+    + '.tia-stacked .ldiff .nw.tia-lad .pane>.tia-sl{display:block;position:absolute;left:0;top:0;bottom:0;'
+    + 'width:22px;padding:6px 0;writing-mode:vertical-rl;transform:rotate(180deg);text-align:end;'
+    + 'background:var(--row);border-left:1px solid var(--grid);font-size:12px;line-height:21px;color:var(--muted);'
+    + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    + '.ldiff .pane>.tia-sl b{color:var(--text);font-weight:600;margin-inline-end:8px}'
+    + '.ldiff .pane>.tia-sh .nwt,.ldiff .pane>.tia-sh .nwc{grid-template-columns:1fr;cursor:auto;user-select:text}'
+    + '.ldiff .pane>.tia-sh .nwt::before{display:none}.ldiff .pane>.tia-sh .nwt .side{padding:0 8px 0 4px}'
+    + '.ldiff .pane>.tia-sh .nwc .side{padding:4px 8px 5px}';
+
+// The bar's buttons, and the halves' titles of a stacked network, made once as the report's labels() makes them
+const PAGE_JS = `(function () {
+  var page = document.getElementById('tia-page'), bar = page.querySelector('.tia-bar');
+  var cols = page.querySelector('.ldiff .cols');
+  var lads = [].slice.call(page.querySelectorAll('.ldiff .nw')).filter(function (n) {
+    return n.querySelector(':scope>.panes svg.lad');
+  });
+  function labels(n) {
+    var t = n.querySelectorAll(':scope>.nwt>.side'), c = n.querySelectorAll(':scope>.nwc>.side');
+    n.querySelectorAll(':scope>.panes>.pane').forEach(function (p, i) {
+      var d = cols && cols.children[i];
+      if (t[i] && t[i].firstChild) {
+        var h = document.createElement('div');
+        h.className = 'tia-sh';
+        [t[i], c[i]].forEach(function (x, k) {
+          var w = document.createElement('div');
+          w.className = k ? 'nwc' : 'nwt';
+          if (x) w.appendChild(x.cloneNode(true));
+          h.appendChild(w);
+        });
+        p.insertBefore(h, p.querySelector('.pb'));
+      }
+      if (d) {
+        var l = document.createElement('div');
+        l.className = 'tia-sl';
+        l.innerHTML = d.innerHTML;
+        l.title = d.textContent;
+        p.insertBefore(l, p.firstChild);
+      }
+    });
+  }
+  lads.forEach(function (n) { n.classList.add('tia-lad'); labels(n); });
+  function post(m) { if (window.tiaVsCode) window.tiaVsCode.postMessage(m); }
+  function press() {
+    var s = page.classList.contains('tia-stacked');
+    bar.querySelectorAll('[data-layout]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(s === (b.getAttribute('data-layout') === 'stacked')));
+    });
+  }
+  bar.querySelectorAll('[data-layout]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var layout = b.getAttribute('data-layout'), s = layout === 'stacked';
+      if (s === page.classList.contains('tia-stacked')) return;
+      lads.forEach(function (n) { if (n.ldiffFit) n.ldiffFit(); });
+      page.classList.toggle('tia-stacked', s);
+      press();
+      lads.forEach(function (n) { if (n.ldiffResize) n.ldiffResize(); });
+      post({ type: ${JSON.stringify(LAYOUT_MESSAGE)}, layout: layout });
+    });
+  });
+  bar.querySelectorAll('[data-zoom]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var step = +b.getAttribute('data-zoom');
+      lads.forEach(function (n) {
+        var p = n.querySelector(':scope>.panes .pb'), s = p && p.querySelector('svg.lad');
+        if (!s || !p.clientWidth) return;
+        var r = s.getBoundingClientRect();
+        p.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -100 * step, deltaMode: 0,
+          clientX: r.left + r.width / 2, clientY: r.top + Math.min(r.height, innerHeight) / 2,
+          bubbles: true, cancelable: true }));
+      });
+    });
+  });
+  bar.querySelectorAll('[data-fold]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var i = +b.getAttribute('data-fold');
+      page.querySelectorAll('.ldiff .fa').forEach(function (f) {
+        var x = f.querySelectorAll('button')[i];
+        if (x) x.click();
+      });
+    });
+  });
+  bar.querySelector('[data-raw]').addEventListener('click', function () {
+    post({ type: ${JSON.stringify(RAW_MESSAGE)} });
+  });
+  if (!lads.length) bar.querySelectorAll('.tia-lad-only').forEach(function (x) { x.hidden = true; });
+  if (!page.querySelector('.ldiff .fa')) bar.querySelector('.tia-fold').hidden = true;
+})();`;
+
+export function diffPage(fragment: string, layout: Layout, pageNotes: string[]): string {
+    const stacked = layout === 'stacked';
+    const bar = '<div class="tia-bar" role="toolbar" aria-label="TIA Diff">'
+        + '<span class="tia-g tia-lad-only" role="group" aria-label="Layout">'
+        + `<button type="button" data-layout="side" aria-pressed="${!stacked}">Side by Side</button>`
+        + `<button type="button" data-layout="stacked" aria-pressed="${stacked}">Stacked</button></span>`
+        + '<span class="tia-g tia-lad-only" role="group" aria-label="LAD zoom">'
+        + '<button type="button" data-zoom="-1" title="Zoom out the ladders" aria-label="Zoom out">−</button>'
+        + '<button type="button" data-zoom="1" title="Zoom in the ladders" aria-label="Zoom in">+</button></span>'
+        + '<span class="tia-g tia-fold" role="group" aria-label="Networks">'
+        + '<button type="button" data-fold="0">Collapse All</button>'
+        + '<button type="button" data-fold="1">Expand All</button></span>'
+        + '<button type="button" data-raw title="The file\'s text in VS Code\'s diff editor">Raw Text Diff</button>'
+        + '</div>';
+    const shown = pageNotes.length
+        ? `<div class="tia-notes">${pageNotes.map((n) => `<p>${escapeHtml(n)}</p>`).join('')}</div>` : '';
+    return `<style>${PAGE_CSS}</style><div id="tia-page" class="tia-page${stacked ? ' tia-stacked' : ''}">`
+        + `${bar}${shown}${fragment}</div><script>${PAGE_JS}</script>`;
+}
+
+interface Current {
+    cmp: Comparison;
+    object: ManifestObject;
+}
+
+export class DiffPanel implements vscode.Disposable {
+    private panel?: vscode.WebviewPanel;
+    private subscriptions: vscode.Disposable[] = [];
+    private draws = 0;                  // the draws asked for: only the last one's answer is shown
+    private shown?: string;             // the title and body last given to the shell
+    private noticeTimer?: NodeJS.Timeout;
+    private current?: Current;
+    layout: Layout = 'side';
+
+    constructor(private readonly services: DiffServices, private readonly delays: DiffDelays = DIFF_DELAYS) {}
+
+    open(cmp: Comparison, object: ManifestObject): void {
+        this.current = { cmp, object };
+        const title = `${object.name} (TIA Diff)`;
+        if (this.panel) {
+            this.panel.title = title;
+            this.panel.reveal(undefined, true);
+        } else {
+            const panel = vscode.window.createWebviewPanel(DIFF_VIEW, title,
+                { viewColumn: vscode.ViewColumn.Active, preserveFocus: true }, Shells.options);
+            this.panel = panel;
+            this.shown = undefined;
+            this.subscriptions = [
+                panel.onDidDispose(() => this.closed(panel)),
+                panel.webview.onDidReceiveMessage((m: unknown) => this.received(m)),
+            ];
+        }
+        void this.draw();
+    }
+
+    openRaw(cmp: Comparison, target: ManifestObject | string): Thenable<unknown> {
+        const before = typeof target === 'string' ? target : (target.before ?? target.after)!.path;
+        const after = typeof target === 'string' ? target : (target.after ?? target.before)!.path;
+        const file = path.join(cmp.top, ...after.split('/'));
+        const right = cmp.rev2 === WORKTREE && fs.existsSync(file)
+            ? vscode.Uri.file(file) : revUri(cmp.top, cmp.rev2, after);
+        return vscode.commands.executeCommand('vscode.diff', revUri(cmp.top, cmp.rev1, before), right,
+            `${path.posix.basename(after)} (${cmp.manifest.before} ↔ ${cmp.manifest.after})`);
+    }
+
+    dispose(): void {
+        this.panel?.dispose();
+    }
+
+    private received(m: unknown): void {
+        const msg = m as { type?: unknown; layout?: unknown } | undefined;
+        if (msg?.type === LAYOUT_MESSAGE && (msg.layout === 'side' || msg.layout === 'stacked')) {
+            this.layout = msg.layout;
+        } else if (msg?.type === RAW_MESSAGE && this.current) {
+            void this.openRaw(this.current.cmp, this.current.object);
+        }
+    }
+
+    private async draw(): Promise<void> {
+        const draw = ++this.draws;
+        const panel = this.panel!;
+        let { cmp, object } = this.current!;
+        const name = object.name;
+        clearTimeout(this.noticeTimer);
+        this.noticeTimer = setTimeout(() => this.show(name, notice(`Drawing ${name}...`, false)), this.delays.notice);
+        const started = performance.now();
+        let body: string, failed: unknown;
+        try {
+            let r: DiffResult | undefined;
+            try {
+                r = await this.services.worker.diffObject(cmp.manifest.manifest, object.id);
+            } catch (e) {
+                if (!(e instanceof WorkerError && (e.code === UNKNOWN_MANIFEST || e.code === STALE_MANIFEST))) {
+                    throw e;
+                }
+                this.services.log('info', `diff_object ${object.id}: ${e.message}; the manifest asked again`);
+                const manifest = await this.services.worker.diffManifest(cmp.top, cmp.rev1, cmp.rev2);
+                cmp = { ...cmp, manifest };
+                const again = manifest.objects.find((o) => o.id === object.id);
+                if (again) {
+                    object = again;
+                    r = await this.services.worker.diffObject(manifest.manifest, object.id);
+                }
+            }
+            body = r ? diffPage(r.html, this.layout, notes(cmp.manifest, object))
+                : notice(`${name} is no longer among these changes.`, false);
+            this.services.log('info', `diff_object ${object.id}: ${r ? (r.cached ? 'cached' : 'drawn') : 'gone'} in `
+                + `${Math.round(performance.now() - started)} ms`);
+        } catch (e) {
+            failed = e;
+            this.services.log('warn', `diff_object ${object.id}: ${errorText(e)}`);
+            body = notice(`${name} could not be drawn: ${sentence(errorText(e))}`, false);
+        }
+        if (draw !== this.draws || this.panel !== panel) {
+            return;
+        }
+        clearTimeout(this.noticeTimer);
+        this.current = { cmp, object };
+        this.show(name, body);
+        if (failed === undefined) {
+            this.services.said.ok();
+        } else {
+            this.services.said.failed(failed);
+        }
+    }
+
+    private show(title: string, body: string): void {
+        const panel = this.panel;
+        const shown = `${title}\n${body}`;
+        if (!panel || shown === this.shown) {
+            return;
+        }
+        this.shown = shown;
+        this.services.shells.show(panel, title, body).catch((e: unknown) => {
+            if (this.shown === shown) {
+                this.shown = undefined;         // not written: the same page is written when it comes again
+            }
+            this.services.log('error',
+                `the TIA Diff of ${title} could not be shown: ${e instanceof Error ? e.stack : e}`);
+        });
+    }
+
+    private closed(panel: vscode.WebviewPanel): void {
+        if (this.panel !== panel) {
+            return;
+        }
+        this.panel = undefined;
+        clearTimeout(this.noticeTimer);
+        this.subscriptions.forEach((d) => d.dispose());
+        this.subscriptions = [];
+    }
+}

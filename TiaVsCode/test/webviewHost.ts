@@ -22,6 +22,10 @@
 // those of the messages posted after it come when the function it gives back is called. load() is VS Code making the
 // page from its html, whose script then says so; send(m) is the page's script posting m. page, options and posted
 // read the html and options set and every message posted, delivered or not, after dispose too.
+//
+// panel(viewType, title, options) is a panel as window.createWebviewPanel makes one, its webview's options those
+// given; it adds, as VS Code's panel has them (1.148): viewType, title (get and set) and reveal(), each throwing once
+// disposed ("Webview is disposed"). reveals counts the reveals, a reveal also shows a hidden panel.
 import type { WebviewOptions } from 'vscode';
 import type { ShellHost } from '../src/shells';
 import { THEME_LOADED } from '../src/webview';
@@ -119,4 +123,41 @@ export function host(kind: Kind) {
         },
     };
     return h as typeof h & ShellHost;
+}
+
+export function panel(viewType: string, title: string, options: WebviewOptions) {
+    const h = host('panel');
+    const show = h.reveal;
+    let gone = false, name = title, reveals = 0;
+    h.onDidDispose(() => { gone = true; });
+    h.webview.options = options;
+    const live = () => {
+        if (gone) {
+            throw new Error('Webview is disposed');
+        }
+    };
+    const more = {
+        get viewType() {
+            live();
+            return viewType;
+        },
+        get title() {
+            live();
+            return name;
+        },
+        set title(v: string) {
+            live();
+            name = v;
+        },
+        reveal: () => {
+            live();
+            reveals++;
+            show();
+        },
+        get reveals() {
+            return reveals;
+        },
+    };
+    // the accessors themselves, not their values, as Object.assign would copy
+    return Object.defineProperties(h, Object.getOwnPropertyDescriptors(more)) as typeof h & typeof more;
 }
