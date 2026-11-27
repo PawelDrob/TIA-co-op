@@ -14,6 +14,7 @@ Its methods, their parameters named, each in the head of its module:
   commits(repo, skip, limit, rev)            history.py   a page of the git log, with the reports and tool logs of each
   status_snapshot(projectsRoot)              status.py    the bridges that run, across the projects
 
-Every fragment is in TIA's own colours (the report's --theme tia): the extension lays the block of the theme it shows
-after it (python -m TiaChangeReports.vscode_theme <theme file>), so neither a fragment nor the cache depends on a theme.
+Every fragment is in TIA's own colours (the report's --theme tia), so neither a fragment nor the cache depends on a
+theme: the extension lays the block of the theme over the fragment (python -m TiaChangeReports.vscode_theme <theme
+file>), in the page's head, where it wins by its selector; TiaVsCode\\src\\webview.ts has how.
 """

@@ -11,8 +11,9 @@ kind, by the file and where it stands in its project (TiaChangeReports.viewer.vi
                graphics and data files of the project it draws with; the after side alone
   raw_fallback any other file, and one of those the readers cannot read: reason says why; the extension shows the text
 
-html is a <div class="ldiff"> with its style and script, in TIA's own colours: the extension lays the block of a theme
-after it (TiaChangeReports.vscode_theme). Nothing is cached: a file is read when asked for.
+html is a <div class="ldiff"> with its style and script, in TIA's own colours: the extension lays the block of the
+theme over the fragment (TiaChangeReports.vscode_theme), in the page's head, where it wins by its selector;
+TiaVsCode\\src\\webview.ts has how. Nothing is cached: a file is read when asked for.
 """
 import os
 from dataclasses import replace

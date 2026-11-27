@@ -26,10 +26,10 @@ and one of its name new in another are two, as on the page), on the two sides re
 program block and its library type are linked as on the page (one change shown once, the type's version, "differs from
 library type"); a table or an HMI object from the manifest's comparison of all of them (a tag moved between tables is
 told so), made into the page's part of all of them, which decides each one's key and the device in its header, and cut
-to the one. The fragment (page.render(fragment=True)) is in TIA's own colours,
---theme tia: the extension lays the block of a theme after it, so the cache holds no theme. An HMI fragment holds the
-documents of the object and of what it is drawn with (templates, text and graphic lists, graphics), not those of the
-other objects of the repo.
+to the one. The fragment (page.render(fragment=True)) is in TIA's own colours, --theme tia, so the cache holds no
+theme: the extension lays the block of the theme over the fragment, in the page's head, where it wins by its selector;
+TiaVsCode\\src\\webview.ts has how. An HMI fragment holds the documents of the object and of what it is drawn with
+(templates, text and graphic lists, graphics), not those of the other objects of the repo.
 
 The cache key (cache.key) holds: the manifest's language and the two sides' labels (the page names them); the commit of
 each side, STAGED's too, which fixes every file git reads of it (None: the working tree); whether the pair is read as a
