@@ -628,8 +628,8 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
                                       f'file in it. Make a first commit in it, then {job.again}.')
             raise Stop('refused', f'Not run: {folder} is not a git repo of its own. Connecting to TIA would make it one and '
                                   f'commit every file in it. Run git init in it and make a first commit, then {job.again}.')
-        dirty = uncommitted(repo)
-        if dirty and job.clean:
+        dirty = uncommitted(repo) if job.clean else []
+        if dirty:
             raise Stop('refused', f"Not run: the repo has files not committed: {named(dirty)}. "
                                   'Commit or remove them first: the report would hold them.')
         connecting = Connect(repo, project)

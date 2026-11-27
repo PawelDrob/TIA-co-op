@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the version-control jobs on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T15:57:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T16:07:00-05:00 }
 ---
 
 # TiaAgentStatus internals
@@ -72,8 +72,9 @@ The dashboard's button posts `/api/report-run`. That request must be JSON, carry
 `reportrun.py` writes `<projectsRoot>\_bridge\report-runs\<repo folder>.json`: `pid`, `job` (`report-run`), `started`, `project`, `repo`, `projectPath`, `tia`, `bridge`, `step`, `progress`, then `ended`, `outcome` (`done`, `same`, `failed`, `refused`), `text`, `commit`, `page`, `unsaved`. A record counts as running until it has ended, while its process lives and did not start after the record, or its bridge lives and started after it: a run that is killed leaves its bridge in the call it is in. One run goes at a time: a run writes its record before it looks for another's, so two that start at once both refuse. Two runs of one repo, from two dashboards at the same moment, would write the same record: a run first takes `<repo folder>.lock` beside it, locked by Windows until the run's process ends, and a second one refuses while it is held.
 
 The run checks, in order:
+- no other report run or job of this repo runs: its lock is held, or its record counts as running (both before the run writes its record);
 - the repo records a project path;
-- no other report run or job runs, of this repo or another;
+- no report run or job of another repo runs;
 - no live bridge names the repo;
 - the repo has nothing uncommitted outside `logs\`.
 
@@ -99,6 +100,6 @@ Each job's options, with what they do, are in its help: `python -m TiaAgentStatu
 | `archive` | `archive`: a `.zap20` in `archives\` of the repo, its reason in the file name (`--reason`, default `vc-job`). The bridge deletes the archives beyond `archivesKept`; the record's `removed` names them, the text the first five and how many more |
 | `change-report` | No TIA, no bridge, no record: `python -m TiaChangeReports` on two commits of the repo, or on a commit and the working tree. The page in `changes\reports\` of two commits is named as `change_report` names it; that of the working tree, which `change_report` does not compare, is the job's own `<today>_<rev1>-working-tree.html` |
 
-In a job that allows files not committed, connect's own goes back by the same rule, `tiabridge.json` as it was just before `connect`, and a file changed, made or removed since the checks stays as the user left it; the job goes on. Such a job does not check for files not committed. In that place, after the checks that the repo records a project and that no other run, job or bridge is on it, and before its bridge starts, it refuses a repo without a commit of its own (`reportrun.has_commit`, as `Test-GitHasCommit` in `TiaBridge\Repo.ps1`): connect would commit every file in it. With no `.git` in its folder, the text says to run `git init` there and make a first commit, then run the job again; with `.git` and no `HEAD`, to make a first commit, then run it again.
+In a job that allows files not committed, connect's own goes back by the same rule, `tiabridge.json` as it was just before `connect`, and a file changed, made or removed since the checks stays as the user left it; the job goes on. Such a job does not check for files not committed. In that place, last of the [run's checks](#report-run) and before its bridge starts, it refuses a repo without a commit of its own (`reportrun.has_commit`, as `Test-GitHasCommit` in `TiaBridge\Repo.ps1`): connect would commit every file in it. With no `.git` in its folder, the text says to run `git init` there and make a first commit, then run the job again; with `.git` and no `HEAD`, to make a first commit, then run it again.
 
 `progress` in the record is what the bridge's progress lines say so far (`reportrun.fold_progress`). It holds the part that runs (`part`, `device`, `since`) and its objects (`n` of `of`, the last one's `kind` and `name`, `skipped` and `failed` so far). It also holds how many `parts` have ended and the `last` one with its counts and `ms`, plus `step` for a step of a background session. An object's event reaches the record at most every half second, a part's at once. With `--jsonl` the job also writes JSON lines to stdout as they happen: `{"type": "step", "step": ...}` for each step from `checks` on, `{"type": "progress", "event": <the bridge's event>, "progress": <as in the record>}`, and at the end `{"type": "result", ...}` with the record. A job refused before it wrote its record (a run of the same repo going on; without `--root`, bridge settings it cannot read or use) has `outcome` and `text` alone there, and no line before it; `change-report` has the change report's result. When nobody reads stdout any more (the caller closed), the job stops writing there and runs on. The command exits 0 when done or same, 2 with warnings, and 1 when refused or failed.
