@@ -26,8 +26,61 @@
         "command": "tiaCoop.showOutput",
         "title": "Show the TIA Bridge output",
         "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.openRawSource",
+        "title": "Open Raw Source",
+        "category": "TIA",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "tiaCoop.openRawSourceBeside",
+        "title": "Open Raw Source to the Side",
+        "category": "TIA",
+        "icon": "$(split-horizontal)"
       }
     ],
+    "customEditors": [
+      {
+        "viewType": "tiaCoop.objectViewer",
+        "displayName": "TIA Viewer",
+        "priority": "default",
+        "selector": [
+          { "filenamePattern": "*.s7dcl" },
+          { "filenamePattern": "**/plc/**/*.xml" },
+          { "filenamePattern": "**/hmi/**/*.xml" },
+          { "filenamePattern": "**/library/**/*.xml" }
+        ]
+      },
+      {
+        "viewType": "tiaCoop.anyXmlViewer",
+        "displayName": "TIA Viewer (any XML file)",
+        "priority": "option",
+        "selector": [
+          { "filenamePattern": "*.xml" }
+        ]
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "tiaCoop.openRawSource",
+          "alt": "tiaCoop.openRawSourceBeside",
+          "when": "activeCustomEditorId == tiaCoop.objectViewer || activeCustomEditorId == tiaCoop.anyXmlViewer",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "tiaCoop.openRawSource",
+          "when": "activeCustomEditorId == tiaCoop.objectViewer || activeCustomEditorId == tiaCoop.anyXmlViewer"
+        },
+        {
+          "command": "tiaCoop.openRawSourceBeside",
+          "when": "false"
+        }
+      ]
+    },
     "configuration": {
       "title": "TIA co-op",
       "properties": {

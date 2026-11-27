@@ -26,11 +26,26 @@ export class RelativePattern {
     constructor(readonly base: { fsPath: string }, readonly pattern: string) {}
 }
 
-export const Uri = { file: (fsPath: string) => ({ fsPath }) };
+// A resource as VS Code names one: its scheme and, for a file, its path on disk
+export class Uri {
+    constructor(readonly scheme: string, readonly fsPath: string) {}
+    static file(fsPath: string): Uri {
+        return new Uri('file', fsPath);
+    }
+    toString(): string {
+        return `${this.scheme}:${this.fsPath}`;
+    }
+}
 
+// The columns VS Code opens an editor in: the active group, the group beside it, the first
+export enum ViewColumn { Active = -1, Beside = -2, One = 1 }
+
+// A file system watcher: an emitter for each kind of event, as VS Code's has, disposed with it
 interface Watcher {
     pattern: RelativePattern;
     changed: EventEmitter<unknown>;
+    created: EventEmitter<unknown>;
+    deleted: EventEmitter<unknown>;
     disposed: boolean;
 }
 
@@ -47,6 +62,7 @@ export const stub = {
     reply: undefined as string | undefined,     // the item the user chooses of an error message; none: closed it
     watchers: [] as Watcher[],
     commands: new Map<string, (...args: unknown[]) => unknown>(),
+    editors: new Map<string, { provider: unknown; options: unknown }>(),     // the custom editors registered
     executed: [] as unknown[][],
     outputShown: 0,
     logged: [] as string[],                     // every line written to the output channel
@@ -74,6 +90,7 @@ export const stub = {
         this.reply = undefined;
         this.watchers = [];
         this.commands = new Map();
+        this.editors = new Map();
         this.executed = [];
         this.outputShown = 0;
         this.logged = [];
@@ -109,6 +126,14 @@ export const window = {
                 stub.outputShown++;
             },
         };
+    },
+    // a second provider of one viewType throws, as VS Code's does
+    registerCustomEditorProvider: (viewType: string, provider: unknown, options?: unknown) => {
+        if (stub.editors.has(viewType)) {
+            throw new Error(`Provider for viewType:${viewType} already registered`);
+        }
+        stub.editors.set(viewType, { provider, options });
+        return { dispose: () => stub.editors.delete(viewType) };
     },
 };
 
@@ -158,11 +183,17 @@ export const workspace = {
     },
     onDidChangeWorkspaceFolders: foldersChanged.event,
     createFileSystemWatcher: (pattern: RelativePattern) => {
-        const w: Watcher = { pattern, changed: new EventEmitter<unknown>(), disposed: false };
+        const w: Watcher = {
+            pattern, changed: new EventEmitter<unknown>(), created: new EventEmitter<unknown>(),
+            deleted: new EventEmitter<unknown>(), disposed: false,
+        };
         stub.watchers.push(w);
         return {
-            onDidChange: w.changed.event, onDidCreate: w.changed.event, onDidDelete: w.changed.event,
-            dispose: () => { w.disposed = true; },
+            onDidChange: w.changed.event, onDidCreate: w.created.event, onDidDelete: w.deleted.event,
+            dispose: () => {
+                w.disposed = true;
+                [w.changed, w.created, w.deleted].forEach((e) => e.dispose());
+            },
         };
     },
 };

@@ -171,6 +171,15 @@ export function delay(ms: number): Promise<void> {
     return new Promise((r) => setTimeout(r, ms));
 }
 
+// The promises that failed with no one to hear it while a test ran
+export function unheard(t: { after: (fn: () => void) => void }): unknown[] {
+    const failed: unknown[] = [];
+    const onFailed = (e: unknown) => failed.push(e);
+    process.on('unhandledRejection', onFailed);
+    t.after(() => process.off('unhandledRejection', onFailed));
+    return failed;
+}
+
 export interface LogLine {
     level: string;
     text: string;
