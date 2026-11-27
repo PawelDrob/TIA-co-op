@@ -575,7 +575,8 @@ def stored_root(bridge):
 
 def moved_rules(stored, root):
     """Claude Code's allow rules on the old folder moved to the new one: (user file, its settings, the list as it is, the list
-    after), or None where its settings hold none of them, as with no Claude Code. ValueError for settings it cannot read."""
+    after), or None where no old folder is stored or its settings hold none of its rules, as with no Claude Code.
+    ValueError for settings it cannot read."""
     if not (stored and is_full_path(stored)):
         return None
     user_file = user_settings_file()
@@ -591,8 +592,9 @@ def moved_rules(stored, root):
 
 def projects_root_step(answer=None, write=False):
     """Stores the answer in the bridge's settings. A new folder takes Claude Code's allow rules of the old one with it, where
-    its settings hold them; claude_rules_step adds them for a client that has none. Reads all first: a file that cannot be
-    read stops it with nothing written."""
+    its settings hold them; claude_rules_step adds them for a client that has none. Bridge settings that cannot be read
+    stop it with nothing written. Claude Code's settings that cannot be read stay as they are: the folder is saved, and its
+    preview and its result say the rules did not move."""
     try:
         bridge = read_bridge_settings()
         name, stored, no_folder = stored_root(bridge)
@@ -622,6 +624,9 @@ def projects_root_step(answer=None, write=False):
             user_file, _, allow, updated = move
             shown += f"\nClaude Code's allow rules on the old folder move to this one, in {short(user_file)}."
             details += [f'{user_file}, permissions.allow:'] + [f'+ {r}' for r in updated if r not in allow] + [f'- {r}' for r in allow if r not in updated]
+        if unmoved:
+            shown += f"\nClaude Code's allow rules on the old folder do not move: {short(user_settings_file())} cannot be read."
+            details.append(unmoved)
         return [Finding('change', shown, TOPIC_ROOT, lambda: projects_root_step(answer, write=True), shown=shown, details=details)]
     try:
         if changed:
@@ -990,7 +995,7 @@ def codex_starts_this_clone():
 
 class Client(NamedTuple):
     """An AI client setup adds the server tia to: its topic; whether it is on this PC; its steps, given the claude command
-    and whether --client names it; and whether its tia starts this clone's bridge now, as its settings say."""
+    and whether it is chosen (steps() says when); and whether its tia starts this clone's bridge now, as its settings say."""
     topic: str
     found: Callable[[], bool]
     steps: Callable[[str, bool], list]
@@ -1090,7 +1095,9 @@ def window_other_client():
 
 
 def window_last_steps(registered):
-    """last_steps() as the window shows them: a finding each, its topic the row's title."""
+    """last_steps() as the window shows them, a finding each, its topic the row's title. Without how to name a client
+    with --client, as the window's page AI clients has a button on each client found, and without the server to paste,
+    which is a row of that page (window_other_client)."""
     others = [t for t in registered if t != TOPIC_CLAUDE]
     rows = []
     if TOPIC_CLAUDE in registered:

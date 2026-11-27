@@ -6,11 +6,11 @@ function Get-BridgeRoot { Split-Path -Parent $PSScriptRoot }
 # File: a guide's file name in docs\agent\.
 function Get-GuidePath([string]$File) { Join-Path (Get-BridgeRoot) "docs\agent\$File" }
 
-# Limits of a client: 4,096 characters in all; Codex reads the first 512. So the first paragraph holds the rules
-# and the name of the guide to a change, with its path last, and a cut takes only the end of that path.
-# Instructions.Tests.ps1 holds both.
+# Limits of a client: 4,096 characters in all; Codex reads the first 512. So the first paragraph holds the rules, then
+# the path of the guide to a change. Instructions.Tests.ps1 holds the whole path inside 512 at a root of 100 characters
+# (a longer root cuts its end), and the total under 4,096 at a root of 260.
 $script:BridgeInstructionsText = @'
-TiaBridge changes TIA Portal V20 projects offline, through files in a git repo per project. The user owns downloads and online work. Only the user's own words allow what lifts a guard: safety, knowhow, override on an HMI import, no_undo on an import, archive skip, write, moved, discard, closing a project, a background session, approving the release of a library type. Start with connect. To change a project, follow the guide tia-change.md: {root}\docs\agent\workflow\tia-change.md.
+TiaBridge changes TIA Portal V20 projects offline, through a git repo per project. The user owns downloads and online work. Only the user's own words lift a guard: safety, knowhow, override (HMI) or no_undo on an import, archive skip, write, moved, discard, closing a project, a background session, releasing a library type. Start with connect. To change a project, follow {root}\docs\agent\workflow\tia-change.md.
 
 Guides, read before the work they cover:
 - .s7dcl and .s7res files: {root}\docs\agent\s7dcl-format.md; run its section 9 checklist before every import.

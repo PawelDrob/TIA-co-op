@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the version-control jobs on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:02:11-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:20:29-05:00 }
 ---
 
 # TiaAgentStatus internals
@@ -14,7 +14,7 @@ Shows what happens to TIA projects while agents work on them. Everything it show
 | File | What |
 |---|---|
 | `__main__.py` | Command line: `statusline`, `watch`, `dashboard`, `report-run`, `vc-job` |
-| `state.py` | Reads the state files; live or orphan; which bridge belongs to which Claude process |
+| `state.py` | Reads the state files; live or orphan; which bridge belongs to which client process |
 | `procs.py` | Process data through `kernel32` with `ctypes` |
 | `statusline.py` | The TIA row of a Claude Code status line |
 | `watch.py`, `table.py` | The herdr watcher, its pane |
@@ -55,7 +55,7 @@ Every bridge process keeps `<projectsRoot>\_bridge\sessions\<bridge pid>.json` (
 
 Every `--every` seconds, through the CLI of [herdr](https://herdr.dev), a terminal workspace for agents:
 
-- **Tab label:** the tab's own label plus ` · TIA <call>` or ` · TIA idle`, read anew each round so a rename stays. The tab comes from `herdr.tab`, else the pane whose foreground process is the bridge's Claude process. Several live bridges on one tab: the newest shows.
+- **Tab label:** the tab's own label plus ` · TIA <call>` or ` · TIA idle`, read anew each round so a rename stays. The tab comes from `herdr.tab`, else the pane whose foreground process is the bridge's client process (`claude.pid`). Several live bridges on one tab: the newest shows.
 - **Notifications:** a TIA without a window started or ended, a bridge ended without cleanup or holding such a TIA, a new `lastPrompt`, a TIA gone while its bridge runs, and a quiet TIA. A TIA without a window and a prompt already there at the watcher's start are not announced; a TIA already gone while its bridge runs is.
 - **Its own pane:** a table of the bridges and orphans, then the last notifications. A bridge's agent is its tab, else its `clientName`. On a console it redraws in place and never wraps; with `--once`, or when stdout is not a console, it prints plain ASCII.
 

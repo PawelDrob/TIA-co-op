@@ -4,7 +4,7 @@ title: TiaBridge internals
 description: How the MCP server is built, its files and tools, the rules it enforces (archive gate, save rules, guards), its error contract and the project repo it writes.
 tags: [dev, tia-bridge, openness]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:20:29-05:00 }
 ---
 
 # TiaBridge internals
@@ -14,7 +14,7 @@ The MCP server `tia`: an agent changes an offline TIA Portal V20 project through
 ## How it runs
 
 ```
-Claude Code -- stdio JSON-RPC, UTF-8 --> powershell.exe -STA -File TiaBridge\TiaBridge.ps1
+AI client -- stdio JSON-RPC, UTF-8 --> powershell.exe -STA -File TiaBridge\TiaBridge.ps1
                                            stdout: MCP, one message per line
                                            stderr: diagnostics and progress lines
                                            state file for observers

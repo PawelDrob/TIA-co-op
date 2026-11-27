@@ -19,7 +19,7 @@ function Get-BridgeStateTime { (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss.fffzzz')
 # The process of the client that started this bridge, the state file's claude (named after the first client, kept for
 # readers of v 1): CLAUDE_PID when Claude Code passes it, else the nearest ancestor named claude or node, else the
 # parent, which is the client's process for a client that starts the bridge itself.
-function Get-BridgeClaudeProcess {
+function Get-BridgeClientProcess {
     if ($env:CLAUDE_PID -match '^\d+$') { return @{ pid = [int]$env:CLAUDE_PID; from = 'env' } }
     $id = $PID; $parent = 0
     for ($i = 0; $i -lt 4; $i++) {
@@ -82,7 +82,7 @@ function Start-BridgeState([string]$ProjectsRoot) {
         [void][System.IO.Directory]::CreateDirectory($dir)
         Remove-OrphanBridgeStates $dir
         $claude = $null
-        try { $claude = Get-BridgeClaudeProcess } catch { Write-BridgeLog "State file: Claude process not found: $($_.Exception.Message)" }
+        try { $claude = Get-BridgeClientProcess } catch { Write-BridgeLog "State file: client process not found: $($_.Exception.Message)" }
         $script:BridgeState = @{
             path = Join-Path $dir "$PID.json"
             started = Get-BridgeStateTime

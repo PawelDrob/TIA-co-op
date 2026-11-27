@@ -31,8 +31,9 @@ class Rows(SetupCase):
 
 class Folder(Rows):
     """The folder: none stored, the same stored, another stored; the rules of the new folder none, some or all there; the
-    rules of an old folder none or some. The field holds the new folder, as the window plans for it. The row is the
-    bridge's: Claude Code's rules show in its own row (ClaudeRules), but for those of the old folder, which a new one moves."""
+    rules of an old folder none or some, or Claude Code's settings that cannot be read. The field holds the new folder, as
+    the window plans for it. The row is the bridge's: Claude Code's rules show in its own row (ClaudeRules), but for those
+    of the old folder, which a new one moves."""
 
     def folder_row(self, setup, stored, new_rules, old_rules):
         bridge = {'tiaRoot': str(self.tia)}
@@ -40,8 +41,8 @@ class Folder(Rows):
             bridge['projectsRoot'] = NEW if stored == 'same' else OLD
         self.bridge_settings.write_text(json.dumps(bridge))
         allow = {'none': [], 'some': setup.allow_rules(NEW)[:3], 'all': setup.allow_rules(NEW)}[new_rules]
-        allow = allow + {'none': [], 'some': setup.allow_rules(OLD)[:3]}[old_rules] + ['Bash(a rule of my own)']
-        self.user_settings.write_text(json.dumps({'permissions': {'allow': allow}}))
+        allow = allow + {'none': [], 'some': setup.allow_rules(OLD)[:3], 'unreadable': []}[old_rules] + ['Bash(a rule of my own)']
+        self.user_settings.write_text('{ not json' if old_rules == 'unreadable' else json.dumps({'permissions': {'allow': allow}}))
         look = model.with_folder(model.Look(clone=str(self.clone), claude='claude'), setup, NEW)
         return model.topic_row(look, 'projectsRoot')
 
@@ -51,11 +52,13 @@ class Folder(Rows):
         lines = ['Not saved. Save writes:', f'Folder: {NEW}' + (f' (in place of {OLD})' if stored == 'other' else ''), 'Saved in: TiaBridge\\settings.json']
         if stored == 'other' and old_rules == 'some':
             lines.append(f"Claude Code's allow rules on the old folder move to this one, in {self.user_settings}.")
+        if stored == 'other' and old_rules == 'unreadable':
+            lines.append(f"Claude Code's allow rules on the old folder do not move: {self.user_settings} cannot be read.")
         return 'todo', lines
 
     def test_every_combination_reads_as_written(self):
         setup = self.setup_module()
-        for stored, new_rules, old_rules in itertools.product(('none', 'same', 'other'), ('none', 'some', 'all'), ('none', 'some')):
+        for stored, new_rules, old_rules in itertools.product(('none', 'same', 'other'), ('none', 'some', 'all'), ('none', 'some', 'unreadable')):
             with self.subTest(stored=stored, new_rules=new_rules, old_rules=old_rules):
                 row = self.folder_row(setup, stored, new_rules, old_rules)
                 self.assertEqual((row.state, row.text.split('\n')), self.expected(stored, new_rules, old_rules))

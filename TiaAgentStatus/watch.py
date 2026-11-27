@@ -46,7 +46,7 @@ class HerdrCli:
         return {p['pane_id']: p['tab_id'] for p in self._run('pane', 'list').get('panes', [])}
 
     def pane_pids(self, pane):
-        """The pids of the foreground processes of a pane (the agent: claude.exe)."""
+        """The pids of the foreground processes of a pane (the agent's client)."""
         info = self._run('pane', 'process-info', '--pane', pane).get('process_info', {})
         return [p.get('pid') for p in info.get('foreground_processes', [])]
 
@@ -64,7 +64,7 @@ class Watcher:
         self.now = now or (lambda: datetime.datetime.now(datetime.timezone.utc))
         self.known = {}          # bridge pid -> what the last round saw
         self.orphans = set()     # state files reported as orphans
-        self.claude_tabs = {}    # Claude pid -> herdr tab
+        self.claude_tabs = {}    # client pid (the state file's claude) -> herdr tab
         self.panes_read = False  # herdr panes read in this round
         self.first = True
         self.samples = {}        # TIA pid -> [(time, CPU s, process start)] of the last minute, for CPU%
@@ -95,7 +95,7 @@ class Watcher:
             return tab
         claude = (s.get('claude') or {}).get('pid')
         if claude not in self.claude_tabs and not self.panes_read:
-            self.panes_read = True    # once a round, also when a Claude process is in no pane
+            self.panes_read = True    # once a round, also when a client process is in no pane
             try:
                 for pane, t in self.herdr.pane_tabs().items():
                     for pid in self.herdr.pane_pids(pane):
@@ -137,7 +137,7 @@ class Watcher:
             self.log(f'herdr tabs not read: {e}')
             tabs = {}
 
-        # one bridge per tab, the newest (a leftover bridge of the same Claude, two Claude panes in one tab)
+        # one bridge per tab, the newest (a leftover bridge of the same client, two clients' panes in one tab)
         oldest = datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
         shown, rows, self.seen_tias = {}, [], set()
         for pid, s in sorted(live.items(), key=lambda x: st.parse_time(x[1].get('started')) or oldest):

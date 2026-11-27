@@ -8,7 +8,8 @@ own steps (tools\\setup\\setup.py).
 --page N opens page N, --settings the menu, whether the first run is done or not.
 --snap DIR: no one at the window: a picture of each page and of the menu, in DIR, then it ends (tests\\check_window.py).
   Only with --first-run. --snap-changes also presses every button that changes something and pictures the outcome: only
-  with --viewer-key and CLAUDE_CONFIG_DIR in the temp folder, a test's (refusal()). --snap-folder F: F typed in the Bridge
+  with --viewer-key and each folder an AI client keeps its settings in, in the temp folder, a test's (refusal()).
+  --snap-folder F: F typed in the Bridge
   page's folder field first, as a person changing the folder does.
 --viewer-key KEY: register the block viewer under HKEY_CURRENT_USER\\KEY\\Classes, not for real (a test's key).
 --ports DEV,TIA: the dashboards' ports, for a test. --first-run FILE: where the end of the first run is kept, for a test.

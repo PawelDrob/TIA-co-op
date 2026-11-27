@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:45:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:20:29-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -39,8 +39,8 @@ step changes nothing until `make()` is called.
 plugin, `.claude\settings.json`, the status line). The window shows no `--dev` step.
 
 A client step gets `chosen`. The command passes the clients `--client` names; the window passes each client found
-(`client_found`), whose change then waits for its button. A client not chosen but found gets an `offer`: one line that says
-how `--client` adds it, which the window never sees. A client neither chosen nor found says nothing. Each step reads the
+(`found` of its entry in `CLIENTS`), whose change then waits for its button. A client not chosen but found gets an
+`offer`: one line that says how `--client` adds it, which the window never sees. A client neither chosen nor found says nothing. Each step reads the
 client's file fresh and finds `tia` there: this clone's bridge (`is_this_clone`, by the script after `-File`) is ok;
 anything else stays as it is, with how to make it this clone's.
 
@@ -64,8 +64,9 @@ anything else stays as it is, with how to make it this clone's.
   start of the command, so the git rules take `git -C "C:/TIA-Projects/<repo>"` with forward slashes, a backslash or a `cd`
   first still asks, and `git -C "C:/TIA-Projects/../other"` passes too. The step runs once Claude Code is chosen or its
   `tia` starts this clone, and says nothing while no folder is stored. A new projects folder moves the rules of the old one,
-  where the settings hold any (`moved_rules`), with or without Claude Code on the PATH. The rules are per user, so another
-  clone on the old folder loses them.
+  where the settings hold any (`moved_rules`), with or without Claude Code on the PATH. Settings it cannot read stay as
+  they are: the folder is saved, and Save's preview and the result say the rules did not move. The rules are per user, so
+  another clone on the old folder loses them.
 - **The person's list** ends with what each client needs (`last_steps`): Claude Code's `claude --continue`, a restart of
   the others; with none of them starting the bridge, how to name one with `--client`; always the server in the
   `mcpServers` shape most clients take (`snippet()`), and the first connect.

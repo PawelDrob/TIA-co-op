@@ -13,16 +13,16 @@ Describe 'Get-BridgeInstructions' {
         It "stays under the client's 4,096 characters at a root of $($long.Length)" {
             (Get-BridgeInstructions $long).Length | Should BeLessThan 4096
         }
+    }
 
-        It "holds the rules and the name of the guide to a change in its first 512 characters at a root of $($long.Length)" {
-            $head = (Get-BridgeInstructions $long).Substring(0, 512)
-            $head | Should Match 'The user owns downloads and online work'
-            $head | Should Match "Only the user's own words allow what lifts a guard"
-            $head | Should Match 'closing a project'
-            $head | Should Match 'approving the release of a library type'
-            $head | Should Match 'Start with connect'
-            $head | Should Match 'To change a project, follow the guide tia-change\.md: '
-        }
+    It 'holds the rules and the whole path of the guide to a change in its first 512 characters at a root of 100' {
+        $long = 'C:\' + ('x' * 97)
+        $head = (Get-BridgeInstructions $long).Substring(0, 512)
+        $head | Should Match 'changes TIA Portal V20 projects offline'
+        $head | Should Match 'The user owns downloads and online work'
+        $head | Should Match ([regex]::Escape("Only the user's own words lift a guard: safety, knowhow, override (HMI) or no_undo on an import, archive skip, write, moved, discard, closing a project, a background session, releasing a library type."))
+        $head | Should Match 'Start with connect'
+        $head | Should Match ([regex]::Escape("To change a project, follow $long\docs\agent\workflow\tia-change.md"))
     }
 
     It 'leaves no placeholder and writes the root in every path' {

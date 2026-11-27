@@ -411,7 +411,7 @@ function Complete-ExportBatch($Batch) {
 # $null when git is on PATH, else what to do. The bridge keeps the PATH it started with.
 function Get-GitProblem {
     if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) { return $null }
-    'git not found on PATH. Install Git for Windows (git-scm.com), then restart Claude Code so the bridge starts with the new PATH.'
+    'git not found on PATH. Install Git for Windows (git-scm.com), then restart your AI client so the bridge starts with the new PATH.'
 }
 
 # A parent (a hook, another git-aware tool) can leave these in the environment, and git prefers them to -C: a commit of
