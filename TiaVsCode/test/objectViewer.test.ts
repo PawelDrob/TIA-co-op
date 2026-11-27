@@ -3,8 +3,9 @@
 // opens in it, by the selectors of package.json matched as VS Code matches them.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import type * as vscode from 'vscode';
 import {
     ANY_XML_VIEWER, notice, OPEN_TEXT, registerObjectViewer, VIEWER, type ObjectViewer,
@@ -17,8 +18,16 @@ import { host } from './webviewHost';
 
 type T = Parameters<typeof tempDir>[0];
 const DELAYS = { notice: 40, reload: 40 };
-const FOLDER = path.join('C:', 'Plant', 'plc', 'blocks');
+// The files the tests open, on disk as the viewer asks for a file there
+const PLANT = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tia-vscode-test-')), 'Plant');
+const FOLDER = path.join(PLANT, 'plc', 'blocks');
 const FILE = path.join(FOLDER, 'FB_Pump.s7dcl');
+const OTHER = path.join(PLANT, 'notes', 'other.xml');
+for (const f of [FILE, path.join(FOLDER, 'Main.xml'), OTHER]) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, '');
+}
+after(() => fs.rmSync(path.dirname(PLANT), { recursive: true, force: true, maxRetries: 5 }));
 const BLOCK: ViewResult = { kind: 'block', title: 'FB_Pump [FB1]', html: '<div class="ldiff">pump</div>' };
 
 interface Asked {
@@ -28,14 +37,22 @@ interface Asked {
 }
 
 // The viewers registered; open(uri) is VS Code opening a file in the viewer, which gives the panel it made
-function viewers(t: T) {
+// shown: what the shell is given, in order; failing: the shell's show of a body that holds it is refused
+function viewers(t: T, failing?: string) {
     stub.reset();
     const asked: Asked[] = [];
     const worker = {
         viewObject: (p: string) => new Promise<ViewResult>((answer, fail) => asked.push({ path: p, answer, fail })),
     };
     const shown: { title: string; body: string }[] = [];
-    const shells = { show: async (_h: unknown, title: string, body: string) => { shown.push({ title, body }); } };
+    const shells = {
+        show: async (_h: unknown, title: string, body: string) => {
+            shown.push({ title, body });
+            if (failing && body.includes(failing)) {
+                throw new TypeError('a page that cannot be made');
+            }
+        },
+    };
     const said: unknown[] = [];
     const l = logs();
     const disposables = registerObjectViewer(
@@ -95,7 +112,7 @@ test('a drawing that takes longer than the notice waits has the notice before it
 test("a file the worker does not draw: its reason in a notice, whose button opens the editor again as text",
     async (t) => {
         const v = viewers(t);
-        const h = v.open(Uri.file(path.join('C:', 'notes', 'other.xml')));
+        const h = v.open(Uri.file(OTHER));
         v.asked[0].answer({ kind: 'raw_fallback', reason: 'not a TIA export the viewer draws' });
         await delay(5);
         assert.equal(v.shown.length, 1);
@@ -134,6 +151,52 @@ test('an error of the request: a notice with it; said for the first of errors in
         assert.deepEqual(v.said.map((e) => (e as Error).message), ['The worker ended', 'Down again']);
         assert.equal(v.asked.length, 4);
     });
+
+test('errors of two views in a row are said once, as the worker that is down is one', async (t) => {
+    const v = viewers(t);
+    v.open();
+    v.open(Uri.file(path.join(FOLDER, 'Main.xml')));
+    v.asked[0].fail(new Error('The worker ended'));
+    v.asked[1].fail(new Error('The worker ended again'));
+    await delay(5);
+    assert.equal(v.shown.length, 2, 'each view has its notice');
+    assert.deepEqual(v.said.map((e) => (e as Error).message), ['The worker ended']);
+});
+
+test('a file removed is not asked for until it is made again: a notice says so, and no error', async (t) => {
+    const v = viewers(t);
+    const file = path.join(FOLDER, 'FB_Gone.s7dcl');
+    fs.writeFileSync(file, '');
+    v.open(Uri.file(file));
+    v.asked[0].answer(BLOCK);
+    fs.rmSync(file);
+    v.event(file, 'deleted');
+    await delay(DELAYS.reload + 10);
+    assert.equal(v.asked.length, 1);
+    assert.deepEqual(v.said, []);
+    assert.ok(v.shown.at(-1)!.body.includes(
+        '<p>FB_Gone.s7dcl is not on disk now. It is drawn again when it is written.</p>'), v.shown.at(-1)!.body);
+    fs.writeFileSync(file, '');
+    v.event(file, 'created');
+    await delay(DELAYS.reload + 10);
+    v.asked[1].answer(BLOCK);
+    await delay(5);
+    assert.equal(v.shown.at(-1)!.body, BLOCK.html);
+});
+
+test('a drawing the shell could not write is written when it comes again', async (t) => {
+    const v = viewers(t, 'unwritable');
+    v.open();
+    const drawing = { ...BLOCK, html: '<div class="ldiff">unwritable</div>' };
+    v.asked[0].answer(drawing);
+    await delay(5);
+    v.event(FILE);
+    await delay(DELAYS.reload + 10);
+    v.asked[1].answer(drawing);
+    await delay(5);
+    assert.deepEqual(v.shown.map((s) => s.body), [drawing.html, drawing.html]);
+    assert.match(v.lines.at(-1)!.text, /FB_Pump\.s7dcl could not be shown: TypeError: a page that cannot be made/);
+});
 
 test('a resource that is no file on disk is not asked for: a notice says so, with the button', async (t) => {
     const v = viewers(t);

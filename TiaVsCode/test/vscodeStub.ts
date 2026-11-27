@@ -32,13 +32,10 @@ export class Uri {
     static file(fsPath: string): Uri {
         return new Uri('file', fsPath);
     }
-    toString(): string {
-        return `${this.scheme}:${this.fsPath}`;
-    }
 }
 
-// The columns VS Code opens an editor in: the active group, the group beside it, the first
-export enum ViewColumn { Active = -1, Beside = -2, One = 1 }
+// The column VS Code opens an editor in: the group beside the active one
+export enum ViewColumn { Beside = -2 }
 
 // A file system watcher: an emitter for each kind of event, as VS Code's has, disposed with it
 interface Watcher {

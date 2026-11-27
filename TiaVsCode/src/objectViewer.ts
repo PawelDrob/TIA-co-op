@@ -2,7 +2,8 @@
 // worker's view_object, as the change report draws it, in a shell (shells.ts), and drawn again when it changes on
 // disk.
 //
-//   registerObjectViewer(services) -> the two viewers and the two commands, to dispose with the extension
+//   registerObjectViewer(services, delays = DELAYS) -> the two viewers and the two commands, to dispose with the
+//                   extension
 //   VIEWER          tiaCoop.objectViewer: an .s7dcl, and an .xml in a folder plc, hmi or library at any depth, opened
 //                   in it by default (package.json, customEditors)
 //   ANY_XML_VIEWER  tiaCoop.anyXmlViewer: any .xml, by Open With only, so that an .xml of no TIA project opens as text.
@@ -16,14 +17,17 @@
 //     notice that it is drawn; a drawing that comes sooner is shown with no notice before it.
 //   - shows the drawing (a block, a PLC tag table, an HMI object), else a notice with "Open in Text Editor": the
 //     worker's reason for a file it does not draw (raw_fallback), or the error of the request, which is also said
-//     through showWorkerError, once for errors in a row: the next is said after a draw that did not fail. A
-//     resource that is no file on disk (a file at a git revision) is not asked for: its notice says so.
+//     through showWorkerError, once for errors in a row of all views: the next is said after a draw of any view
+//     that did not fail, so that a worker that is down is said once, not by each view open. A resource that is no
+//     file on disk (a file at a git revision) is not asked for, nor a file not there (removed, or not yet written
+//     again by an export): their notices say so, and the latter is drawn when the file is made.
 //   - draws again when the file, or the .s7res beside an .s7dcl, is written, made or removed, DELAYS.reload after
 //     the last of such events, as a save or an export writes in several steps. The page is written only when the
-//     drawing differs from the one shown: the same drawing leaves the page as it stands. A page written again
+//     drawing differs from the last one written: the same drawing leaves the page as it stands. A page written again
 //     starts afresh, folds and zoom as drawn.
 //   - shows only the answer of the draw it asked for last; an older one that comes later is dropped.
 // The worker answers one request at a time, so a view waits while another's file is drawn.
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { Shells, type ShellHost } from './shells';
@@ -85,9 +89,16 @@ export class ObjectViewer implements vscode.CustomReadonlyEditorProvider {
         return { uri, dispose: () => undefined };
     }
 
+    private readonly errors: Errors = { failing: false };
+
     resolveCustomEditor(document: vscode.CustomDocument, panel: vscode.WebviewPanel): void {
-        new View(document.uri, panel, this.services, this.delays);
+        new View(document.uri, panel, this.services, this.delays, this.errors);
     }
+}
+
+// What the views share of their errors
+interface Errors {
+    failing: boolean;                   // a draw failed and was said, and none has succeeded since
 }
 
 class View {
@@ -95,13 +106,12 @@ class View {
     private readonly subscriptions: vscode.Disposable[] = [];
     private draws = 0;                  // the draws asked for: only the last one's answer is shown
     private shown?: string;             // the title and body last given to the shell
-    private failing = false;            // a draw failed and was said, and none has succeeded since
     private noticeTimer?: NodeJS.Timeout;
     private reloadTimer?: NodeJS.Timeout;
     private disposed = false;
 
     constructor(private readonly uri: vscode.Uri, private readonly panel: vscode.WebviewPanel,
-        private readonly services: ViewerServices, private readonly delays: Delays) {
+        private readonly services: ViewerServices, private readonly delays: Delays, private readonly errors: Errors) {
         this.name = path.basename(uri.fsPath);
         panel.webview.options = Shells.options;
         this.subscriptions.push(
@@ -125,6 +135,11 @@ class View {
     private async draw(): Promise<void> {
         const draw = ++this.draws;
         const file = this.uri.fsPath;
+        if (!fs.existsSync(file)) {
+            clearTimeout(this.noticeTimer);
+            this.show(this.name, notice(`${this.name} is not on disk now. It is drawn again when it is written.`));
+            return;
+        }
         const started = performance.now();
         let title = this.name, body: string, failed: unknown;
         try {
@@ -149,9 +164,9 @@ class View {
         clearTimeout(this.noticeTimer);
         this.show(title, body);
         if (failed === undefined) {
-            this.failing = false;
-        } else if (!this.failing) {
-            this.failing = true;
+            this.errors.failing = false;
+        } else if (!this.errors.failing) {
+            this.errors.failing = true;
             void this.services.showWorkerError(failed);
         }
     }
@@ -162,8 +177,12 @@ class View {
             return;
         }
         this.shown = shown;
-        this.services.shells.show(this.panel, title, body).catch((e: unknown) =>
-            this.services.log('error', `${this.uri.fsPath} could not be shown: ${e instanceof Error ? e.stack : e}`));
+        this.services.shells.show(this.panel, title, body).catch((e: unknown) => {
+            if (this.shown === shown) {
+                this.shown = undefined;         // not written: the same drawing is written when it comes again
+            }
+            this.services.log('error', `${this.uri.fsPath} could not be shown: ${e instanceof Error ? e.stack : e}`);
+        });
     }
 
     // The file's folder, not the file: a file's name may hold a character a glob reads (TIA names may hold [ or {).
@@ -181,6 +200,7 @@ class View {
                 this.reload();
             }
         };
+        // their disposables are not kept: the watcher's dispose disposes its emitters, as VS Code's does
         w.onDidChange(changed);
         w.onDidCreate(changed);
         w.onDidDelete(changed);
