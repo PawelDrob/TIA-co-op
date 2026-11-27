@@ -260,13 +260,16 @@ test("the extension's theme file removed by another window before its read is wr
     });
 
 // A webview host as VS Code's extension host makes one, a WebviewPanel or a WebviewView, as read from its bundle
-// (extensionHostProcess.js: the classes of the panel, of the view and of their webview), before and after dispose:
+// (extensionHostProcess.js: the classes of the panel, of the view and of their webview; workbench.desktop.main.js:
+// the page's overlay), before and after dispose:
 //
 //   member                       panel                            view
 //   webview                      the webview; then throws         the webview, after dispose too
 //   visible                      whether shown; then throws       whether shown; then as it was
 //   webview.html, get and set    the html; then throws ("Webview is disposed"), of both
-//   webview.postMessage          true, or false while hidden and not kept; then false, of both
+//   webview.postMessage          true, or false while hidden and not kept; then false, of both. A page not yet
+//                                shown (a panel restored in a tab not in front) holds the message, and gives
+//                                the page's answer when first shown, or false if disposed before
 //   webview.cspSource            the source, after dispose too, of both
 //   onDidDispose and             take a listener; then none, as their emitters are disposed, of both
 //   webview.onDidReceiveMessage
@@ -274,8 +277,9 @@ test("the extension's theme file removed by another window before its read is wr
 // dispose() fires onDidDispose while the webview still takes its html, then disposes the webview and the emitters; a
 // second dispose does nothing. hide() and reveal() are the user hiding the host and showing it again: a page not kept
 // (no retainContextWhenHidden) drops messages while hidden, and VS Code makes it again from its html when it is shown.
-// load() is VS Code making the page from its html, whose script then says so. page and posted read the html set and
-// every message posted, delivered or not, after dispose too.
+// The stand-in's page is shown from the start and holds no message: Shells waits for the answer however late it
+// comes, and takes a late one as an early one. load() is VS Code making the page from its html, whose script then
+// says so. page and posted read the html set and every message posted, delivered or not, after dispose too.
 type Kind = 'panel' | 'view';
 const KINDS: Kind[] = ['panel', 'view'];
 
@@ -447,6 +451,19 @@ for (const kind of KINDS) {
         assert.equal(h.page, '');
         assert.deepEqual(h.posted, []);
         assert.deepEqual(failed, []);
+    });
+
+    test(`${kind}: a fault in making the page is thrown, and the page is followed still`, async (t) => {
+        const { s } = service(t);
+        const shells = shellsOf(t, s);
+        const h = host(kind);
+        const noTitle = undefined as unknown as string;     // escapeHtml fails on it
+        await assert.rejects(shells.show(h, noTitle, '<div class="ldiff">x</div>'), TypeError);
+        const next = changed(s);
+        stub.setTheme('Paper', LIGHT);
+        const paper = await next;
+        await delay(10);
+        assert.deepEqual(h.posted, [{ type: THEME_MESSAGE, css: paper }]);
     });
 
     test(`${kind}: of two shows of a page, the later one stays though the earlier one reads its theme longer`,

@@ -91,14 +91,16 @@ export class Shells implements vscode.Disposable {
     }
 
     // The theme's block as last read, at the moment the html is set: a change after it comes as a message. A host
-    // whose html cannot be set is disposed, the one case VS Code throws there for, and is forgotten.
+    // whose html cannot be set is disposed, the one case VS Code throws there for, and is forgotten; a fault in
+    // making the page is thrown. Only a view comes here disposed (one disposed before it was followed), and its
+    // webview and cspSource stay.
     private write(host: ShellHost, s: Shown): void {
         s.written = this.themes.latest;
+        const html = shellHtml({
+            cspSource: host.webview.cspSource, nonce: newNonce(), title: s.title, themeCss: s.written, body: s.body,
+        });
         try {
-            host.webview.html = shellHtml({
-                cspSource: host.webview.cspSource, nonce: newNonce(), title: s.title, themeCss: s.written,
-                body: s.body,
-            });
+            host.webview.html = html;
         } catch {
             this.forget(host);
         }
