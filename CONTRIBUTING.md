@@ -8,7 +8,7 @@ You need Windows, [uv](https://docs.astral.sh/uv/) and [git](https://git-scm.com
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 --dev
 ```
 
-It makes the Python environment, turns on the commit checks and names what is missing. With Claude Code, `--dev` also installs the plugin `mattpocock-skills@claude-plugins-official`, checks `.claude/settings.json` and adds the TIA row to Claude Code's status line, unless you have a status line of your own. Add `--client` and your AI client for the bridge ([the setup guide](docs/user/setup.md), which has the rest). If you only work on code that needs no TIA, the two steps that matter are `uv sync` and `git config core.hooksPath .githooks`. A worktree needs its own `uv sync`.
+It makes the Python environment, turns on the commit checks and names what is missing. `--dev` also checks `.claude/settings.json` and adds the TIA row to Claude Code's status line in `~\.claude\settings.json`, unless you have a status line of your own. It does both with or without Claude Code on the PATH. With Claude Code, it also installs the plugin `mattpocock-skills@claude-plugins-official`. Add `--client` and your AI client for the bridge ([the setup guide](docs/user/setup.md), which has the rest). If you only work on code that needs no TIA, the two steps that matter are `uv sync` and `git config core.hooksPath .githooks`. A worktree needs its own `uv sync`.
 
 **`claude plugin list` shows the plugin many times.** Claude Code has been seen to add an entry of project scope for clones and worktrees where sessions ran, and to keep it after the folder is gone. Leave these entries: no harm has been seen from them, and removing one also changes the tracked `.claude/settings.json`.
 

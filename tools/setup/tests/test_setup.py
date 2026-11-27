@@ -495,18 +495,27 @@ class Codex(SetupCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.table()['args'][-1], str(odd / 'TiaBridge' / 'TiaBridge.ps1'))
 
-    def test_its_own_table_with_the_default_time_says_how_to_raise_it(self):
+    def test_its_own_table_with_less_time_than_setup_gives_says_how_to_raise_each(self):
         self.codex().parent.mkdir(parents=True)
-        for seconds, ends in ((None, 'after 60 s, its default'), (120, 'after 120 s')):
-            with self.subTest(seconds):
-                extra = '' if seconds is None else f'tool_timeout_sec = {seconds}\n'
-                script = json.dumps(str(self.clone / 'TiaBridge' / 'TiaBridge.ps1'))
-                self.codex().write_text(f'[mcp_servers.tia]\ncommand = "powershell.exe"\nargs = ["-File", {script}]\n{extra}', encoding='utf-8')
+        script = json.dumps(str(self.clone / 'TiaBridge' / 'TiaBridge.ps1'))
+        start = ('warning  Codex: it ends the start of tia {}, and the bridge loads its scripts before it answers: '
+                 f'set startup_timeout_sec = 60 under [mcp_servers.tia] in {self.codex()}')
+        call = f'warning  Codex: it ends a call of tia {{}}, and a full export takes minutes: set tool_timeout_sec = 3600 under [mcp_servers.tia] in {self.codex()}'
+        for startup, tool, warned in ((None, None, [start.format('after 10 s, its default'), call.format('after 60 s, its default')]),
+                                      (20, 3600, [start.format('after 20 s')]),
+                                      (60, 120, [call.format('after 120 s')]),
+                                      (60, 3600, [])):
+            with self.subTest(startup=startup, tool=tool):
+                times = ''.join(f'{k} = {v}\n' for k, v in (('startup_timeout_sec', startup), ('tool_timeout_sec', tool)) if v is not None)
+                self.codex().write_text(f'[mcp_servers.tia]\ncommand = "powershell.exe"\nargs = ["-File", {script}]\n{times}', encoding='utf-8')
+                text = self.codex().read_text(encoding='utf-8')
+                for named in ((), ('--client', 'codex')):
+                    code, out = self.answered(*named)
 
-                code, out = self.answered('--client', 'codex')
-
-                self.assertEqual(code, 0, out)
-                self.assertIn(f'warning  Codex: it ends a call of tia {ends}, and a full export takes minutes: set tool_timeout_sec = 3600 under [mcp_servers.tia] in {self.codex()}', out)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn(f'ok       Codex: the MCP server tia, in {self.codex()}', out)
+                    self.assertEqual([line for line in out.splitlines() if line.startswith('warning  Codex')], warned)
+                    self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
 
     def test_a_table_that_does_not_fit_at_the_end_is_left_for_a_person(self):
         self.codex().parent.mkdir(parents=True)

@@ -2,9 +2,11 @@
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 [--projects-root <path>] [--client <name> ...] [--dev]
 
---client adds the MCP server tia to an AI client: vscode, cursor, claude-code or codex, once each for more than one. Setup
-checks every client it finds, and adds the server only to one named so. --dev also sets up what working on this repo takes:
-the commit checks, and for Claude Code the plugin, the tracked settings and the status line.
+--client adds the MCP server tia to an AI client: vscode, cursor, claude-code or codex, once each for more than one. For
+Claude Code it also adds the allow rules for the projects folder. Setup checks every client it finds, and adds the server
+only to one named so. It adds Claude Code's missing allow rules without --client too, where Claude Code already starts
+this clone's bridge. --dev also sets up what working on this repo takes: the commit checks, and for Claude Code the
+plugin, the tracked settings and the status line, which it writes without Claude Code on the PATH too.
 
 Exit code 0 is done, 1 something is missing (a question may wait as well), 3 only the question about the projects root waits for an answer.
 
@@ -749,8 +751,12 @@ def snippet():
     return json.dumps({'mcpServers': {'tia': server_entry(with_type=False)}}, ensure_ascii=False)
 
 
-# Codex ends a server's start after 10 s and a call after 60 s unless its table says more: a full export takes minutes.
+# Codex ends a server's start after 10 s and a call after 60 s unless its table says more. The bridge loads its scripts
+# before it answers, and a full export takes minutes.
 CODEX_STARTUP_SECONDS, CODEX_TOOL_SECONDS = 60, 3600
+# Each time limit of a table: (its key, what setup gives, Codex's default, what it ends, why it takes longer).
+CODEX_LIMITS = (('startup_timeout_sec', CODEX_STARTUP_SECONDS, 10, 'the start of tia', 'the bridge loads its scripts before it answers'),
+                ('tool_timeout_sec', CODEX_TOOL_SECONDS, 60, 'a call of tia', 'a full export takes minutes'))
 
 
 class JsonSettings(NamedTuple):
@@ -918,8 +924,9 @@ def codex_table():
 def codex_step(chosen, write=False):
     """Codex's server tia, as a table of its config.toml. A new table goes at the end of the file, which keeps the rest
     as it is; the file is read back before it is written, so one where the table does not fit (an inline table of
-    mcp_servers) is left as it is, with the table for a person to put in. chosen: --client codex names it, or the window
-    shows Codex found; else Codex found gets an offer and not found nothing."""
+    mcp_servers) is left as it is, with the table for a person to put in. A table of this clone with less time than setup
+    gives (CODEX_LIMITS) gets a warning for each limit, and stays. chosen: --client codex names it, or the window shows
+    Codex found; else Codex found gets an offer and not found nothing."""
     path = codex_file()
     try:
         text, servers = codex_servers()
@@ -928,12 +935,14 @@ def codex_step(chosen, write=False):
     if 'tia' in servers:
         entry = servers['tia']
         found = entry_findings(TOPIC_CODEX, entry, path, f'To make it this clone\'s, take [mcp_servers.tia] out of {short(path)}')
-        seconds = entry.get('tool_timeout_sec') if isinstance(entry, dict) else None
-        if found[0].kind == 'ok' and not (isinstance(seconds, (int, float)) and seconds >= CODEX_TOOL_SECONDS):
-            ends = f'after {seconds} s' if isinstance(seconds, (int, float)) else 'after 60 s, its default'
-            found.append(Finding('warning', f'Codex: it ends a call of tia {ends}, and a full export takes minutes: set tool_timeout_sec = {CODEX_TOOL_SECONDS} under [mcp_servers.tia] in {path}', TOPIC_CODEX,
-                                 shown=f'It ends a call of tia {ends}, and a full export takes minutes. Set this under [mcp_servers.tia] in {short(path)}:',
-                                 commands=[f'tool_timeout_sec = {CODEX_TOOL_SECONDS}']))
+        for key, wanted, default, what, why in CODEX_LIMITS if found[0].kind == 'ok' else ():
+            seconds = entry.get(key)
+            if isinstance(seconds, (int, float)) and seconds >= wanted:
+                continue
+            ends = f'after {seconds} s' if isinstance(seconds, (int, float)) else f'after {default} s, its default'
+            found.append(Finding('warning', f'Codex: it ends {what} {ends}, and {why}: set {key} = {wanted} under [mcp_servers.tia] in {path}', TOPIC_CODEX,
+                                 shown=f'It ends {what} {ends}, and {why}. Set this under [mcp_servers.tia] in {short(path)}:',
+                                 commands=[f'{key} = {wanted}']))
         return found
     if not chosen:
         return [Finding('offer', f'Codex: no MCP server tia. --client codex adds it to {path}', TOPIC_CODEX)] if codex_found() else []
@@ -1115,7 +1124,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='First setup of a clone, also its check.')
     parser.add_argument('--projects-root', metavar='path', help='the folder of the project repos (TiaBridge\\settings.json projectsRoot)')
     parser.add_argument('--client', action='append', choices=list(CLIENTS), metavar='name',
-                        help=f'add the MCP server tia to this AI client: {", ".join(CLIENTS)}; once each for more than one')
+                        help=f'add the MCP server tia to this AI client: {", ".join(CLIENTS)}; once each for more than one. '
+                             'For claude-code also the allow rules for the projects folder')
     parser.add_argument('--dev', action='store_true', help='also set up what working on this repo takes: the commit checks, '
                         'and for Claude Code the plugin, the tracked settings and the status line')
     args = parser.parse_args(argv)

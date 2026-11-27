@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:20:29-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:54:55-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -54,8 +54,10 @@ anything else stays as it is, with how to make it this clone's.
 - **A JSON file with comments** (VS Code writes JSON with comments) is read with them taken out (`without_comments`, also
   a comma before a closing bracket), and never written: setup would lose them. Its step names the entry to add by hand.
   Strict JSON is written back whole, with two-space indents.
-- **Codex** ends a server's start after 10 s and a call after 60 s by default, and a full export takes minutes. The table
-  setup adds says `startup_timeout_sec = 60` and `tool_timeout_sec = 3600`; an entry of this clone with less gets a warning.
+- **Codex** ends a server's start after 10 s and a call after 60 s by default. The bridge loads its scripts before it
+  answers, and a full export takes minutes. The table setup adds says `startup_timeout_sec = 60` and
+  `tool_timeout_sec = 3600` (`CODEX_LIMITS`); an entry of this clone with less of either gets a warning for each, chosen
+  or not, and stays as it is.
   The table goes at the end of the file, so the rest stays byte for byte. The text after is read back with `tomllib`
   first: where the table does not fit (`mcp_servers` an inline table), the file stays and the step gives the table to a
   person.
@@ -63,7 +65,8 @@ anything else stays as it is, with how to make it this clone's.
   there for Bash and PowerShell, in `~\.claude\settings.json` or `CLAUDE_CONFIG_DIR`. Claude Code matches a rule by the
   start of the command, so the git rules take `git -C "C:/TIA-Projects/<repo>"` with forward slashes, a backslash or a `cd`
   first still asks, and `git -C "C:/TIA-Projects/../other"` passes too. The step runs once Claude Code is chosen or its
-  `tia` starts this clone, and says nothing while no folder is stored. A new projects folder moves the rules of the old one,
+  `tia` starts this clone, and says nothing while no folder is stored. The command then adds the rules that are missing at
+  once, so without `--client` too where Claude Code's `tia` starts this clone; the window waits for Add rules. A new projects folder moves the rules of the old one,
   where the settings hold any (`moved_rules`), with or without Claude Code on the PATH. Settings it cannot read stay as
   they are: the folder is saved, and Save's preview and the result say the rules did not move. The rules are per user, so
   another clone on the old folder loses them.

@@ -4,7 +4,7 @@ title: Setup
 description: How to set up this repository on a Windows PC for the AI client you use, with the setup window a person double-clicks or one command for agents, and what the window shows after the first run.
 tags: [setup, tia-portal]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:02:11-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:54:55-05:00 }
 sources:
   - id: setup
     resource: ../../tools/setup/
@@ -33,11 +33,16 @@ Setup adds the MCP server `tia` to each one named, in your own settings of that 
 |---|---|
 | VS Code | `%APPDATA%\Code\User\mcp.json` |
 | Cursor | `%USERPROFILE%\.cursor\mcp.json` |
-| Claude Code | `claude mcp add --scope user`, and allow rules for your project repos folder in `~\.claude\settings.json` |
-| Codex | `%USERPROFILE%\.codex\config.toml`, with time for long calls |
+| Claude Code | `claude mcp add`, for your Windows user, or for this folder only when another clone has it for your user. Also allow rules for your project repos folder, in `~\.claude\settings.json` |
+| Codex | `%USERPROFILE%\.codex\config.toml`, with time for the bridge's start and for long calls |
 
-Without `--client`, setup adds the server to no client. It says which clients it found, and how to add the server to
-them. Where Claude Code already has the server, setup keeps its allow rules on your project repos folder.
+A server `tia` that a client already has stays as it is. When it starts something other than this clone's bridge, setup
+says so, and how to change it. Where that server is Claude Code's for your Windows user, setup adds this clone's for this
+folder only. When Codex's server gives less time than setup would, setup warns.
+
+Without `--client`, setup adds the server to no client. It names the clients it found, and how to add the server to them.
+Claude Code's allow rules are the exception: where Claude Code already starts this clone's bridge, setup adds the rules
+that are missing, in `~\.claude\settings.json`.
 
 For another client, add the server yourself. Setup prints it in the shape most clients take:
 
@@ -66,7 +71,8 @@ Then you do these yourself, once:
 3. At the first connect, TIA asks whether to allow access. Answer **Yes**.
 
 Run setup again at any time: it changes nothing that is already right. To move to another folder, run it with a new
-`--projects-root`. Claude Code's allow rules move with it. No repository moves: those in the old folder stay there. Restart any bridge that is running, because it
+`--projects-root`. Where `~\.claude\settings.json` holds Claude Code's allow rules for the old folder, they move to the new
+one, with or without `--client`. No repository moves: those in the old folder stay there. Restart any bridge that is running, because it
 keeps the old folder until then.
 
 Every project repo has a `standards` folder for your own rules, a style guide or a checklist, in any file format. Agents read
@@ -94,7 +100,7 @@ in which file, and changes nothing until you press its button. **Show what chang
 |---|---|
 | Installed | uv, git, TIA Portal V20 with TIA Openness, the Windows group **Siemens TIA Openness** |
 | Bridge | The folder of your project repos (type it or pick it with Browse), and the bridge's other settings |
-| AI clients | VS Code, Cursor, Claude Code and Codex: **Add** (Register for Claude Code) on each one found, and the server to paste into another client |
+| AI clients | VS Code, Cursor, Claude Code and Codex: **Add** on each one found (for Claude Code **Register**, and **Add rules** for its allow rules), and the server to paste into another client |
 | Block viewer | Two rows, each for your Windows user only. Block viewer (.s7dcl): Register, and a double-click on an `.s7dcl` file opens it in the viewer of this clone; Unregister takes it back. Block viewer in "Open with" (.xml): Register, and a right-click on an `.xml` file, Open with, offers Block viewer; what a double-click on one opens stays |
 | Dashboards | The [development dashboard](development-dashboard.md) and the [TIA dashboard](../../TiaAgentStatus/README.md): Start (no console window) or, while one runs, Open. Nothing starts with Windows; its icon's menu in the notification area stops it |
 | By hand | What only you can do |
