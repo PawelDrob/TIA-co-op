@@ -606,7 +606,7 @@ class Dashboard:
                           'Ask the agent what it will do about it.')
         return status('quiet', IDLE)
 
-    def agent(self, r, now, calls, runs=None):
+    def agent(self, r, now, calls, runs):
         """What the page says of one bridge, or of a TIA without a window its bridge left. runs: the records of the report
         runs and jobs (reportrun.records), where a job's bridge finds who runs it."""
         s, info = r['state'], r['info']
@@ -625,7 +625,7 @@ class Dashboard:
                 'time': statusline.elapsed(op.get('since'), now) if op and not r.get('orphan') else '',
                 'since': when_text(since, now) if since else '',
                 'note': '' if r.get('orphan') else self.agent_note(r), 'ended': bool(r.get('orphan')), 'tia': tia_words, 'gone': bool(tia and not info),
-                'program': program_of(s, runs or {}),
+                'program': program_of(s, runs),
                 'tia_project': project if project and project.casefold() != folder_of(s.get('repo')).casefold() else '',
                 'prompt': '' if state['what'].startswith(TIA_ASKS) else table.prompt_text(s.get('lastPrompt'))}
 
