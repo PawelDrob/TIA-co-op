@@ -50,7 +50,9 @@ def refusal(a, environ=os.environ):
         temp = os.path.normcase(tempfile.gettempdir()) + os.sep
         for name in ('USERPROFILE', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
             folder = environ.get(name, '')
-            if (folder or name != 'CODEX_HOME') and not (folder and os.path.normcase(os.path.abspath(folder)).startswith(temp)):
+            if name == 'CODEX_HOME' and not folder:     # Codex's folder is then the home's
+                continue
+            if not (folder and os.path.normcase(os.path.abspath(folder)).startswith(temp)):
                 return f'--snap-changes needs {name} in the temp folder: it adds the server tia to each AI client found'
     return ''
 

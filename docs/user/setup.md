@@ -36,7 +36,8 @@ Setup adds the MCP server `tia` to each one named, in your own settings of that 
 | Claude Code | `claude mcp add --scope user`, and allow rules for your project repos folder in `~\.claude\settings.json` |
 | Codex | `%USERPROFILE%\.codex\config.toml`, with time for long calls |
 
-Without `--client`, setup changes no client. It says which clients it found, and how to add the server to them.
+Without `--client`, setup adds the server to no client. It says which clients it found, and how to add the server to
+them. Where Claude Code already has the server, setup keeps its allow rules on your project repos folder.
 
 For another client, add the server yourself. Setup prints it in the shape most clients take:
 
@@ -65,7 +66,7 @@ Then you do these yourself, once:
 3. At the first connect, TIA asks whether to allow access. Answer **Yes**.
 
 Run setup again at any time: it changes nothing that is already right. To move to another folder, run it with a new
-`--projects-root`. No repository moves: those in the old folder stay there. Restart any bridge that is running, because it
+`--projects-root`. Claude Code's allow rules move with it. No repository moves: those in the old folder stay there. Restart any bridge that is running, because it
 keeps the old folder until then.
 
 Every project repo has a `standards` folder for your own rules, a style guide or a checklist, in any file format. Agents read

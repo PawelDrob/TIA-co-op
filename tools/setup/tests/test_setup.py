@@ -403,7 +403,7 @@ class JsonClients(SetupCase):
             code, out = self.answered('--client', name)
 
             self.assertEqual(code, 1, out)
-            self.assertIn(f'missing  {topic}: {path} holds comments, which setup would lose: add the server tia under {key} yourself: ', out)
+            self.assertIn(f'missing  {topic}: {path} holds comments or extra commas, which setup would lose: add the server tia under {key} yourself: ', out)
             self.assertEqual(path.read_text(encoding='utf-8'), text)
             self.assertIn(f'- Add the server tia under {key} in {path}: ', out)
 
@@ -411,6 +411,18 @@ class JsonClients(SetupCase):
             code, out = self.answered('--client', name)
             self.assertEqual(code, 0, out)
             self.assertIn(f'ok       {topic}: the MCP server tia', out)
+
+    def test_a_file_with_only_a_comma_before_a_bracket_is_said_so_and_not_written(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+            text = '{"%s": {"x": {"command": "a"},},}' % key
+            path.write_text(text, encoding='utf-8')
+
+            code, out = self.answered('--client', name)
+
+            self.assertEqual(code, 1, out)
+            self.assertIn(f'missing  {topic}: {path} holds comments or extra commas, which setup would lose', out)
+            self.assertEqual(path.read_text(encoding='utf-8'), text)
 
     def test_a_file_it_cannot_read_stays_and_is_named(self):
         for name, topic, path, key in self.each():

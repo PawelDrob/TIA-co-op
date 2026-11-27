@@ -41,7 +41,7 @@ Every bridge process keeps `<projectsRoot>\_bridge\sessions\<bridge pid>.json` (
 | `operation` | The call that runs: `name`, `since`, and from progress `step`, `part`, `device`, `kind`, `n`, `of`. Null when idle |
 | `lastOperation`, `lastPrompt` | The last call (`name`, `ok`, `ended`, `ms`), and the last prompt of a background TIA (`at`, `kind`, `caption`, `text`, `answer`) |
 
-**Every field but `v`, `pid` and `started` may be missing or null.** `clientName`, `claude`, `session` and `herdr` are what a client happens to give; a reader does without them. `tests	est_client_name.py` holds that each reader reads a file from before `clientName`, under Claude Code and herdr, and one of another client alike.
+**Every field but `v`, `pid` and `started` may be missing or null.** `clientName`, `claude`, `session` and `herdr` are what a client happens to give; a reader does without them. `TiaAgentStatus\tests\test_client_name.py` holds that each reader reads a file from before `clientName`, under Claude Code and herdr, and one of another client alike.
 
 **The bridge cannot write during one blocking Openness call.** So a reader computes elapsed time, memory and CPU itself, from `operation.since` and `tia.pid`.
 

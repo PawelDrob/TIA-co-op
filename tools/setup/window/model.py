@@ -11,7 +11,7 @@ import json
 import os
 from dataclasses import dataclass, field
 
-from tools.setup.setup import same_path
+from tools.setup.setup import CLIENTS, WINDOW_OTHER, same_path
 
 # The pages, in the order of the first run: (key, title, what the page is).
 PAGES = (
@@ -24,7 +24,7 @@ PAGES = (
 )
 MENU = ('Settings', 'This clone, by subject')
 
-CLIENT_TOPICS = ('VS Code', 'Cursor', 'Claude Code', 'Codex')
+CLIENT_TOPICS = tuple(c.topic for c in CLIENTS.values())
 PAGE_TOPICS = {
     'installed': ('uv', 'git', 'TIA Portal', 'Openness group'),
     'bridge': ('projectsRoot',),
@@ -46,12 +46,12 @@ ABOUT = {
     'Cursor': 'Its agent starts the bridge as its MCP server tia.',
     'Claude Code': 'Its agent starts the bridge as its MCP server tia, and may read, edit and use git in your project repos.',
     'Codex': 'Its agent, in the command line, the IDE extension or the desktop app, starts the bridge as its MCP server tia.',
-    'Another AI client': 'Any other program that starts MCP servers.',
+    WINDOW_OTHER: 'Any other program that starts MCP servers.',
     'viewer': 'A double-click on an exported block (.s7dcl) shows it as the change report draws it.',
     'viewer-xml': ("A right-click on a block's SimaticML export (.xml), Open with, Block viewer, shows it as the change report "
                    'draws it. What a double-click on an .xml file opens stays.'),
 }
-OPTIONAL = {*CLIENT_TOPICS, 'Another AI client', 'viewer', 'development', 'tia'}
+OPTIONAL = {*CLIENT_TOPICS, WINDOW_OTHER, 'viewer', 'development', 'tia'}
 
 KINDS = {'ok': 'ok', 'done': 'ok', 'change': 'todo', 'question': 'todo', 'missing': 'missing', 'warning': 'warning'}
 CHANGE_LABELS = {'VS Code': 'Add', 'Cursor': 'Add', 'Claude Code': 'Register', 'Codex': 'Add', 'projectsRoot': 'Save'}
@@ -113,7 +113,7 @@ def read(setup, viewer_state, dashboards):
     for step in [setup.uv_step, *setup.steps(look.claude)]:
         for finding in step():
             look.findings.setdefault(finding.topic, []).append(finding)
-    look.last_steps = setup.window_last_steps([topic for name, topic in setup.CLIENTS.items() if setup.has_this_clone(name)])
+    look.last_steps = setup.window_last_steps(setup.registered())
     look.other_client = setup.window_other_client()
     try:
         look.bridge_settings = setup.read_bridge_settings()
