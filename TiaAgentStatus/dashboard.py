@@ -1,7 +1,7 @@
 """The TIA dashboard: what happens to the projects, when and how. A local page on 127.0.0.1 that reads: the bridges'
 state files through the watcher (with a herdr that renames and notifies nothing, or none at all), the tool logs and the
 change reports of the project repos, git history, the records of the HMI previews that run, each asked whether it
-answers, and the records of the report runs. It never writes a state file or a record and never touches TIA itself.
+answers, and the records of the report runs and the version-control jobs. It never writes a state file or a record and never touches TIA itself.
 
 One button writes, on the request of the dashboard's own page only: "Make a change report of TIA now" starts a report
 run of the project (TiaAgentStatus\\reportrun.py), a process of its own that attaches to the user's TIA through the

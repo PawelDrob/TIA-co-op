@@ -4,7 +4,7 @@ title: Decisions
 description: The decisions that shape the tools as they stand, one short entry each, with the reason.
 tags: [dev, decisions]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-08T21:16:15-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T23:19:00-05:00 }
 ---
 
 # Decisions
@@ -58,7 +58,7 @@ What holds today, and why. A decision with a long argument also has an [ADR](../
 ## The other tools
 
 - **The Archive Compare window is Python with tkinter.** No build step and no new dependency, and it never talks to TIA.
-- **The status views read, but for one button.** They write no state file and never touch TIA themselves. The TIA dashboard's button starts a report run, its own process, which attaches to TIA, exports, commits and makes the change report; one attach at a time, so it refuses beside a bridge and a bridge refuses beside it ([ADR 0004](../adr/0004-the-tia-dashboard-starts-a-report-run.md)). They answer `127.0.0.1` only, as they have no login, and the button's request also carries the page's token and Origin.
+- **The status views read, but for one button.** They write no state file and never touch TIA themselves. The TIA dashboard's button starts a report run, its own process, which attaches to TIA, exports, commits and makes the change report; one attach at a time, so it and a version-control job on its core refuse beside a bridge, and a bridge refuses beside them ([ADR 0004](../adr/0004-the-tia-dashboard-starts-a-report-run.md), [ADR 0005](../adr/0005-vs-code-extension-for-tia-vc-and-status.md)). They answer `127.0.0.1` only, as they have no login, and the button's request also carries the page's token and Origin.
 - **The dashboards use the standard library.** Their icon goes through `ctypes`, for no dependency and no licence to list, and everything a page loads comes from the repo.
 - **One Python environment,** pinned by `pyproject.toml` and `uv.lock`, called by absolute path, never `python` from `PATH`.
 - **Tests need no TIA** (`CODING_STANDARDS.md`, Tests run headless), so every commit can be checked on any machine. How they run: [Testing](testing.md).

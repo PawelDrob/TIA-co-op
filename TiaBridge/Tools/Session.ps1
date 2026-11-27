@@ -445,7 +445,7 @@ function Register-SessionTools {
     Register-McpTool -Name 'connect' -Handler { param($a) Invoke-ConnectTool $a } -Description (
         'Bind to a project open in TIA (project_open opens one when the user named it). Without project: the only open project, else the list. Creates or reuses the ' +
         'project repo, archives the project once per session (writes are refused until that archive exists), names each device with its online state (online: changes are refused until the user goes offline in TIA), and returns docs\project.md (the project notes): read it first, and standards when the repo''s standards\ holds files. ' +
-        'A switch to a project in a second TIA process is warned of (secondTia). Refused while the TIA dashboard makes a change report on that TIA or repo: tell the user. ' +
+        'A switch to a project in a second TIA process is warned of (secondTia). Refused while the TIA dashboard makes a change report, or a version-control job runs, on that TIA or repo: tell the user. ' +
         'recordUnreadable: writes and save are refused; it says why and what ends it. ' +
         'Calling it with another project switches the active project. A project is its .ap20 path: ' +
         'a project at a new path has its own session and archive. When the repo records another path, ' +
