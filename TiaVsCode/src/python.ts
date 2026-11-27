@@ -35,7 +35,8 @@ export const SETUP = 'powershell -NoProfile -ExecutionPolicy Bypass -File tools/
 export type SetupProblem = 'noClone' | 'notAClone' | 'noVenv';
 
 // A clone or its .venv that is not there, or a .venv whose python.exe does not start: message says what to do;
-// problem tells the three apart
+// problem says which: noClone, no tiaCoop.clonePath and no clone found; notAClone, a tiaCoop.clonePath that is no
+// clone; noVenv, a clone with no .venv or one whose python.exe does not start
 export class SetupError extends Error {
     constructor(readonly problem: SetupProblem, message: string) {
         super(message);

@@ -230,6 +230,23 @@ test('a read failed for the setup, here no clone, is read again at the next css(
         assert.equal(await s.css(), night, 'then kept');
     });
 
+test('after a read failed for the setup, a read of an event that runs is the one css() gives and the one kept',
+    async (t) => {
+        let clone: string | undefined;
+        const { s } = service(t, () => clone);
+        assert.equal(await s.css(), '');
+        clone = CLONE;
+        const next = changed(s);
+        s.refresh();
+        await delay(120);                   // the event's read runs the report
+        clone = undefined;                  // a read started now would fail at once, before it
+        const css = await s.css();
+        const night = await next;
+        assert.notEqual(night, '');
+        assert.equal(css, night);
+        assert.equal(s.latest, night);
+    });
+
 test("the extension's theme file removed by another window before its read is written again and read once more",
     async (t) => {
         const { s, storage } = service(t);
@@ -356,4 +373,25 @@ test('a page disposed while it is shown, before the theme is read, is forgotten:
     assert.equal(h.webview.html, '');
     assert.deepEqual(h.webview.posted, []);
     assert.deepEqual(failed, []);
+});
+
+test('of two shows of a page, the later one stays though the earlier one reads its theme longer', async (t) => {
+    stub.reset();
+    const reads: ((css: string) => void)[] = [];
+    const changes = new EventEmitter<string>();
+    const themes = {
+        latest: '', onDidChange: changes.event,
+        css: () => new Promise<string>((resolve) => reads.push(resolve)),
+    } as unknown as ThemeService;
+    const shells = new Shells(themes);
+    t.after(() => shells.dispose());
+    const h = host();
+    const notice = shells.show(h, 'FB_Pump', '<p>Drawing</p>');
+    const fragment = shells.show(h, 'FB_Pump', '<div class="ldiff">x</div>');
+    reads[1]('');
+    await fragment;
+    reads[0]('');
+    await notice;
+    assert.ok(h.webview.html.includes('<div class="ldiff">x</div>'));
+    assert.ok(!h.webview.html.includes('<p>Drawing</p>'));
 });

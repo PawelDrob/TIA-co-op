@@ -7,6 +7,9 @@
 //   latest       -> the block as last read ('' before)
 //   refresh()    reads it again soon (several changes at once read it once); onDidChange fires when it differs
 //
+// Each read has a number of its own (generation): only the read started last sets latest and readAgain, so that an
+// older read that ends after it does not write over it. A read of an event is the one css() gives from its start.
+//
 // A theme the report refuses is said in an error message, once for each message, and drawn in TIA's colours; what it
 // says of a theme it draws (pairs under their bound) goes to the log. No clone, a tiaCoop.clonePath that is no clone,
 // or a clone with no .venv or with a python.exe that does not start is only logged: every fragment needs the worker,
@@ -44,7 +47,7 @@ export class ThemeService implements vscode.Disposable {
     readonly onDidChange = this.changed.event;
     latest = '';
     private reading?: Promise<string>;
-    private readAgain = false;                  // the last read failed with a SetupError
+    private readAgain = false;                  // the read started last failed with a SetupError
     private timer?: NodeJS.Timeout;
     private generation = 0;
     private readonly shownErrors = new Set<string>();
@@ -72,15 +75,15 @@ export class ThemeService implements vscode.Disposable {
             this.readAgain = false;
             this.reading = undefined;
         }
-        this.reading ??= this.read(this.generation);
+        this.reading ??= this.read(++this.generation);
         return this.reading;
     }
 
     refresh(): void {
         clearTimeout(this.timer);
         this.timer = setTimeout(() => {
-            const g = ++this.generation;
-            this.reading = this.read(g);
+            this.readAgain = false;
+            this.reading = this.read(++this.generation);
         }, SOON);
     }
 

@@ -3,7 +3,8 @@
 //   Shells.options        the webview options a shell needs: scripts on, no local files
 //   show(host, title, body) the page of that fragment or notice in the host's webview, in the theme's colours; the host
 //                         (a WebviewPanel or WebviewView) is followed until it is disposed, from before the theme is
-//                         read: one disposed meanwhile gets nothing
+//                         read: one disposed meanwhile gets nothing. Of two shows of a host, the later one is
+//                         written, though the earlier one's theme is read later
 //
 // When the theme's block changes, each page gets it as a message, which keeps where the page stands. A webview that
 // is hidden and not kept drops messages, and VS Code makes it again from its html when shown: such a page gets its
@@ -19,6 +20,11 @@ export interface ShellHost {
     readonly onDidDispose: vscode.Event<void>;
 }
 
+interface Followed {
+    subscriptions: vscode.Disposable[];
+    shows: number;                // the shows of the host so far: only the last one writes
+}
+
 interface Shown {
     title: string;
     body: string;
@@ -28,7 +34,7 @@ interface Shown {
 export class Shells implements vscode.Disposable {
     static readonly options: vscode.WebviewOptions = { enableScripts: true, localResourceRoots: [] };
     private readonly shown = new Map<ShellHost, Shown>();
-    private readonly followed = new Map<ShellHost, vscode.Disposable[]>();
+    private readonly followed = new Map<ShellHost, Followed>();
     private readonly subscription: vscode.Disposable;
 
     constructor(private readonly themes: ThemeService) {
@@ -44,19 +50,25 @@ export class Shells implements vscode.Disposable {
     }
 
     async show(host: ShellHost, title: string, body: string): Promise<void> {
-        if (!this.followed.has(host)) {
-            this.followed.set(host, [
-                host.onDidDispose(() => this.forget(host)),
-                host.webview.onDidReceiveMessage((m: unknown) => {
-                    if ((m as { type?: unknown } | undefined)?.type === THEME_LOADED) {
-                        this.made(host);
-                    }
-                }),
-            ]);
+        let f = this.followed.get(host);
+        if (!f) {
+            f = {
+                subscriptions: [
+                    host.onDidDispose(() => this.forget(host)),
+                    host.webview.onDidReceiveMessage((m: unknown) => {
+                        if ((m as { type?: unknown } | undefined)?.type === THEME_LOADED) {
+                            this.made(host);
+                        }
+                    }),
+                ],
+                shows: 0,
+            };
+            this.followed.set(host, f);
         }
+        const show = ++f.shows;
         await this.themes.css();
-        if (!this.followed.has(host)) {
-            return;                     // disposed while the theme was read
+        if (this.followed.get(host) !== f || f.shows !== show) {
+            return;                     // disposed, or shown again, while the theme was read
         }
         const s: Shown = { title, body, written: '' };
         this.shown.set(host, s);
@@ -87,7 +99,7 @@ export class Shells implements vscode.Disposable {
     }
 
     private forget(host: ShellHost): void {
-        for (const d of this.followed.get(host) ?? []) {
+        for (const d of this.followed.get(host)?.subscriptions ?? []) {
             d.dispose();
         }
         this.followed.delete(host);
