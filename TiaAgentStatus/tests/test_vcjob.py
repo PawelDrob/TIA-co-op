@@ -171,8 +171,9 @@ class Jobs(unittest.TestCase):
     def test_a_job_that_allows_files_not_committed_refuses_a_repo_without_a_commit(self):
         """There connect would make the first commit, of every file there (Initialize-ProjectRepo): with .git and no
         commit, which a connect that stopped before its first commit leaves, and with no .git, in a folder inside
-        another repo too. A job commits nothing: it is refused before its bridge starts, and the repo stays as it was."""
-        for git_dir in ('no commit', 'no .git'):
+        another repo too, one with no commit or one that has the folder's files committed, where git finds a HEAD.
+        A job commits nothing: it is refused before its bridge starts, and the repo stays as it was."""
+        for git_dir in ('no commit', 'no .git', 'no .git, in a repo with a commit'):
             outer = os.path.join(tempdir(self), 'outer')
             os.makedirs(outer)
             git(outer, 'init', '-q')
@@ -183,6 +184,10 @@ class Jobs(unittest.TestCase):
             with open(os.path.join(repo, 'tiabridge.json'), 'w') as f:
                 json.dump({'projectPath': PROJECT}, f)
             put(repo, 'docs/notes.md', 'mine')
+            if git_dir == 'no .git, in a repo with a commit':
+                git(outer, 'add', '-A')
+                git(outer, 'commit', '-q', '-m', 'the folder in the outer repo')
+            before = rr.head(repo)
             self.repo = repo
             for job in (vcjob.FullExport(), vcjob.SelectiveExport('block', ['Pump']), vcjob.Archive()):
                 with self.subTest(repo=git_dir, job=job.name):
@@ -194,13 +199,15 @@ class Jobs(unittest.TestCase):
                                      'file in it. Make a first commit in it, then run the job again.',
                         'no .git': 'Not run: zzLine is not a git repo of its own. Connecting to TIA would make it one and '
                                    'commit every file in it. Run git init in it and make a first commit, then run the job '
-                                   'again.'}[git_dir])
+                                   'again.'}[git_dir.split(',')[0]])
                     self.assertEqual(self.bridge, None)
                     self.assertEqual(sorted(os.listdir(repo)), (['.git'] if git_dir == 'no commit' else []) + ['docs', 'tiabridge.json'])
                     self.assertEqual(os.listdir(os.path.join(repo, 'docs')), ['notes.md'])
                     with open(os.path.join(repo, 'docs', 'notes.md')) as f:
                         self.assertEqual(f.read(), 'mine')
-                    self.assertEqual(rr.git(repo, 'rev-parse', '-q', '--verify', 'HEAD', check=False).stdout, '')
+                    self.assertEqual(rr.head(repo), before)
+            if git_dir == 'no .git, in a repo with a commit':
+                continue        # nothing there is uncommitted for a snapshot to refuse
             with self.subTest(repo=git_dir, job='snapshot-report'):     # it refuses the files not committed, before it too
                 self.bridge = None
                 r = self.run_job(vcjob.Snapshot())
