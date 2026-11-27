@@ -6,13 +6,13 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { NO_COMMIT } from '../src/changesView';
+import { STAGED_AFTER_FIRST_COMMIT } from '../src/changesView';
 import { Repos, type RepoEvent, type RepoGit } from '../src/repos';
 import { CHANGES_VIEW, HISTORY_VIEW, NO_REPO } from '../src/scm';
 import { changeUri, decoration, type Comparison } from '../src/tiaTree';
 import { WorkerError } from '../src/workerClient';
 import {
-    BLOCK, commit, DELAYS, draw, git, manifest, node, obj, OTHER, put, read, repo, status, tree, until, views,
+    BLOCK, commit, DELAYS, draw, fired, git, manifest, node, obj, OTHER, put, read, repo, status, tree, until, views,
     type Asked,
 } from './scmSupport';
 import { delay, tempDir } from './support';
@@ -104,7 +104,7 @@ test('a repo with no commit: Staged Changes says so, and HEAD is not asked for',
     const top = repo(t, false);
     const v = views(t, [top], answers(manifest([]), manifest([obj('A', ['Program blocks'], null, BLOCK)])));
     assert.deepEqual(await draw(tree(CHANGES_VIEW)),
-        ['Staged Changes', `  ${NO_COMMIT}`, 'Changes (1)', '  Program blocks (1)', '    A [A]']);
+        ['Staged Changes', `  ${STAGED_AFTER_FIRST_COMMIT}`, 'Changes (1)', '  Program blocks (1)', '    A [A]']);
     assert.deepEqual(manifestsAsked(v.asked), [[top, 'STAGED', 'WORKTREE']]);
 });
 
@@ -208,14 +208,28 @@ test('Discard asks first, naming what is lost; no answer changes nothing, "Disca
             ['warning', 'Discard the changes of A2 in the working tree?', true, ['Discard']]);
         assert.equal(m.options?.detail,
             'These files go back to how they were last staged or committed. Their changes are lost:\n'
-            + `${BLOCK.join('\n')}\n\nThese files are deleted. Git has no copy of them:\n${moved.join('\n')}`
-            + '\n\nThis cannot be undone.');
+            + `${BLOCK.join('\n')}\n\nThese files are deleted. They are not staged and not in the last commit:\n`
+            + `${moved.join('\n')}\n\nThis cannot be undone.`);
         stub.reply = 'Discard';
         await stub.commands.get('tiaCoop.discardObject')!(row);
         assert.deepEqual(status(top), {});
         assert.equal(read(top, BLOCK[0]), 'a1\n');
         assert.equal(read(top, moved[0]), undefined);
     });
+
+test('Discard of a block whose removal is staged and which was exported again: deleted, the dialog saying that the '
+    + 'last commit still has it', async (t) => {
+    const top = repo(t);
+    git(top, 'rm', '-q', '--', ...BLOCK);
+    put(top, { [BLOCK[0]]: 'a2\n', [BLOCK[1]]: 'r2\n' });
+    views(t, [top], answers(manifest([]), manifest([obj('A', ['Program blocks'], null, BLOCK)])));
+    stub.reply = 'Discard';
+    await stub.commands.get('tiaCoop.discardObject')!(await node(tree(CHANGES_VIEW), 'A'));
+    assert.equal(stub.messages[0].options?.detail, 'These files are deleted, as their removal is staged. The last '
+        + `commit still has them:\n${BLOCK.join('\n')}\n\nThis cannot be undone.`);
+    assert.deepEqual(status(top), { [BLOCK[0]]: 'D ', [BLOCK[1]]: 'D ' });
+    assert.equal(git(top, 'show', `HEAD:${BLOCK[0]}`), 'a1\n');
+});
 
 test('Discard of a row with nothing in the working tree to lose says so and asks nothing', async (t) => {
     const top = repo(t);
@@ -240,62 +254,96 @@ function watcher(folder: string) {
     return stub.watchers.find((w) => (w.pattern.base as { fsPath: string }).fsPath === folder && !w.disposed)!;
 }
 
-test('a change of a file or of the index asks TIA Changes again, once, a while after the last; one of HEAD, a ref '
-    + 'or a change report TIA History too; another file of .git nothing', async (t) => {
+// The views that fired onDidChangeTreeData while what is given ran, each drawn then as VS Code would (its lines in
+// drawn), and the requests of the worker that made: "Changes History diffManifest diffManifest commits"
+const drawn: Record<string, string[]> = {};
+async function asks(v: ReturnType<typeof views>, what: () => Promise<unknown>): Promise<string> {
+    const before = [fired(CHANGES_VIEW), fired(HISTORY_VIEW)], asked = v.asked.length;
+    await what();
+    const again: string[] = [];
+    const both = [['Changes', CHANGES_VIEW, before[0]], ['History', HISTORY_VIEW, before[1]]] as const;
+    for (const [name, id, was] of both) {
+        if (fired(id) > was) {
+            again.push(name);
+            drawn[name] = await draw(tree(id));
+        }
+    }
+    return [again.join(' '), ...v.asked.slice(asked).map((a) => a.method)].join(' ').trim();
+}
+
+const BOTH = 'Changes History diffManifest diffManifest commits';
+
+test('an event of a repo asks a view again only when what it shows can have changed, once, a while after the last: '
+    + 'a file or the index TIA Changes; HEAD or its branch both; another branch, a tag or a change report TIA History; '
+    + 'another file of .git neither', async (t) => {
     const top = repo(t);
+    const branch = git(top, 'symbolic-ref', 'HEAD').trim();         // refs/heads/ and git's first branch
     const v = views(t, [top], answers());
     await draw(tree(CHANGES_VIEW));
     await draw(tree(HISTORY_VIEW));
     const w = watcher(top);
     assert.equal(w.pattern.pattern, '**');
-    const counts = () => [manifestsAsked(v.asked).length, v.asked.filter((a) => a.method === 'commits').length];
-    const events: unknown[] = [];
+    const events: RepoEvent[] = [];
     v.repos.onDidChange((e) => events.push(e));
-    assert.deepEqual(counts(), [2, 1]);
-    const fire = async (rel: string, kind: 'changed' | 'created' | 'deleted' = 'changed') => {
+    const fire = (rel: string, kind: 'changed' | 'created' | 'deleted' = 'changed') => asks(v, async () => {
         w[kind].fire(Uri.file(path.join(top, ...rel.split('/'))));
         await delay(DELAYS.refresh * 3);
-        await draw(tree(CHANGES_VIEW));
-        await draw(tree(HISTORY_VIEW));
-        return counts();
-    };
+    });
     w.changed.fire(Uri.file(path.join(top, 'plc', 'x.s7dcl')));
     await delay(DELAYS.refresh / 2);
-    assert.deepEqual(await fire('plc/y.s7dcl', 'created'), [4, 1], 'two events, one refresh');
-    assert.deepEqual(events, [{ top, head: false, reports: false }]);
-    assert.deepEqual(await fire('.git/index'), [6, 1]);
-    assert.deepEqual(await fire('.git/objects/ab/cdef'), [6, 1]);
-    assert.deepEqual(await fire('.git/index.lock', 'created'), [6, 1]);
-    assert.deepEqual(await fire('.git/refs/heads/main'), [8, 2]);
-    assert.deepEqual(await fire('.git/HEAD'), [10, 3]);
-    assert.deepEqual(await fire('.git/packed-refs', 'deleted'), [12, 4]);
-    assert.deepEqual(await fire('changes/reports/2026-11-27_0123abc.html', 'created'), [14, 5], 'a change report');
-    assert.deepEqual(await fire('Changes/Reports/old.html', 'deleted'), [16, 6], 'of any case, as on Windows');
-    assert.deepEqual(await fire('changes/notes.txt'), [18, 6], 'beside the reports: a file of the working tree');
-    assert.deepEqual(events.slice(1).map((e) => [(e as RepoEvent).head, (e as RepoEvent).reports]), [
-        [false, false], [true, false], [true, false], [true, false], [false, true], [false, true], [false, false],
+    assert.equal(await fire('plc/y.s7dcl', 'created'), 'Changes diffManifest diffManifest', 'two events, one read');
+    assert.deepEqual(events, [{ top, files: true, head: false, refs: false, reports: false }]);
+    assert.equal(await fire('.git/index'), 'Changes diffManifest diffManifest');
+    assert.equal(await fire('.git/objects/ab/cdef'), '');
+    assert.equal(await fire('.git/logs/HEAD'), '');
+    assert.equal(await fire('.git/index.lock', 'created'), '');
+    assert.equal(await fire(`.git/${branch}`), BOTH, 'the branch HEAD names: a commit');
+    assert.equal(await fire(`.git/${branch}.lock`, 'created'), '', 'its lock, before git renames it');
+    assert.equal(await fire('.git/refs/heads/other'), 'History commits', 'another branch');
+    assert.equal(await fire('.git/refs/tags/v1', 'created'), 'History commits', 'a tag');
+    assert.equal(await fire('.git/HEAD'), BOTH, 'a checkout');
+    assert.equal(await fire('.git/packed-refs', 'deleted'), BOTH, 'which may hold the branch HEAD names');
+    assert.equal(await fire('changes/reports/2026-11-27_0123abc.html', 'created'), 'History commits',
+        'a change report, which git ignores');
+    assert.equal(await fire('Changes/Reports/old.html', 'deleted'), 'History commits', 'of any case, as on Windows');
+    assert.equal(await fire('changes/notes.txt'), 'Changes diffManifest diffManifest',
+        'beside the reports: a file of the working tree');
+    assert.deepEqual(events.slice(1).map((e) => [e.files, e.head, e.refs, e.reports].map(Number).join('')), [
+        '1000', '0110', '0010', '0010', '0110', '0110', '0001', '0001', '1000',
     ]);
 });
 
-test('the open folders changed: both views asked again; a refresh button its own view, the repos looked for again',
-    async (t) => {
-        const plant = repo(t), line = repo(t, true, 'Line');
-        const v = views(t, [plant], answers());
-        const counts = async () => {
-            await draw(tree(CHANGES_VIEW));
-            await draw(tree(HISTORY_VIEW));
-            return [manifestsAsked(v.asked).length, v.asked.filter((a) => a.method === 'commits').length];
-        };
-        assert.deepEqual(await counts(), [2, 1]);
-        stub.setFolders([plant]);
-        assert.deepEqual(await counts(), [4, 2], 'the folders changed');
-        stub.folders = [{ uri: { fsPath: plant } }, { uri: { fsPath: line } }];  // no event: a refresh looks again
+test('the repos found are others: both views asked again, all repos; the folders changed with the same repos found: '
+    + 'neither; a refresh button its own view, and both when it finds others', async (t) => {
+    const plant = repo(t), line = repo(t, true, 'Line');
+    const v = views(t, [plant], answers(manifest([]), manifest([])));
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    const look = async () => { await v.repos.list(); };
+    assert.equal(await asks(v, async () => { stub.setFolders([plant, path.join(plant, 'plc')]); await look(); }), '',
+        'the same repo');
+    assert.equal(await asks(v, async () => { stub.setFolders([plant, line]); await look(); }),
+        'Changes History diffManifest diffManifest diffManifest diffManifest commits commits', 'a repo more');
+    assert.equal(await asks(v, async () => {
         await stub.commands.get('tiaCoop.refreshChanges')!();
-        assert.deepEqual(await counts(), [8, 3], 'refresh of TIA Changes: two repos now, History of the new one');
-        assert.deepEqual(await v.repos.list(), [plant, line]);
+        await look();
+    }), 'Changes diffManifest diffManifest diffManifest diffManifest', 'refresh of TIA Changes, the same repos');
+    assert.equal(await asks(v, async () => {
         await stub.commands.get('tiaCoop.refreshHistory')!();
-        assert.deepEqual(await counts(), [8, 5], 'refresh of TIA History: its two repos');
-    });
+        await look();
+    }), 'History commits commits', 'refresh of TIA History, the same repos');
+    stub.folders = [{ uri: { fsPath: line } }];                     // no event: a refresh looks again
+    assert.equal(await asks(v, async () => {
+        await stub.commands.get('tiaCoop.refreshChanges')!();
+        await look();
+    }), 'Changes History diffManifest diffManifest commits', 'refresh of TIA Changes finds one repo gone');
+    stub.folders = [{ uri: { fsPath: tempDir(t) } }];
+    assert.equal(await asks(v, async () => {
+        await stub.commands.get('tiaCoop.refreshChanges')!();
+        await look();
+    }), 'Changes History', 'refresh of TIA Changes finds no repo');
+    assert.deepEqual([drawn.Changes, drawn.History], [[], []], 'no rows: none of the repo gone');
+});
 
 // A git whose answers the test gives: toplevel and gitDirs wait until the test ends them
 function slowGit() {
@@ -329,7 +377,7 @@ test('two looks for the repos, the older ending last: the newer decides what is 
         g.dirs[0].end();
         assert.deepEqual(await newer, [line]);
         g.tops[0].end(plant);
-        await older;
+        assert.deepEqual(await older, [line], 'a list() asked of the older look gives the newer one\'s');
         assert.deepEqual([watchedNow(), found], [[line], [[line]]]);
     });
 
@@ -377,18 +425,32 @@ test('the first read not back yet: NO_REPO is false, so VS Code shows no welcome
         assert.deepEqual(noRepo(), [false, true], 'the folder closed');
     });
 
-test("a worktree of git: its git folder and the common one, outside the tree, are watched too", async (t) => {
+test('a worktree of git: its git folder and the common one, outside the tree, are watched too; of the common one only '
+    + 'the refs are its own, not the main tree\'s HEAD and index', async (t) => {
     const top = repo(t);
+    const main = git(top, 'symbolic-ref', 'HEAD').trim();
     const wt = path.join(tempDir(t), 'Plant-wt');
-    git(top, 'worktree', 'add', '-q', wt);
+    git(top, 'worktree', 'add', '-q', wt);                           // its branch: Plant-wt
     const v = views(t, [wt], answers());
     await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
     const common = path.join(top, '.git'), own = path.join(common, 'worktrees', 'Plant-wt');
     assert.ok(watcher(own) && watcher(common), stub.watchers.map((x) => x.pattern.base.fsPath).join(', '));
-    watcher(own).changed.fire(Uri.file(path.join(own, 'index')));
-    await delay(DELAYS.refresh * 3);
-    await draw(tree(CHANGES_VIEW));
-    assert.equal(manifestsAsked(v.asked).length, 4);
+    // as VS Code's watcher of the common folder sees the files of the worktree's own too, both are told
+    const fire = (folder: string, rel: string) => asks(v, async () => {
+        for (const w of [watcher(common), ...(folder === own ? [watcher(own)] : [])]) {
+            w.changed.fire(Uri.file(path.join(folder, ...rel.split('/'))));
+        }
+        await delay(DELAYS.refresh * 3);
+    });
+    assert.equal(await fire(own, 'index'), 'Changes diffManifest diffManifest', 'a stage in the worktree');
+    assert.equal(await fire(own, 'HEAD'), BOTH, 'a checkout in the worktree');
+    assert.equal(await fire(common, 'refs/heads/Plant-wt'), BOTH, 'a commit in the worktree');
+    assert.equal(await fire(common, 'index'), '', 'a stage in the main tree');
+    assert.equal(await fire(common, 'HEAD'), '', 'a checkout in the main tree');
+    assert.equal(await fire(common, main), 'History commits', 'a commit in the main tree');
+    assert.equal(await fire(common, 'packed-refs'), BOTH);
+    assert.equal(await fire(own, 'logs/HEAD'), '');
 });
 
 test('the open folders changed: the repos looked for again, and the old ones no longer watched', async (t) => {

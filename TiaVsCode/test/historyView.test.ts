@@ -107,8 +107,8 @@ test('a refresh while the commits are read: the newer list is shown, not the old
         }
     });
 
-test("a commit opened: its objects from its first parent, asked once and kept; the first commit's line",
-    async (t) => {
+test("a commit opened: its objects from its first parent, asked once and kept across a refresh; the first commit's "
+    + 'line', async (t) => {
         const m = manifest([obj('A', ['Program blocks', 'Units'], BLOCK, BLOCK)]);
         const h = history(t, (a) => (a.method === 'commits' ? { commits: [C3, C1], more: false } : m));
         const open = () => true;
@@ -120,6 +120,7 @@ test("a commit opened: its objects from its first parent, asked once and kept; t
             '  The first commit: there is no commit before it to compare with.',
         ];
         assert.deepEqual(await draw(h.p, open), drawn);
+        h.history.refresh(h.top);                       // as HEAD moved: VS Code asks again, the commits open too
         assert.deepEqual(await draw(h.p, open), drawn);
         assert.deepEqual(h.asked.filter((a) => a.method === 'diffManifest').map((a) => a.args),
             [[h.top, C2.sha, C3.sha]]);
@@ -128,7 +129,7 @@ test("a commit opened: its objects from its first parent, asked once and kept; t
         assert.equal(row.command!.command, 'tiaCoop.openDiff');
     });
 
-test('a commit of no TIA object, and one whose objects fail: a line each; the failed one asked again when opened',
+test('a commit of no TIA object, and one whose objects fail: a line each; the failed one asked again at the next read',
     async (t) => {
         let fail = true;
         const h = history(t, (a) => {
@@ -144,6 +145,7 @@ test('a commit of no TIA object, and one whose objects fail: a line each; the fa
             ['  Could not read the changes: no such commit', '  No TIA object changed.']);
         assert.equal(h.said.length, 1);
         fail = false;
+        await stub.commands.get('tiaCoop.refreshHistory')!();     // VS Code asks again, the commits open too
         assert.deepEqual((await draw(h.p, () => true)).filter((l) => l.startsWith('  ')),
             ['  No TIA object changed.', '  No TIA object changed.']);
     });
@@ -202,6 +204,7 @@ test("a commit's objects that fail after a newer request for them (another langu
         manifests()[0].fail(new WorkerError(-32000, 'too late', 'diff_manifest'));
         await older;
         await delay(5);
+        h.history.refresh(h.top);                       // VS Code asks again for the commit open
         const again = h.p.getChildren(c3);
         manifests()[1].answer(manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]));
         assert.equal(manifests().length, 2, 'the newer request kept, not asked a third time');

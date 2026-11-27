@@ -1,10 +1,11 @@
 // TIA Changes, TIA History and the TIA Diff tab on the real worker, shells and theme service, in a project repo made
 // from the change report's fixtures (as the worker's test_changes.py makes one): staged, changed, renamed, removed
 // and HMI objects, a file the report does not read and one it does not compare. The objects are listed, staged and
-// unstaged together with their files, drawn in the tab (side by side and stacked), and a commit's objects listed; in
-// a repo of two PLCs too, whose objects are grouped by device and have the same names in each. The times, from the
-// request to the tree drawn or the tab's html, are told as the test's diagnostic: diff_manifest of each section and
-// commit, and diff_object of each object, first and again.
+// unstaged together with their files, drawn in the tab (side by side and stacked), a commit's objects listed, and a
+// change report written, which TIA History counts and TIA Changes does not read again for; in a repo of two PLCs too,
+// whose objects are grouped by device and have the same names in each. The times, from the request to the tree drawn
+// or the tab's html, are told as the test's diagnostic: diff_manifest of each section and commit, diff_object of each
+// object, first and again, and TIA History drawn again after the report's event.
 //
 // TIA_VSCODE_PAGES=<folder>: the tab's html of each object drawn is also written there (<name>-side.html,
 // <name>-stacked.html), whole pages for a browser to render, the notes of the comparison on the Changes ones.
@@ -21,9 +22,9 @@ import { SaidOnce } from '../src/saidOnce';
 import { Shells } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { WorkerClient } from '../src/workerClient';
-import { draw, node, status, tree, until } from './scmSupport';
+import { draw, fired, git, node, status, tree, until } from './scmSupport';
 import { CLONE, logs, PYTHON, tempDir } from './support';
-import { stub } from './vscodeStub';
+import { stub, Uri } from './vscodeStub';
 
 const MAKE_PROJECT = `
 import os, sys
@@ -177,6 +178,21 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     await open('first', 'Plant', history, all);
     await open('again', 'A');                   // another page between: the same page again leaves the tab as it is
     await open('again', 'Plant', history, all);
+
+    // A change report written: TIA History reads again, from the repo's event to the tree drawn; TIA Changes not
+    const short = git(root, 'rev-parse', '--short', 'HEAD').trim();
+    const report = path.join(root, 'changes', 'reports', `2026-11-27_${short}.html`);
+    fs.mkdirSync(path.dirname(report), { recursive: true });
+    fs.writeFileSync(report, '<html></html>');
+    const changesFired = fired(CHANGES_VIEW), historyFired = fired(HISTORY_VIEW);
+    let event = 0;
+    v.repos.onDidChange(() => { event = performance.now(); });
+    stub.watchers.find((w) => w.pattern.base.fsPath === root && !w.disposed)!.created.fire(Uri.file(report));
+    await until('TIA History asked again', () => fired(HISTORY_VIEW) > historyFired);
+    const counted = await draw(history, all);
+    times.push(`a change report: TIA History drawn again ${Math.round(performance.now() - event)} ms after the event`);
+    assert.match(counted[0],/· 1 change report\)$/);
+    assert.equal(fired(CHANGES_VIEW), changesFired, 'TIA Changes does not read again');
 
     assert.deepEqual(said, []);
     assert.deepEqual(l.lines.filter((x) => x.level !== 'info'), []);

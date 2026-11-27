@@ -1,37 +1,51 @@
 // The git repos of the open workspace's folders, which TIA Changes and TIA History show, and what changes in them.
 //
 //   list()          -> the repos' top folders, each once, in the order of the folders; a folder in no repo has none.
-//                      Asked of git once, and again after foldersChanged()
+//                      Asked of git once, and again after foldersChanged(). Always the newest look's: a list() asked
+//                      while an older look ran waits for the newer one
 //   foldersChanged() the workspace's folders changed: the next list() asks again, and the repos no longer listed are
 //                   no longer watched
 //   onDidFind       the repos found, once each is watched. Only the newest look for them fires it and changes what is
 //                   watched: an older look that ends later, its git slower, changes nothing
-//   onDidChange     {top, head, reports}: something in a repo changed, `delay` ms after the last of its events, as an
-//                   export or a git command writes many files. head: HEAD, a branch or tag (refs/, packed-refs)
-//                   changed among them, which changes the history. reports: a file in changes\reports\ (REPORTS),
-//                   the change reports TIA History counts, which git does not track. A change of the index or of any
-//                   other file of the working tree has both false; the other files of the git folder (objects, logs,
-//                   locks) are no change
+//   onDidChange     {top, files, head, refs, reports}: what changed in a repo, `delay` ms after the last of its events,
+//                   as an export or a git command writes many files; each true when one of the events was:
+//                     files    a file of the working tree, not a change report, or the tree's index
+//                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
+//                              commit may be another
+//                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is
+//                     reports  a file in changes\reports\ (REPORTS), of any case: the change reports TIA History
+//                              counts. TiaBridge\Tools\Report.ps1 adds the folder to .gitignore before it writes one,
+//                              so git does not see them
+//                   The other files of the git folder (objects, logs, a .lock git writes before it renames it) are no
+//                   change.
 //
 // Each repo is watched by a watcher of its top folder (**), and of its git folder and common folder (git rev-parse
-// --git-dir, --git-common-dir) where they lie outside it, as in a worktree of git. VS Code's watcher leaves out what
-// files.watcherExclude names (by default .git/objects, not .git/index or HEAD).
+// --git-dir, --git-common-dir) where they lie outside it, as in a worktree of git. A worktree's own git folder holds
+// its HEAD and index; the common folder holds the refs of all trees, and the HEAD and index of the main tree, which
+// are no change of the worktree (seen on git: a stage, a commit and a checkout in the main tree write the common
+// folder's index and HEAD; in a worktree they write its own, and a commit the branch in the common folder's refs/).
+// VS Code's watcher leaves out what files.watcherExclude names (by default .git/objects, not .git/index or HEAD).
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { git, toplevel } from './git';
 
 export interface RepoEvent {
     top: string;
+    files: boolean;
     head: boolean;
+    refs: boolean;
     reports: boolean;
 }
+
+const NONE = { files: false, head: false, refs: false, reports: false };
 
 interface Watched {
     disposables: vscode.Disposable[];
     gitDirs: string[];              // the git folder and the common folder
     timer?: NodeJS.Timeout;
-    head: boolean;                  // among the events waiting
-    reports: boolean;
+    waiting: typeof NONE;           // of the events waiting
+    refsChanged: Set<string>;       // the refs among them, as refs/heads/main
 }
 
 // What Repos asks git: the repo a folder lies in, and a repo's git folder and common folder
@@ -74,11 +88,16 @@ export class Repos implements vscode.Disposable {
     private disposed = false;
 
     constructor(private readonly folders: () => string[], private readonly delay = REFRESH,
-        private readonly look: RepoGit = GIT) {}
+        private readonly repoGit: RepoGit = GIT) {}
 
-    list(): Promise<string[]> {
-        this.tops ??= this.find();
-        return this.tops;
+    async list(): Promise<string[]> {
+        let asked: Promise<string[]>;
+        let tops: string[];
+        do {                                // a newer look while this one ran: the newer one's
+            asked = this.tops ??= this.find();
+            tops = await asked;
+        } while (this.tops !== asked);
+        return tops;
     }
 
     foldersChanged(): void {
@@ -101,7 +120,7 @@ export class Repos implements vscode.Disposable {
 
     private async find(): Promise<string[]> {
         const look = ++this.looks;
-        const found = await Promise.all(this.folders().map((f) => this.look.toplevel(f)));
+        const found = await Promise.all(this.folders().map((f) => this.repoGit.toplevel(f)));
         const tops = [...new Map(found.filter((t): t is string => !!t).map((t) => [key(t), t])).values()];
         if (!this.newest(look)) {
             return tops;
@@ -118,11 +137,11 @@ export class Repos implements vscode.Disposable {
     }
 
     private async watch(top: string, look: number): Promise<void> {
-        const gitDirs = await this.look.gitDirs(top);
+        const gitDirs = await this.repoGit.gitDirs(top);
         if (!this.newest(look) || this.watched.has(key(top))) {
             return;
         }
-        const w: Watched = { disposables: [], gitDirs, head: false, reports: false };
+        const w: Watched = { disposables: [], gitDirs, waiting: { ...NONE }, refsChanged: new Set() };
         this.watched.set(key(top), w);
         for (const folder of [top, ...new Set(gitDirs.filter((d) => !inside(top, d)))]) {
             const watcher = vscode.workspace.createFileSystemWatcher(
@@ -136,29 +155,48 @@ export class Repos implements vscode.Disposable {
         }
     }
 
-    // A file of the working tree (of changes\reports\ among them), the index, or HEAD and the refs: a change; any other
-    // file of the git folder: none
+    // What an event is: of the tree's own git folder (the first of gitDirs, or .git), of the common folder, or of the
+    // working tree
     private event(top: string, w: Watched, fsPath: string): void {
-        let head = false, reports = false;
-        const inGit = w.gitDirs.map((d) => inside(d, fsPath)).find((r) => r !== undefined)
-            ?? (inside(top, fsPath)?.split(path.sep)[0].toLowerCase() === '.git' ? '' : undefined);
+        const own = w.gitDirs[0] ?? path.join(top, '.git');
+        const inOwn = inside(own, fsPath)
+            ?? (inside(top, fsPath)?.split(path.sep)[0].toLowerCase() === '.git'
+                ? inside(path.join(top, '.git'), fsPath) ?? '' : undefined);
+        const inCommon = inOwn === undefined && w.gitDirs[1] ? inside(w.gitDirs[1], fsPath) : undefined;
+        const e = { ...NONE };
+        const inGit = inOwn ?? inCommon;
         if (inGit !== undefined) {
-            const parts = inGit.split(path.sep);
-            head = parts[0] === 'HEAD' || parts[0] === 'packed-refs' || (parts[0] === 'refs' && parts.length > 1);
-            if (!head && !(parts.length === 1 && parts[0] === 'index')) {
+            const name = inGit.split(path.sep).join('/');
+            if (name.endsWith('.lock')) {
+                return;
+            }
+            if (name === 'packed-refs') {
+                e.head = e.refs = true;
+            } else if (name.startsWith('refs/')) {
+                e.refs = true;
+                w.refsChanged.add(name);
+            } else if (inOwn !== undefined && (name === 'HEAD' || name === 'index')) {
+                e.head = e.refs = name === 'HEAD';
+                e.files = name === 'index';
+            } else {
                 return;
             }
         } else {
             const parts = (inside(top, fsPath) ?? '').toLowerCase().split(path.sep);
-            reports = parts.length > REPORTS.length && REPORTS.every((p, i) => parts[i] === p);
+            e.reports = parts.length > REPORTS.length && REPORTS.every((p, i) => parts[i] === p);
+            e.files = !e.reports;
         }
-        w.head ||= head;
-        w.reports ||= reports;
+        for (const k of Object.keys(NONE) as (keyof typeof NONE)[]) {
+            w.waiting[k] ||= e[k];
+        }
         clearTimeout(w.timer);
         w.timer = setTimeout(() => {
-            const e = { top, head: w.head, reports: w.reports };
-            w.head = w.reports = false;
-            this.changed.fire(e);
+            const fired = { top, ...w.waiting };
+            const ref = headRef(own);
+            fired.head ||= ref !== undefined && w.refsChanged.has(ref);
+            w.waiting = { ...NONE };
+            w.refsChanged.clear();
+            this.changed.fire(fired);
         }, this.delay);
     }
 
@@ -167,5 +205,15 @@ export class Repos implements vscode.Disposable {
         clearTimeout(w?.timer);
         w?.disposables.forEach((d) => d.dispose());
         this.watched.delete(k);
+    }
+}
+
+// The branch a tree's HEAD names, as refs/heads/main; undefined when it names a commit (a detached HEAD) or cannot be
+// read
+function headRef(gitDir: string): string | undefined {
+    try {
+        return /^ref: (\S+)/.exec(fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8'))?.[1];
+    } catch {
+        return undefined;
     }
 }

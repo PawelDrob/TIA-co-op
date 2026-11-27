@@ -10,13 +10,21 @@
 //   tiaCoop.refreshChanges, tiaCoop.refreshHistory  the views' refresh buttons, which also look for the repos again
 //   tiaCoop.moreHistory(top)         "Load more commits"
 //
-// What makes a view read again, delays.refresh (SCM_DELAYS) after the last event of a repo (repos.ts):
-//   a file of the working tree, the index          TIA Changes, of that repo
-//   HEAD, a branch or tag                          both, of that repo
-//   a file in changes\reports\ (a change report)   both, of that repo: History for its count of reports
-//   the workspace's folders                        both, all repos, looked for again
-//   the setting tiaCoop.language                   both, all repos, and History the objects of each commit too
-//   a refresh button                               its view, all repos, looked for again
+// What makes a view read again: only what can change what it shows. A view reads again when it fires
+// onDidChangeTreeData, and VS Code then asks it. Of a repo's events (repos.ts), delays.refresh (SCM_DELAYS) after the
+// last of them:
+//   a file of the working tree, the tree's index       TIA Changes, of that repo
+//   the tree's HEAD, the branch it names, packed-refs  both, of that repo: HEAD -> STAGED, and the commits
+//   another branch or tag                              TIA History, of that repo: the names at its commits
+//   a file in changes\reports\ (a change report)       TIA History, of that repo: its count of reports. Git ignores
+//                                                      the folder, so TIA Changes cannot differ
+//   in a worktree, the main tree's HEAD or index       neither (repos.ts: no event)
+// Of the extension:
+//   the setting tiaCoop.language                       both, all repos, and History the objects of each commit too
+//   a refresh button                                   its view, all repos
+//   Stage, Unstage, Discard                            TIA Changes, of that repo (changesView.ts)
+//   the folders changed, or a refresh button           the repos are looked for again: when others are found, both
+//                                                      views, all repos; when the same, neither (but the button's)
 // Which answer a view shows when two reads are in flight is in its module's head; which repos, in repos.ts.
 //
 // NO_REPO, a context key, is true when the newest look for the repos found none. The views' welcome text (package.json,
@@ -68,24 +76,33 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
     const changes = new ChangesTree(repos, { worker, said, log });
     const history = new HistoryTree(repos, { worker, said, log });
     const diff = new DiffPanel({ worker, shells, said, log }, delays);
+    // The repos the newest look found, joined; none before the first, when no view has rows yet: each read of a view
+    // waits for the newest look (Repos.list)
+    let found: string | undefined;
     const disposables: vscode.Disposable[] = [
         repos, changes, history, diff,
         vscode.window.createTreeView(CHANGES_VIEW, { treeDataProvider: changes, showCollapseAll: true }),
         vscode.window.createTreeView(HISTORY_VIEW, { treeDataProvider: history, showCollapseAll: true }),
         vscode.window.registerFileDecorationProvider({ provideFileDecoration: decoration }),
         vscode.workspace.registerTextDocumentContentProvider(REV_SCHEME, { provideTextDocumentContent: revText }),
-        repos.onDidFind((tops) => void vscode.commands.executeCommand('setContext', NO_REPO, !tops.length)),
+        repos.onDidFind((tops) => {
+            void vscode.commands.executeCommand('setContext', NO_REPO, !tops.length);
+            const now = tops.join('\0');
+            if (found !== undefined && found !== now) {
+                changes.refresh();
+                history.refresh();
+            }
+            found = now;
+        }),
         repos.onDidChange((e) => {
-            changes.refresh(e.top);
-            if (e.head || e.reports) {
+            if (e.files || e.head) {
+                changes.refresh(e.top);
+            }
+            if (e.refs || e.reports) {
                 history.refresh(e.top);
             }
         }),
-        vscode.workspace.onDidChangeWorkspaceFolders(() => {
-            repos.foldersChanged();
-            changes.refresh();
-            history.refresh();
-        }),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => repos.foldersChanged()),
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('tiaCoop.language')) {
                 changes.refresh();

@@ -1,5 +1,5 @@
 // What the tests of the Source Control views share: repos made in temp folders, a worker whose answers the test gives,
-// the views registered on the stand-in of VS Code, and a tree read as VS Code draws it.
+// the views registered on the stand-in of VS Code, and a tree read as VS Code draws it, when VS Code would.
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -147,9 +147,22 @@ export function tree(id: string): Provider {
     return stub.trees.get(id)!.provider as unknown as Provider;
 }
 
+// How often the view fired onDidChangeTreeData
+export function fired(id: string): number {
+    return stub.trees.get(id)!.fired;
+}
+
+const drawnAt = new WeakMap<object, number>();      // of a tree, how often it had fired when it was last drawn
+
 // A tree as VS Code draws it: a line per item, its depth as indent, its label, badge and description; the items
-// collapsed are not opened (but those of open)
+// collapsed are not opened (but those of open). As VS Code, only when it is first shown or after it fired
+// onDidChangeTreeData: else it throws, as VS Code would show what it drew last and ask the provider nothing
 export async function draw(p: Provider, open: (item: TreeItem) => boolean = () => false): Promise<string[]> {
+    const [id, t] = [...stub.trees].find(([, x]) => x.provider === (p as unknown))!;
+    if (drawnAt.get(t) === t.fired) {
+        throw new Error(`VS Code would not draw ${id} again: it fired no onDidChangeTreeData since it was drawn`);
+    }
+    drawnAt.set(t, t.fired);
     const lines: string[] = [];
     const walk = async (n: unknown, depth: number) => {
         for (const c of await p.getChildren(n)) {

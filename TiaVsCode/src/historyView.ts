@@ -14,8 +14,9 @@
 //                   (another tiaCoop.language)
 //
 // A page that comes after the list changed meanwhile (a refresh, or another page added) is dropped. A request that
-// fails is a line with the error, said through SaidOnce; a commit whose objects failed is asked again when next
-// opened, unless a newer request for it was made meanwhile (another tiaCoop.language), whose answer stays.
+// fails is a line with the error, said through SaidOnce; a commit whose objects failed is asked again when VS Code
+// next asks for them (after a refresh, of a commit open or opened again), unless a newer request for them was made
+// meanwhile (another tiaCoop.language), whose answer stays.
 //
 // What the view shows when there is nothing to list:
 //   no repo found (no folder open, or none in a git repo)  no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
@@ -25,7 +26,7 @@
 // With several repos, a repo's node holds these lines.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { Repos } from './repos';
+import { REPORTS, type Repos } from './repos';
 import type { SaidOnce } from './saidOnce';
 import {
     children, count, errorText, folderNodes, item, message, type Comparison, type Node,
@@ -149,7 +150,7 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
                 .join(' · ');
             t.tooltip = [c.subject, '', `${c.sha}${c.refs.length ? ` (${c.refs.join(', ')})` : ''}`,
                 `${c.author}, ${c.date}`,
-                ...c.reportFiles.map((f) => `Change report: changes\\reports\\${f}`)].join('\n');
+                ...c.reportFiles.map((f) => `Change report: ${[...REPORTS, f].join('\\')}`)].join('\n');
             t.iconPath = new vscode.ThemeIcon('git-commit');
             t.contextValue = 'commit';
             return t;

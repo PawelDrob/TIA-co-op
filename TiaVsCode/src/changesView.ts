@@ -9,8 +9,9 @@
 //   refresh(top?)   the sections of the repo (of every repo) asked for again, when VS Code next draws them
 //   stage, unstage, discard (node) the git writes of git.ts on entryPaths(node), then a refresh of its repo.
 //                   Discard asks first, modal, naming what is lost: the changes of each file put back as last staged
-//                   or committed, and each file deleted, which git has no copy of; nothing is done unless "Discard" is
-//                   chosen. A git error is said in an error message with git's words
+//                   or committed; each file deleted that is not staged and not in the last commit; and each file
+//                   deleted whose removal is staged, which the last commit still has. Nothing is done unless
+//                   "Discard" is chosen. A git error is said in an error message with git's words
 //
 // The two manifests of a repo are asked for once per refresh, when its sections are first listed, and kept until the
 // next. A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
@@ -19,7 +20,7 @@
 //
 // What the view shows when there is nothing to list:
 //   no repo found (no folder open, or none in a git repo)  no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
-//   a repo with no commit                                   NO_COMMIT, then Changes
+//   a repo with no commit                                   STAGED_AFTER_FIRST_COMMIT, then Changes
 //   nothing changed                                         Changes, "No changes."
 //   the worker fails                                        each section's error line
 //   the first read not back yet                             no rows and no welcome text; VS Code's progress bar
@@ -54,7 +55,7 @@ export type ChangesNode =
     | { type: 'repo'; top: string }
     | { type: 'section'; top: string; where: Exclude<Where, 'history'>; part: Part };
 
-export const NO_COMMIT = 'No commit yet: staged files are listed here after the first commit.';
+export const STAGED_AFTER_FIRST_COMMIT = 'No commit yet: staged files are listed here after the first commit.';
 
 export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode.Disposable {
     private readonly changed = new vscode.EventEmitter<ChangesNode | undefined>();
@@ -131,11 +132,14 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
                 void vscode.window.showInformationMessage(`${name} has no change in the working tree to discard.`);
                 return;
             }
+            const lost = plan.remove.filter((p) => !plan.inHead.includes(p));
             const detail = [
                 plan.restore.length ? 'These files go back to how they were last staged or committed. '
                     + `Their changes are lost:\n${plan.restore.join('\n')}` : '',
-                plan.remove.length ? `These files are deleted. Git has no copy of them:\n${plan.remove.join('\n')}`
-                    : '',
+                lost.length ? `These files are deleted. They are not staged and not in the last commit:\n`
+                    + lost.join('\n') : '',
+                plan.inHead.length ? 'These files are deleted, as their removal is staged. The last commit still has '
+                    + `them:\n${plan.inHead.join('\n')}` : '',
                 'This cannot be undone.',
             ].filter(Boolean).join('\n\n');
             const chosen = await vscode.window.showWarningMessage(
@@ -184,7 +188,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
 
     private async read(top: string): Promise<Snapshot> {
         const staged = await hasHead(top)
-            ? await this.part(top, 'HEAD', STAGED) : { note: NO_COMMIT };
+            ? await this.part(top, 'HEAD', STAGED) : { note: STAGED_AFTER_FIRST_COMMIT };
         const changes = await this.part(top, STAGED, WORKTREE);
         if (!('error' in staged) && !('error' in changes)) {
             this.services.said.ok();

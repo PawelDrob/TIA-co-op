@@ -1,7 +1,8 @@
 // The git writes of TIA Changes, on a repo each test makes in a temp folder: what Stage, Unstage and Discard do to an
 // object of several files in each state, read back from git and the disk afterwards. The table of states holds each
-// write in each state (new, changed, removed, renamed; staged, not, both; with a commit and without) on an object of
-// several files and of one, side by side in one repo: what HEAD, the index and the disk have of each file afterwards.
+// write in each state git status gives a file (statusOf says which), with a commit and without, on an object of
+// several files and of one, side by side in one repo: what HEAD, the index and the disk have of each file afterwards,
+// and what Discard's plan names before it runs.
 import * as assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -104,8 +105,8 @@ test('discardPlan: what is put back from the index and what is deleted, which gi
     put(top, { [BLOCK[0]]: 'a2\n', [NEW[0]]: 'n\n' });
     remove(top, BLOCK[1]);
     assert.deepEqual(await discardPlan(top, [...BLOCK, 'plc/blocks/Units/A.libinfo']),
-        { restore: BLOCK, remove: [] });
-    assert.deepEqual(await discardPlan(top, NEW), { restore: [], remove: [NEW[0]] });
+        { restore: BLOCK, remove: [], inHead: [] });
+    assert.deepEqual(await discardPlan(top, NEW), { restore: [], remove: [NEW[0]], inHead: [] });
 });
 
 test('discard: a changed object as staged, a removed one back, a new one deleted', async (t) => {
@@ -182,10 +183,14 @@ function ids(out: string, at: number): Map<string, string> {
     }));
 }
 
+// A path only added with intent (git add -N) has an entry but no content in the index: git status --porcelain=v2
+// gives it ".A"; its index here is null
 function sides(top: string, head: Map<string, string>): Record<string, Sides> {
     const index = ids(git(top, 'ls-files', '-s', '-z'), 1);
-    return Object.fromEntries(ALL.map((p) => [p, { head: head.get(p) ?? null, index: index.get(p) ?? null,
-        disk: diskId(top, p) }]));
+    const intent = new Set(git(top, 'status', '--porcelain=v2', '-z').split('\0')
+        .filter((r) => r.startsWith('1 .A ')).map((r) => r.split(' ').slice(8).join(' ')));
+    return Object.fromEntries(ALL.map((p) => [p, { head: head.get(p) ?? null,
+        index: intent.has(p) ? null : index.get(p) ?? null, disk: diskId(top, p) }]));
 }
 
 const add = (top: string, files: string[]) => git(top, 'add', '-A', '--', ...files);
@@ -195,40 +200,71 @@ const change = (top: string, files: string[], text: string) =>
 const rename = (top: string, files: string[]) =>
     files.forEach((f, i) => fs.renameSync(path.join(top, f), path.join(top, moved(files)[i])));
 
+const intend = (top: string, files: string[]) => git(top, 'add', '-N', '--', ...files);
+const mv = (top: string, files: string[]) => files.forEach((x, i) => git(top, 'mv', x, moved(files)[i]));
+
+// What git status gives the .s7dcl of the object of several files under its name and under its new name, its rows
+// joined by a comma: git status --porcelain=v1 --no-renames --untracked-files=all, which shows a rename as the removal
+// of the old name and the adding of the new. The cells go through the two letters it gives a file that is not in a
+// conflict of a merge (git.ts says why that has no row) and not a link: X, the index against HEAD, in '', M, A, D;
+// Y, the working tree against the index, in '', M, D, and A for added with intent; ?? untracked, also a name whose
+// removal is staged (D and ??). Each cell is a state of those letters: what each name's are is said
+function statusOf(top: string): [string, string] {
+    const rows = git(top, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all').split('\0');
+    const of = (p: string) => rows.filter((r) => r.slice(3) === p).map((r) => r.slice(0, 2)).join(',');
+    return [of(BLOCK[0]), of(moved(BLOCK)[0])];
+}
+
 // A state made of an object's files, as committed (as untracked in a repo with no commit): the paths it stands for
 type Make = (top: string, files: string[]) => string[];
-const WITH_COMMIT: [string, Make][] = [
-    ['new', (top, f) => { change(top, moved(f), 'new'); return moved(f); }],
-    ['new, staged', (top, f) => { change(top, moved(f), 'new'); add(top, moved(f)); return moved(f); }],
-    ['new, both', (top, f) => {
+type Cell = [string, [string, string], Make];
+const WITH_COMMIT: Cell[] = [
+    ['new', ['', '??'], (top, f) => { change(top, moved(f), 'new'); return moved(f); }],
+    ['new, added with intent', ['', ' A'], (top, f) => {
+        change(top, moved(f), 'new'); intend(top, moved(f)); return moved(f);
+    }],
+    ['new, staged', ['', 'A '], (top, f) => { change(top, moved(f), 'new'); add(top, moved(f)); return moved(f); }],
+    ['new, both', ['', 'AM'], (top, f) => {
         change(top, moved(f), 'new'); add(top, moved(f)); change(top, moved(f), 'again'); return moved(f);
     }],
-    ['changed', (top, f) => { change(top, f, 'changed'); return f; }],
-    ['changed, staged', (top, f) => { change(top, f, 'changed'); add(top, f); return f; }],
-    ['changed, both', (top, f) => { change(top, f, 'changed'); add(top, f); change(top, f, 'again'); return f; }],
-    ['removed', (top, f) => { remove(top, ...f); return f; }],
-    ['removed, staged', (top, f) => { git(top, 'rm', '-q', '--', ...f); return f; }],
-    ['removed, both (a change staged)', (top, f) => {
+    ['new, staged, then removed', ['', 'AD'], (top, f) => {
+        change(top, moved(f), 'new'); add(top, moved(f)); remove(top, ...moved(f)); return moved(f);
+    }],
+    ['changed', [' M', ''], (top, f) => { change(top, f, 'changed'); return f; }],
+    ['changed, staged', ['M ', ''], (top, f) => { change(top, f, 'changed'); add(top, f); return f; }],
+    ['changed, both', ['MM', ''], (top, f) => {
+        change(top, f, 'changed'); add(top, f); change(top, f, 'again'); return f;
+    }],
+    ['removed', [' D', ''], (top, f) => { remove(top, ...f); return f; }],
+    ['removed, staged', ['D ', ''], (top, f) => { git(top, 'rm', '-q', '--', ...f); return f; }],
+    ['removed, both (a change staged)', ['MD', ''], (top, f) => {
         change(top, f, 'changed'); add(top, f); remove(top, ...f); return f;
     }],
-    ['renamed', (top, f) => { rename(top, f); return [...f, ...moved(f)]; }],
-    ['renamed, staged', (top, f) => {
-        f.forEach((x, i) => git(top, 'mv', x, moved(f)[i])); return [...f, ...moved(f)];
+    ['removed, staged, then written again (an export of the block restored)', ['D ,??', ''], (top, f) => {
+        git(top, 'rm', '-q', '--', ...f); change(top, f, 'again'); return f;
     }],
-    ['renamed, both', (top, f) => {
-        f.forEach((x, i) => git(top, 'mv', x, moved(f)[i])); change(top, moved(f), 'again');
-        return [...f, ...moved(f)];
+    ['renamed', [' D', '??'], (top, f) => { rename(top, f); return [...f, ...moved(f)]; }],
+    ['renamed, staged', ['D ', 'A '], (top, f) => { mv(top, f); return [...f, ...moved(f)]; }],
+    ['renamed, both', ['D ', 'AM'], (top, f) => {
+        mv(top, f); change(top, moved(f), 'again'); return [...f, ...moved(f)];
+    }],
+    ['renamed, staged, then the new name removed', ['D ', 'AD'], (top, f) => {
+        mv(top, f); remove(top, ...moved(f)); return [...f, ...moved(f)];
+    }],
+    ['renamed, staged, then the old name written again', ['D ,??', 'A '], (top, f) => {
+        mv(top, f); change(top, f, 'again'); return [...f, ...moved(f)];
     }],
 ];
-const NO_COMMIT: [string, Make][] = [
-    ['new', (_top, f) => f],
-    ['new, staged', (top, f) => { add(top, f); return f; }],
-    ['new, both', (top, f) => { add(top, f); change(top, f, 'again'); return f; }],
-    ['removed (staged, then removed)', (top, f) => { add(top, f); remove(top, ...f); return f; }],
-    ['renamed (staged, then moved)', (top, f) => { add(top, f); rename(top, f); return [...f, ...moved(f)]; }],
-    ['renamed, staged', (top, f) => {
-        add(top, f); f.forEach((x, i) => git(top, 'mv', x, moved(f)[i])); return [...f, ...moved(f)];
+const WITHOUT_COMMIT: Cell[] = [
+    ['new', ['??', ''], (_top, f) => f],
+    ['new, added with intent', [' A', ''], (top, f) => { intend(top, f); return f; }],
+    ['new, staged', ['A ', ''], (top, f) => { add(top, f); return f; }],
+    ['new, both', ['AM', ''], (top, f) => { add(top, f); change(top, f, 'again'); return f; }],
+    ['removed (staged, then removed)', ['AD', ''], (top, f) => { add(top, f); remove(top, ...f); return f; }],
+    ['renamed (staged, then moved)', ['AD', '??'], (top, f) => {
+        add(top, f); rename(top, f); return [...f, ...moved(f)];
     }],
+    ['renamed, staged', ['', 'A '], (top, f) => { add(top, f); mv(top, f); return [...f, ...moved(f)]; }],
 ];
 
 // Each write and what it leaves of each file of the object: the index as the disk, as HEAD; the disk as the index
@@ -238,8 +274,8 @@ const WRITES: [string, (top: string, paths: string[]) => Promise<void>, (s: Side
     ['Discard', async (top, paths) => discard(top, await discardPlan(top, paths)), (s) => ({ ...s, disk: s.index })],
 ];
 
-for (const [commit, states] of [[true, WITH_COMMIT], [false, NO_COMMIT]] as const) {
-    for (const [state, make] of states) {
+for (const [commit, states] of [[true, WITH_COMMIT], [false, WITHOUT_COMMIT]] as const) {
+    for (const [state, letters, make] of states) {
         test(`the table, ${commit ? 'with a commit' : 'no commit yet'}, ${state}: each write on an object of several `
             + 'files and of one, the other left as it is', async (t) => {
             const base = repo(t, commit);
@@ -247,9 +283,21 @@ for (const [commit, states] of [[true, WITH_COMMIT], [false, NO_COMMIT]] as cons
                 const top = path.join(tempDir(t), 'Plant');
                 fs.cpSync(base, top, { recursive: true });
                 const objects = [[...make(top, BLOCK), LIBINFO], make(top, [OTHER])];
+                assert.deepEqual(statusOf(top), letters, 'the state, as git status gives it');
                 const head = ids(commit ? git(top, 'ls-tree', '-r', '-z', 'HEAD') : '', 2);
                 let now = sides(top, head);
                 for (const paths of objects) {
+                    if (write === 'Discard') {
+                        // what the dialog names: put back as the index has it; deleted, the index having no content
+                        // of it, and of those what the last commit has
+                        const s = paths.map((p) => [p, now[p]] as const);
+                        const gone = s.filter(([, x]) => x.index === null && x.disk !== null);
+                        assert.deepEqual(await discardPlan(top, paths), {
+                            restore: s.filter(([, x]) => x.index !== null && x.disk !== x.index).map(([p]) => p),
+                            remove: gone.map(([p]) => p),
+                            inHead: gone.filter(([, x]) => x.head !== null).map(([p]) => p),
+                        }, `the plan of Discard of ${paths.join(', ')}`);
+                    }
                     await run(top, paths);
                     const want = { ...now };
                     for (const p of paths) {

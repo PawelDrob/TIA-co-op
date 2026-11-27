@@ -93,13 +93,16 @@ export class FileDecoration {
     }
 }
 
-// A tree view registered: its provider, as createTreeView keeps it
+// A tree view registered: its provider, as createTreeView keeps it, and how often the provider fired
+// onDidChangeTreeData, after which VS Code asks it again; as VS Code, it listens from the start and passes over an
+// empty array
 interface Tree {
     provider: {
         getChildren(e?: unknown): unknown;
         getTreeItem(e: unknown): unknown;
         onDidChangeTreeData?: (l: (e: unknown) => void) => { dispose(): void };
     };
+    fired: number;
     disposed: boolean;
 }
 
@@ -210,9 +213,14 @@ export const window = {
         if (!options?.treeDataProvider) {
             throw new Error('Options with treeDataProvider is mandatory');
         }
-        const tree: Tree = { provider: options.treeDataProvider, disposed: false };
+        const tree: Tree = { provider: options.treeDataProvider, fired: 0, disposed: false };
+        const listening = tree.provider.onDidChangeTreeData?.((e) => {
+            if (!(Array.isArray(e) && e.length === 0)) {
+                tree.fired++;
+            }
+        });
         stub.trees.set(id, tree);
-        return { dispose: () => { tree.disposed = true; } };
+        return { dispose: () => { tree.disposed = true; listening?.dispose(); } };
     },
     registerFileDecorationProvider: (p: { provideFileDecoration(u: Uri): unknown }) => {
         stub.decorations.push(p);

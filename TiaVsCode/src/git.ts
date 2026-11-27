@@ -11,20 +11,26 @@
 //                           removal or rename back as it was). With no commit yet: git rm --cached -f -q -- <the paths
 //                           in the index>, each untracked again; -f as git refuses a file staged and changed again
 //                           without it, and --cached writes the index only
-//   discardPlan(top, paths) -> {restore, remove}: restore, the paths whose working tree differs from the index (changed
-//                           or removed); remove, the untracked ones, which git has no copy of. What Discard loses: the
+//   discardPlan(top, paths) -> {restore, remove, inHead}: restore, the paths whose working tree differs from the index
+//                           (changed or removed); remove, the files the index has no content of: untracked, or only
+//                           added with intent (git add -N); inHead, those of remove the last commit has, as when their
+//                           removal or rename is staged and the file was written again. What Discard loses: the
 //                           working tree's changes of restore, and the files of remove
 //   discard(top, plan)      git restore --worktree -- <restore>: each file as the index has it (a staged change stays);
-//                           git clean -f -q -- <remove>: deleted from disk. Ignored files are in neither
+//                           git rm --cached -q -- <those of remove added with intent>, then git clean -f -q --
+//                           <remove>: deleted from disk. Ignored files are in neither
 //   blob(top, rev, path)    -> the id of a file's blob at a commit or STAGED (the index); '' where it is not, and for
 //                           WORKTREE (the disk has no blob)
 //   blobText(top, id)       -> the blob's text; '' for no id
 //   git(top, args)          -> git's stdout, run as said below
 //
-// Each write holds in every state of an object: new, changed, removed or renamed; staged, not, or both (staged, then
-// changed again); with a commit and without; of one file and of several (git.test.ts, the table). The rows of TIA
-// Changes offer fewer: Stage and Discard a row of Changes, whose working tree differs from the index; Unstage a row
-// of Staged Changes, which lists nothing before the first commit, so no row offers Unstage there.
+// Each write holds in every state git status gives a file (its two letters: changed, new, removed, renamed; staged,
+// not, or both; a staged removal or rename whose file is written again; added with intent), with a commit and
+// without, on an object of one file and of several: git.test.ts, the table, which names each state. Two kinds have no
+// row: a conflict of a merge, as the worker cannot read the index as a tree then, so both sections show its error;
+// a file turned into a link, which no export writes. The rows of TIA Changes offer fewer: Stage and Discard a row of
+// Changes, whose working tree differs from the index; Unstage a row of Staged Changes, which lists nothing before the
+// first commit, so no row offers Unstage there.
 //
 // Paths are the repo's, with /, as the worker names them. Every command runs with --literal-pathspecs, as a TIA name
 // may hold a character a glob reads ([, *, ?), and with no name git reads a repo from in its environment
@@ -116,13 +122,27 @@ export async function unstage(top: string, paths: string[]): Promise<void> {
 export interface DiscardPlan {
     restore: string[];
     remove: string[];
+    inHead: string[];               // of remove, those the last commit has
+}
+
+// The paths of the index only added with intent (git add -N): git diff lists them as new
+async function intentToAdd(top: string, paths: string[]): Promise<Set<string>> {
+    return new Set(names(await git(top, ['diff', '--name-only', '-z', '--diff-filter=A', '--', ...paths])));
 }
 
 export async function discardPlan(top: string, paths: string[]): Promise<DiscardPlan> {
     const changed = new Set(names(await git(top, ['diff', '--name-only', '-z', '--', ...paths])));
+    const intent = await intentToAdd(top, paths);
     const untracked = new Set(names(await git(top, ['ls-files', '-z', '--others', '--exclude-standard', '--',
         ...paths])));
-    return { restore: paths.filter((p) => changed.has(p)), remove: paths.filter((p) => untracked.has(p)) };
+    const remove = paths.filter((p) => untracked.has(p) || intent.has(p));
+    const head = remove.length && await hasHead(top)
+        ? new Set(names(await git(top, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...remove])))
+        : new Set<string>();
+    return {
+        restore: paths.filter((p) => changed.has(p) && !intent.has(p)), remove,
+        inHead: remove.filter((p) => head.has(p)),
+    };
 }
 
 export async function discard(top: string, plan: DiscardPlan): Promise<void> {
@@ -130,6 +150,10 @@ export async function discard(top: string, plan: DiscardPlan): Promise<void> {
         await git(top, ['restore', '--worktree', '--', ...plan.restore]);
     }
     if (plan.remove.length) {
+        const intent = [...await intentToAdd(top, plan.remove)];
+        if (intent.length) {
+            await git(top, ['rm', '--cached', '-q', '--', ...intent]);
+        }
         await git(top, ['clean', '-f', '-q', '--', ...plan.remove]);
     }
 }
