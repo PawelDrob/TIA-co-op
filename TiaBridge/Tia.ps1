@@ -167,11 +167,21 @@ function Limit-ToolResponse($Result, [int]$MaxChars) {
 
 # ------------------------------------------------------------------ attach
 
+# What a refusal or an error of a tool says to do next, by who reads it. An agent gets Agent: its tool calls, and what it
+# asks the user. A program passes the text on to a person, who has no tool to call: Person says what the person does,
+# and to try again; '' where nothing they do helps. Without the client modes (Bridge.ps1, Test-BridgeJobClient) it is an
+# agent's.
+function Get-NextStep([string]$Agent, [string]$Person) {
+    if ((Get-Command Test-BridgeJobClient -ErrorAction SilentlyContinue) -and (Test-BridgeJobClient)) { $Person } else { $Agent }
+}
+
 # Open: @{ processId; name; path } per TIA process with a project. Requested: '' or a project name or .ap20 path.
 # A name that two open projects share chooses neither: their paths do.
 function Select-TiaProject([object[]]$Open, [string]$Requested) {
     $Open = @($Open | Where-Object { $_ })
-    if (-not $Open.Count) { throw 'No TIA Portal with an open project. If the user named a project to work on: project_open with its .ap20 path, then connect. Otherwise ask the user which project, or to open it in TIA.' }
+    if (-not $Open.Count) {
+        throw ('No TIA Portal with an open project. ' + (Get-NextStep 'If the user named a project to work on: project_open with its .ap20 path, then connect. Otherwise ask the user which project, or to open it in TIA.' 'Open the project in TIA, then try again.'))
+    }
     $shared = @($Open | Group-Object { $_.name } | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
     $names = @($Open | ForEach-Object { if ($shared -contains $_.name) { $_.path } else { $_.name } } | Sort-Object) -join ', '
     if (-not $Requested) {
@@ -296,7 +306,7 @@ function Find-PortalProject($Portal, [string]$Path) {
     $project = @(Read-TiaList { foreach ($p in $Portal.Projects) { $p } }) | Where-Object { $_.Path.FullName -eq $Path } | Select-Object -First 1
     if ($project) { return $project }
     $Portal.Dispose()
-    throw "The TIA process does not have the project $Path open any more. Ask the user to open it, then call connect."
+    throw "The TIA process does not have the project $Path open any more. $(Get-NextStep 'Ask the user to open it, then call connect.' 'Open it in TIA, then try again.')"
 }
 
 # Attaches to the process of the selected project (Select-TiaProject). The first attach of a bridge process
@@ -329,7 +339,7 @@ function Get-TiaProject {
         $open = @(Get-TiaProcesses | Where-Object { $_.path })
         $lost = if ($wasAttached) { 'The connection to TIA Portal was lost (TIA closed or crashed, or the project was closed). ' } else { '' }
         if (-not @($open | Where-Object { $_.path -eq $script:Bridge.projectPath }).Count) {
-            throw "${lost}Project $($script:Bridge.projectPath) is not open in TIA any more. Ask the user to open it, then call connect."
+            throw "${lost}Project $($script:Bridge.projectPath) is not open in TIA any more. $(Get-NextStep 'Ask the user to open it, then call connect.' 'Open it in TIA, then try again.')"
         }
         Connect-Tia (Select-TiaProject $open $script:Bridge.projectPath)
         if ($lost) { $script:Bridge.reconnected = "${lost}Reconnected; check in TIA that the last changes are there before going on." }

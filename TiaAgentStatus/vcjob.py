@@ -11,10 +11,12 @@ and an agent's bridge keep off each other. Their bridge runs as TiaBridge.ps1 -C
 list, full_export, export, change_report and archive, no write tool, no session archive, and TIA's window minimized for
 an export as minimizeTiaForExport says. Its stderr goes to <repo folder>.vc-job.log beside the record. The record keeps
 who runs the job (caller: the word --caller gives, the client name of its bridge in initialize too; vc-job when none is
-given) and the dashboard's last report run of the repo: the dashboard tells a job from its own run, by its caller's word.
+given) and the dashboard's last report run of the repo. The dashboard tells a job from its own run by the record's job
+and the bridge's client, and names who runs it by the caller's word.
 
-full-export       full_export into the working tree, which may hold files not committed: nothing is committed or put
-                  back; outcome warnings when objects did not export or files were kept.
+full-export       full_export into the working tree, which may hold files not committed: nothing is committed, and
+                  nothing put back but what connect writes of its own; outcome warnings when objects did not export or
+                  files were kept.
 snapshot-report   the report run's export, commit and change report, in a repo with every file committed, put back when
                   the export does not hold the whole project.
 selective-export  export of objects of one kind by name, of one device or library, into the working tree.
@@ -23,7 +25,9 @@ change-report     the change report of two commits, or of a commit and the worki
                   only, no TIA, no bridge, no record.
 
 Each progress line of the bridge's stderr is in the record as progress (reportrun.fold_progress), and with --jsonl each
-step and progress event is a line on stdout as it happens, then the record as the result.
+step and progress event is a line on stdout as it happens, then the result: the record, or outcome and text alone when
+the job was refused before it wrote one (a run of the same repo going on, bridge settings it cannot read), and the
+change report's result for change-report.
 """
 import datetime
 import json
@@ -44,7 +48,8 @@ EXIT = {'done': 0, 'same': 0, 'warnings': 2}     # any other outcome: 1
 
 
 class VcJob(rr.Job):
-    """A job that works in the working tree: it may hold files not committed, and nothing is committed or put back."""
+    """A job that works in the working tree: it may hold files not committed; nothing is committed, and nothing put back
+    but what connect writes of its own (reportrun.Connect)."""
     caller = rr.CALLER
     clean = False
     again = 'run the job again'
@@ -173,9 +178,11 @@ def run_report(args):
 
 def change_report(repo, rev1=None, rev2=None, title=None, working_tree=False, report=run_report):
     """The change report of rev1 and rev2 of repo (rev2 default HEAD, rev1 default the commit before rev2), or of rev1
-    (default HEAD) and the working tree, as a page in changes\\reports\\ of the repo, named as the bridge's change_report
-    names it: <date>_<rev2>.html, <date>_<rev1>-<rev2>.html with rev1 given, <today>_<rev1>-working-tree.html. Reads git
-    only. Returns outcome (done, refused or failed), text, and the page relative to the repo with the report's result."""
+    (default HEAD) and the working tree, as a page in changes\\reports\\ of the repo. Two commits are named as the bridge's
+    change_report names them, by the commit date of rev2: <date>_<rev2>.html, <date>_<rev1>-<rev2>.html with rev1 given.
+    The working tree, which the bridge's change_report does not compare, has this job's own name:
+    <today>_<rev1>-working-tree.html. Reads git only. Returns outcome (done, refused or failed) and text, and when done
+    the page relative to the repo with the report's result."""
     try:
         if working_tree and rev2:
             return {'outcome': 'refused', 'text': 'Give rev2 or the working tree, not both.'}
@@ -249,8 +256,8 @@ def main(a):
             jsonl({'type': 'result', **r})
         else:
             print(r.get('text', ''), flush=True)
-    except (OSError, ValueError):     # nobody reads stdout any more: the record holds the outcome
-        pass
+    except (OSError, ValueError):     # nobody reads stdout any more: the exit code says the outcome, the record too
+        pass                          # where the job wrote one
     return EXIT.get(r.get('outcome'), 1)
 
 

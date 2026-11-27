@@ -692,9 +692,11 @@ function Find-ReposOfPath([string]$Root, [string]$ProjectPath, [switch]$Recorded
 }
 
 function Get-RepoOwnerRefusal([string]$Repo, [string]$Owner, [string]$ProjectPath, [string[]]$Others = @()) {
+    $agent = 'Ask the user which it is, then call this tool again: the same project, moved (moved: true keeps the repo and records the new path), ' +
+             "or a different project (repo: `"<other name>`" gives it its own repo)."
+    $person = 'Have an agent connect to it, and tell it whether this is the same project, moved, or a different one; then try again.'
     "The repo $Repo belongs to the project at $Owner, and this project is at ${ProjectPath}: exports and commits of the two would mix. " +
-        'Nothing was changed. Ask the user which it is, then call this tool again: the same project, moved (moved: true keeps the repo and records the new path), ' +
-        "or a different project (repo: `"<other name>`" gives it its own repo)." +
+        "Nothing was changed. $(Get-NextStep $agent $person)" +
         $(if (@($Others).Count) { " Repos that record this path: $($Others -join ', ')." } else { '' })
 }
 

@@ -31,9 +31,11 @@ function ConvertTo-ArchiveName([string]$Project, [string]$Reason, [datetime]$At 
 }
 
 # Why an archive is refused while the project has unsaved changes, and what works: save waits for the session archive,
-# so it is the way out only once that archive exists or was skipped. A background session has no window to save in.
+# so it is the way out only once that archive exists or was skipped. A background session has no window to save in. A
+# program's bridge has no save, nor a session archive to skip, whatever its record says: the person saves in TIA.
 function Get-UnsavedArchiveRefusal {
     $why = 'The project has unsaved changes, and TIA archives only a saved project. '
+    if (Test-BridgeJobClient) { return $why + 'Save the project in TIA, then try again.' }
     $background = [bool]$script:Bridge.background
     $s = Get-BridgeSession
     if ($s.unreadable) { return $why + $s.unreadable }

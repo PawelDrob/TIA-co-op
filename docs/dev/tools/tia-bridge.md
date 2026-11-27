@@ -4,7 +4,7 @@ title: TiaBridge internals
 description: How the MCP server is built, its files and tools, the rules it enforces (archive gate, save rules, guards), its error contract and the project repo it writes.
 tags: [dev, tia-bridge, openness]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T23:19:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T15:05:00-05:00 }
 ---
 
 # TiaBridge internals
@@ -124,7 +124,7 @@ Nobody can see a message box of such a TIA, so a compiled C# guard answers each 
 - **`report-run`** is the bridge a report run of the TIA dashboard starts (`TiaAgentStatus\reportrun.py`, [ADR 0004](../../adr/0004-the-tia-dashboard-starts-a-report-run.md)). It allows `$script:ReportRunTools` only: `tia_status`, `connect`, `full_export`, `change_report`. It leaves TIA's window as it is for an export.
 - **`vc-ui`** is the bridge of a version-control job, which a program starts without an agent (`TiaAgentStatus\vcjob.py`; the VS Code extension is one such program). It allows `$script:VcUiTools` only: `tia_status`, `connect`, `list`, `full_export`, `export`, `change_report`, `archive`, so no write tool. It minimizes TIA for an export as `minimizeTiaForExport` says, as an agent's bridge does.
 
-In both, the dispatch refuses any other tool before its handler runs, a tool added later included. `connect` makes no session archive (an `archive` the job asks for makes one), and refuses a TIA that lists another program attached to it (`AttachedSessions`, read with no attach). The answer is the whole result, as for `$script:WholeResultClients`, and the state file says the mode in `client`.
+In both, the dispatch refuses any other tool before its handler runs, a tool added later included. `connect` makes no session archive (an `archive` the job asks for makes one), and refuses a TIA that lists another program attached to it (`AttachedSessions`, read with no attach). The answer is the whole result, as for `$script:WholeResultClients`, and the state file says the mode in `client`. A refusal or error whose next step is a tool call or a question to the user, for an agent, says instead what the person who reads it through the program does before trying again, or no step where none helps (`Get-NextStep` in `Tia.ps1`): a project not open, a global library not open, unsaved changes before an archive, a repo that records another path, a kind that does not export.
 
 An agent's `connect` refuses a TIA or repo that a running report run or job names in `<projectsRoot>\_bridge\report-runs\<repo>.json`, and names the job and who runs it when the record's `job` is not `report-run`: its `caller`, as the program that started the job gave it, else `vc-job`. It first writes the TIA it is about to attach to into its state file, and only then reads the records. The run or job does the same the other way round, so two that start at once both refuse.
 

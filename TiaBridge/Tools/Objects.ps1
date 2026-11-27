@@ -347,7 +347,7 @@ function Get-ExportItemsUnchanged([object[]]$Items) {
 function Invoke-ExportTool($a) {
     $k = Get-ObjectKind ([string]$a.kind)
     $null = Get-BridgeSession
-    if (-not $k.export) { return New-Refusal "Kind $($k.name) cannot be exported. $script:LibraryKindNote" }
+    if (-not $k.export) { return New-Refusal ("Kind $($k.name) cannot be exported." + (Get-NextStep " $script:LibraryKindNote" '')) }
     $patterns = @($a.names | Where-Object { $_ })
     if (-not $patterns.Count) { return New-Refusal 'names is empty: give object names or wildcards (e.g. "*").' }
     $opt = $a.options

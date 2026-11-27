@@ -545,7 +545,7 @@ function Get-TiaLibrary([string]$Name = '') {
     $lib = Get-GlobalLibraryList | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
     if (-not $lib) {
         $open = @(Get-GlobalLibraryList | ForEach-Object { $_.Name }) -join ', '
-        throw "Global library '$Name' is not open. Open: $(if ($open) { $open } else { 'none' }). Use library_open."
+        throw "Global library '$Name' is not open. Open: $(if ($open) { $open } else { 'none' }). $(Get-NextStep 'Use library_open.' 'Open it in TIA, then try again.')"
     }
     $lib
 }
