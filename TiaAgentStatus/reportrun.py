@@ -328,6 +328,12 @@ def head(repo):
     return git(repo, 'rev-parse', '-q', '--verify', 'HEAD', check=False).stdout.strip() or None
 
 
+def has_commit(repo):
+    """The repo has a commit of its own, as the bridge's connect tells it (Test-GitHasCommit in REPO_SCRIPT): a .git
+    there, and HEAD. Else connect makes the first commit, of every file there."""
+    return os.path.exists(os.path.join(repo, '.git')) and head(repo) is not None
+
+
 def at_head(repo, rel):
     """The file's bytes as the last commit has them, None when it has no such file or there is no commit."""
     r = subprocess.run(['git', '-C', repo, 'cat-file', 'blob', f'HEAD:{rel}'], capture_output=True, env=git_env(),
@@ -538,7 +544,8 @@ class Job:
     name = CLIENT           # the record's job; the bridge's client mode is the report run's, else vc-ui
     caller = None           # who runs a job, in its record (caller_of); the report run's record has none
     clean = True            # refuses a repo with files not committed, stops at files changed, made or removed since,
-                            # and puts the repo back after a failed export or commit
+                            # and puts the repo back after a failed export or commit; False: refuses a repo without a
+                            # commit (has_commit), which connect would commit whole
     title = 'TIA dashboard'     # the commit's subject starts so
     again = 'press again'       # what the user does once a refusal's cause is gone
     no_project = 'The button works on a project an agent has connected to.'
@@ -615,6 +622,9 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
             raise Stop('refused', why)
         if bridge_on(root, repo, None, procs, None):
             raise Stop('refused', BRIDGE_ON_IT)
+        if not job.clean and not has_commit(repo):
+            raise Stop('refused', 'Not run: the repo has no commit yet, and connecting to TIA would make its first, of every '
+                                  f'file there. Make a first commit yourself, then {job.again}.')
         dirty = uncommitted(repo)
         if dirty and job.clean:
             raise Stop('refused', f"Not run: the repo has files not committed: {named(dirty)}. "

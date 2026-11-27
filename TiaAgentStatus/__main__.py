@@ -30,8 +30,8 @@ vc-job      a job on the project of repo R, for a program that starts it (vcjob.
 --root      the projects root (default: projectsRoot of TiaBridge\\settings.json, in any case of the name, else
             %USERPROFILE%\\TIA-Projects). The settings are read as strict JSON: the bridge takes more (single quotes,
             names without quotes), and a file only it can read stops a command that has no --root, with the file named.
-            Such a file stops a report run with --root too: its bridge takes the other settings from it. A
-            projectsRoot that is no text, or an empty one, stops a command that has no --root as well. With no
+            Such a file stops a report run or a job on TIA with --root too: its bridge takes the other settings from
+            it. A projectsRoot that is no text, or an empty one, stops a command that has no --root as well. With no
             file, every command goes by the bridge's defaults. vc-job change-report has no --root and reads no
             settings: it reads git alone.
 """
@@ -62,8 +62,7 @@ def positive_seconds(text):
 
 
 VC_JOBS = {      # what each job does, as vc-job --help lists them
-    'full-export': 'full_export into the working tree, which may hold files not committed; commits nothing but '
-                   "connect's first commit in a repo without one",
+    'full-export': "the bridge's full_export into the working tree, which may hold files not committed; commits nothing",
     'snapshot-report': "the report run's export, commit and change report, in a repo with every file committed",
     'selective-export': 'export of objects of one kind by name, of one device or library, into the working tree',
     'archive': 'an archive of the project (.zap20) in archives\\ of the repo',

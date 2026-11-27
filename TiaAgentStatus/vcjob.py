@@ -14,9 +14,9 @@ who runs the job (caller: the word --caller gives, the client name of its bridge
 given) and the dashboard's last report run of the repo. The dashboard tells a job from its own run by the record's job
 and the bridge's client, and names who runs it by the caller's word.
 
-full-export       full_export into the working tree, which may hold files not committed: nothing is committed but the
-                  first commit, which connect makes in a repo without one, and nothing put back but what connect writes
-                  of its own; outcome warnings when objects did not export or files were kept.
+full-export       full_export into the working tree, which may hold files not committed: nothing is committed, and
+                  nothing put back but what connect writes of its own; outcome warnings when objects did not export or
+                  files were kept.
 snapshot-report   the report run's export, commit and change report, in a repo with every file committed, put back when
                   the export does not hold the whole project.
 selective-export  export of objects of one kind by name, of one device or library, into the working tree.
@@ -48,9 +48,9 @@ EXIT = {'done': 0, 'same': 0, 'warnings': 2}     # any other outcome: 1
 
 
 class VcJob(rr.Job):
-    """A job that works in the working tree: it may hold files not committed; nothing is committed but the first commit,
-    which connect makes in a repo without one, and nothing put back but what connect writes of its own
-    (reportrun.Connect)."""
+    """A job that works in the working tree: it may hold files not committed; nothing is committed, and nothing put back
+    but what connect writes of its own (reportrun.Connect). It refuses a repo without a commit, where connect would make
+    the first, of every file there."""
     caller = rr.CALLER
     clean = False
     again = 'run the job again'

@@ -168,25 +168,40 @@ class Jobs(unittest.TestCase):
                 self.assertEqual(self.head(), before)
                 self.assertEqual(rr.uncommitted(self.repo), sorted({'.gitignore', named}))     # connect's line kept too
 
-    def test_a_job_in_a_repo_without_a_commit_keeps_the_docs_connect_commits_there(self):
-        """In a repo with .git and no commit, connect commits every file there, the docs it writes with them."""
-        repo = os.path.join(tempdir(self), 'zzLine')
-        os.makedirs(repo)
-        git(repo, 'init', '-q')
-        with open(os.path.join(repo, 'tiabridge.json'), 'w') as f:
-            json.dump({'projectPath': PROJECT}, f)
-        put(repo, 'docs/notes.md', 'mine')
-        def connect():      # Initialize-ProjectRepo with no commit yet
-            for doc in rr.DOCS:
-                put(repo, doc, stub(doc))
-            git(repo, 'add', '-A')
-            git(repo, 'commit', '-q', '-m', 'TiaBridge: repo for TIA project zzLine')
-            return {'ok': True}
-        self.repo = repo
-        r = self.run_job(vcjob.FullExport(), connect=connect, export=lambda: {'ok': True})
-        self.assertEqual(r['outcome'], 'done', r['text'])
-        self.assertEqual(rr.uncommitted(repo), [])
-        self.assertEqual(sorted(os.listdir(os.path.join(repo, 'docs'))), ['index.md', 'log.md', 'notes.md', 'project.md'])
+    def test_a_job_that_allows_files_not_committed_refuses_a_repo_without_a_commit(self):
+        """There connect would make the first commit, of every file there (Initialize-ProjectRepo): with .git and no
+        commit, which a connect that stopped before its first commit leaves, and with no .git, in a folder inside
+        another repo too. A job commits nothing: it is refused before its bridge starts, and the repo stays as it was."""
+        for git_dir in ('no commit', 'no .git'):
+            outer = os.path.join(tempdir(self), 'outer')
+            os.makedirs(outer)
+            git(outer, 'init', '-q')
+            repo = os.path.join(outer, 'zzLine')
+            os.makedirs(repo)
+            if git_dir == 'no commit':
+                git(repo, 'init', '-q')
+            with open(os.path.join(repo, 'tiabridge.json'), 'w') as f:
+                json.dump({'projectPath': PROJECT}, f)
+            put(repo, 'docs/notes.md', 'mine')
+            self.repo = repo
+            for job in (vcjob.FullExport(), vcjob.SelectiveExport('block', ['Pump']), vcjob.Archive()):
+                with self.subTest(repo=git_dir, job=job.name):
+                    self.bridge = None
+                    r = self.run_job(job)
+                    self.assertEqual(r['outcome'], 'refused')
+                    self.assertEqual(r['text'], 'Not run: the repo has no commit yet, and connecting to TIA would make its '
+                                                'first, of every file there. Make a first commit yourself, then run the job again.')
+                    self.assertEqual(self.bridge, None)
+                    self.assertEqual(sorted(os.listdir(repo)), (['.git'] if git_dir == 'no commit' else []) + ['docs', 'tiabridge.json'])
+                    self.assertEqual(os.listdir(os.path.join(repo, 'docs')), ['notes.md'])
+                    with open(os.path.join(repo, 'docs', 'notes.md')) as f:
+                        self.assertEqual(f.read(), 'mine')
+                    self.assertEqual(rr.git(repo, 'rev-parse', '-q', '--verify', 'HEAD', check=False).stdout, '')
+            with self.subTest(repo=git_dir, job='snapshot-report'):     # it refuses the files not committed, before it too
+                self.bridge = None
+                r = self.run_job(vcjob.Snapshot())
+                self.assertTrue(r['text'].startswith('Not run: the repo has files not committed: '), r['text'])
+                self.assertEqual(self.bridge, None)
 
     def test_a_job_that_fails_at_connect_puts_back_what_connect_writes_of_its_own_and_keeps_the_rest(self):
         put(self.repo, 'docs/notes.md', 'mine')
@@ -776,6 +791,20 @@ class CommandLine(unittest.TestCase):
             for action in p._actions:
                 with self.subTest(job=name, option=action.dest):
                     self.assertTrue(action.help, action.option_strings)
+
+    def test_each_job_s_help_starts_with_a_word_as_a_sentence_has_it(self):
+        """vc-job <job> --help begins with what the job does: a tool's name, such as full_export, is no first word,
+        whose capital would make a word that names nothing."""
+        from TiaAgentStatus import __main__ as cli
+        first = {}
+        for name in cli.VC_JOBS:
+            out = io.StringIO()
+            with mock.patch.object(sys, 'stdout', out), self.assertRaises(SystemExit):
+                cli.main(['vc-job', name, '--help'])
+            first[name] = out.getvalue().split('\n\n')[1].split()[:2]
+        self.assertEqual(first, {'full-export': ['The', "bridge's"], 'snapshot-report': ['The', "report"],
+                                 'selective-export': ['Export', 'of'], 'archive': ['An', 'archive'],
+                                 'change-report': ['The', 'change']})
 
 
 class TheResult(unittest.TestCase):
