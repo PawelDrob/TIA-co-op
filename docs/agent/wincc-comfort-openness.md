@@ -3,7 +3,7 @@ type: Guide
 title: WinCC Comfort screen generation with TIA Portal Openness
 description: How to generate WinCC Comfort screens, pop-ups, tag tables and text lists as SimaticML and import them through TIA Portal Openness V20.
 tags: [tia-portal, hmi, wincc-comfort, openness, simatic-ml, agents]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-22T03:37:18-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
 sources:
   - id: export
     resource: V20 Update 7 Openness exports of project B (2026-10-01), minimal and full
@@ -174,7 +174,7 @@ those folders (section 2).
    objects (7.1) are listed once in `hmi\handbuilt.json` (screen, kind,
    rectangle). Each finding names its rule.
 4. **Import** with TiaBridge `import`, after the user's yes to their preview
-   (the stop: skill `tia-change`, `hmi.md`): tag tables, text lists and templates
+   (the stop: [Changing HMI screens](workflow/hmi.md)): tag tables, text lists and templates
    first, then pop-ups and screens. Screens, pop-ups and templates come from
    `hmi\[<device>\]generated\<kind>\`, tag tables from `generated\tags\`.
    An existing screen or pop-up is replaced where it is, an existing template only with `override: true`, an existing
@@ -894,7 +894,7 @@ refuses on its errors. The rest stays manual.
    (`library\faceplates`, TiaBridge `export` kind `faceplate_type`): export it again before a run that uses a new
    version; without it every faceplate link is unknown.
 6. Looked at in the HMI preview (a tag table or text list in the change report) and compared with the design; findings and warnings
-   read; the user's yes to the preview (skill `tia-change`, `hmi.md`, step 3).
+   read; the user's yes to the preview ([Changing HMI screens](workflow/hmi.md), step 3).
 7. New screens in the folder their generated path names, `zzStaging` only when the user asked for it or for a
    faceplate's staging screen.
 8. No `Override` of a screen, slide-in or global screen with controls the export cannot carry (7.1): validator,

@@ -4,7 +4,7 @@ title: Decisions
 description: The decisions that shape the tools as they stand, one short entry each, with the reason.
 tags: [dev, decisions]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T23:19:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
 ---
 
 # Decisions
@@ -34,7 +34,7 @@ What holds today, and why. A decision with a long argument also has an [ADR](../
 - **`.s7dcl` is the supported block format, SimaticML the experimental one.** OBs and know-how protected blocks exist only as SimaticML: the `.s7dcl` of an OB loses its event class.
 - **A block, DB or UDT has one format in the repo.** A successful export removes the other format's files, so the next commit carries the removal and no stale file stays beside the new one.
 - **Library releases wait for a person, type by type.** A change to one type reaches every type containing it, so each is reviewed against its released version and approved on its own.
-- **The rules ship with the clone, and a session normally starts there.** One tracked skill, `tia-change`, holds the order of a change. A session elsewhere still works, as the MCP instructions carry absolute paths.
+- **The rules ship with the clone, and a session normally starts there.** One tracked guide, `docs\agent\workflow\tia-change.md`, holds the order of a change, for any agent; the skill `tia-change` points there. A session elsewhere still works, as the MCP instructions carry absolute paths.
 - **The bridge is registered per user** ([ADR 0002](../adr/0002-bridge-registered-per-user.md)), **the skills plugin comes from the official marketplace** ([ADR 0003](../adr/0003-skills-plugin-from-the-official-marketplace.md)) and **the skills' config lives in `docs\agents\`** ([ADR 0001](../adr/0001-skills-config-beside-the-guides.md)).
 
 ## Change reports
@@ -53,7 +53,7 @@ What holds today, and why. A decision with a long argument also has an [ADR](../
 - **One validator for the generator, the preview and the import.** What the preview shows as an error, the bridge refuses.
 - **An error is what TIA refuses, crashes on or silently loses.** A warning is what TIA accepts and probably looks wrong.
 - **The preview draws the documents that will be imported.** There is no second model, and the report draws with the same code.
-- **Every HMI import waits for the person's yes to its preview, and the bridge does not check it.** The yes is said in the conversation, which the bridge never sees. A flag on `import` would be set on every HMI call, so it would become a habit that tells nothing, unlike the guards for rare acts. A running preview server shows only that a page exists, not that the person looked at it. The stop is in `.claude\skills\tia-change\hmi.md`, and the text of the `import` tool points there.
+- **Every HMI import waits for the person's yes to its preview, and the bridge does not check it.** The yes is said in the conversation, which the bridge never sees. A flag on `import` would be set on every HMI call, so it would become a habit that tells nothing, unlike the guards for rare acts. A running preview server shows only that a page exists, not that the person looked at it. The stop is in `docs\agent\workflow\hmi.md`, and the text of the `import` tool points there.
 
 ## The other tools
 

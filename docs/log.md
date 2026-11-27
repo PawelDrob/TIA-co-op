@@ -1,5 +1,12 @@
 # Log
 
+## 2026-11-27
+* **Move**: [Changing a TIA project through TiaBridge](agent/workflow/tia-change.md): the order of a change, from the skill `tia-change` (`.claude\skills\tia-change\SKILL.md`), for any agent; the skill now points here, and the bridge's MCP instructions name this file.
+* **Move**: [Changing a PLC block, data type or DB](agent/workflow/plc.md): from `.claude\skills\tia-change\plc.md`.
+* **Move**: [Changing HMI screens, tag tables and text lists](agent/workflow/hmi.md): from `.claude\skills\tia-change\hmi.md`.
+* **Move**: [Changing library types](agent/workflow/library.md): from `.claude\skills\tia-change\library.md`.
+* **Move**: [Changing project texts and settings](agent/workflow/settings.md): from `.claude\skills\tia-change\settings.md`.
+
 ## 2026-11-22
 * **Creation**: [ADR 0005](adr/0005-vs-code-extension-for-tia-vc-and-status.md): simplify TIA-co-op around two provider-agnostic engines (`TiaBridge` and `TiaChangeReports`) and one UI (`TiaVsCode`, superseding the browser TIA dashboard and Windows Block Viewer), and decouple the maintainer's personal dev workflow from the public repository.
 

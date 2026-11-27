@@ -2,7 +2,7 @@
 
 Guides for PLC (S7DCL) and WinCC Comfort work in TIA Portal V20, the TiaBridge MCP server (`TiaBridge\`) and the tools around it.
 
-This file is for changing this repo. To change a TIA project, follow skill `tia-change`; the bridge's instructions and tool texts carry its rules.
+This file is for changing this repo. To change a TIA project, follow [docs\agent\workflow\tia-change.md](docs/agent/workflow/tia-change.md); the bridge's instructions and tool texts carry its rules.
 
 ## First setup
 

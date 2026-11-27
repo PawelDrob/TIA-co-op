@@ -4,7 +4,7 @@ title: TiaBridge internals
 description: How the MCP server is built, its files and tools, the rules it enforces (archive gate, save rules, guards), its error contract and the project repo it writes.
 tags: [dev, tia-bridge, openness]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T15:26:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
 ---
 
 # TiaBridge internals
@@ -220,4 +220,4 @@ One per project, under `projectsRoot`, made by `connect`:
 
 ## The reviewed change
 
-A change to one library type reaches every type containing it. `library_edit_type` starts a change for a type with dependents and writes its report to `library\changes\` (`.json` and `.md`), a tree of dependents by level. `library_update_usages` also puts in work the library blocks TIA leaves out. `library_review` compares each type with its released version, into the verdicts `unchanged`, `reference-only`, `flagged` or `not-compared`. Approvals are the ticks in the report (`library_approve`, or by hand), and `library_release_chain` releases only what is approved and not waiting for a contained type. The steps an agent takes are in `.claude\skills\tia-change\library.md`.
+A change to one library type reaches every type containing it. `library_edit_type` starts a change for a type with dependents and writes its report to `library\changes\` (`.json` and `.md`), a tree of dependents by level. `library_update_usages` also puts in work the library blocks TIA leaves out. `library_review` compares each type with its released version, into the verdicts `unchanged`, `reference-only`, `flagged` or `not-compared`. Approvals are the ticks in the report (`library_approve`, or by hand), and `library_release_chain` releases only what is approved and not waiting for a contained type. The steps an agent takes are in [Changing library types](../../agent/workflow/library.md).

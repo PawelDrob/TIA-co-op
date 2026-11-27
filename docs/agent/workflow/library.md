@@ -1,6 +1,14 @@
+---
+type: How-To
+title: "Changing library types"
+description: "The middle steps of a new library type and of a reviewed change of one through TiaBridge, with the user's approval per level before a release."
+tags: [tia-portal, tia-bridge, agents, workflow]
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:25:09-05:00 }
+---
+
 # Library types
 
-The guide: openness-libraries.md, section 3; on a PLC with a safety program or for an F-block type, openness-plc-blocks.md; for the documents, s7dcl-format.md and the parts it names; for a library type after an export and a changed type inside another, s7dcl-import.md, section 10.
+The guide: [openness-libraries.md](../openness-libraries.md), section 3; on a PLC with a safety program or for an F-block type, [openness-plc-blocks.md](../openness-plc-blocks.md); for the documents, [s7dcl-format.md](../s7dcl-format.md) and the parts it names; for a library type after an export and a changed type inside another, [s7dcl-import.md](../s7dcl-import.md), section 10.
 
 You create and edit types. A release waits for the user's approval, asked per level.
 

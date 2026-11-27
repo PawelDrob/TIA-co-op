@@ -18,8 +18,8 @@ Every tool is experimental: it works, and it may still change.
 | [TiaArchiveCompare](TiaArchiveCompare/README.md) | A window that compares two archives, projects or commits of a git repo and opens the report. |
 | [TiaAgentStatus](TiaAgentStatus/README.md) | Shows what agents do to your TIA projects: dashboard, status line, and a watcher for [herdr](https://herdr.dev), a terminal workspace for agents. |
 
-One clone holds them all, as they call each other. The rules and the standard workflow for agents come with it: the skill
-`tia-change` and the guides in `docs\agent\`.
+One clone holds them all, as they call each other. The rules and the standard workflow for agents come with it: the guides
+in `docs\agent\`, which any agent reads.
 
 TIA Archive Compare also comes as a download on each GitHub release, to use without a clone:
 [How to use](TiaArchiveCompare/README.md#from-the-download).

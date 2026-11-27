@@ -4,7 +4,7 @@ Run it from TiaHmiGenerator\\:
     python -X utf8 -m Tests.console_check
 
 It makes a fixture repo with a changed screen, makes a desktop of its own, and runs there what an agent runs
-(.claude/skills/tia-change/hmi.md): the venv's python.exe -m hmipreview serve <repo> --detach, with a console and no
+(docs/agent/workflow/hmi.md): the venv's python.exe -m hmipreview serve <repo> --detach, with a console and no
 window, as in an agent's shell. The server it leaves behind has no console, so each console program it runs would get a
 window of its own. The check then asks for the diff against the last commit and the project tree with the diff on,
 changes the screen and asks for both again (a reload), and asks for the findings. All the while it looks for console

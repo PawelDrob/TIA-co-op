@@ -22,3 +22,7 @@
 # Rationales
 
 * [WinCC Comfort: history of the first runs](wincc-comfort-history.md) - The first WinCC Comfort generation and import runs on project B, 2026-10-01 to 2026-10-06, in order, with what each changed.
+
+# Folders
+
+* [Workflow](workflow/index.md)

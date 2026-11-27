@@ -1041,10 +1041,11 @@ function Register-ObjectTools {
         'Import files from the project repo into TIA under ExclusiveAccess (one undoable transaction where TIA allows it). .s7dcl via ImportFromDocuments (give the .s7dcl or .s7res path; the pair goes together), .xml via Import. ' +
         'library_type: the documents in the folder of the given file into the version in work; the file names the type in its file-safe form (Ns:Block in Ns_Block.s7dcl). Every other kind: the name the document declares is the object, whatever the file is called. ' +
         'An existing object is replaced where it is; a new one goes to target_folder, else the TIA folder its repo path mirrors. override defaults to true, except hmi_template, hmi_screen_global and hmi_tag_table. ' +
-        'What the bridge refuses, before TIA sees it or after, its refusal says, with why and what to do; what TIA does with each kind is in the guides the skill tia-change names. ' +
+        "What the bridge refuses, before TIA sees it or after, its refusal says, with why and what to do; what TIA does with each kind is in the guides $(Get-GuidePath 'workflow\tia-change.md') names. " +
         'A call is all or nothing: one refused or failed file and nothing of the call is imported, except that a failure of project_texts or alarm_classes, which run without a transaction, leaves the files before it ' +
         '(the result says which file and why); put blocks that depend on each other in one call. Compile afterwards. ' +
-        'Import HMI documents only after the user''s yes to their preview. Skill tia-change, hmi.md, holds that stop and the order of HMI imports. Never re-import a screen that holds an alarm view or diagnostics view ' +
+        'Import HMI documents only after the user''s yes to their preview. ' + "$(Get-GuidePath 'workflow\hmi.md') holds that stop and the order of HMI imports. " +
+        'Never re-import a screen that holds an alarm view or diagnostics view ' +
         '(the export drops them), nor global elements that hold an alarm window or alarm indicator, nor a slide-in that holds a control the export leaves out (taken to drop them too, not tried). ' +
         'Before importing global elements or a slide-in, ask the user whether it holds any, and list it in hmi\[<device>\]handbuilt.json if so. hmi_screen_global goes in only with override true, which only the user''s yes to this import allows. ' +
         'project_texts and alarm_classes go in only with no_undo true, which only the user''s yes allows, once told what has no undo and that the way back is the archive this session made, which holds the project as it was when made. ' +

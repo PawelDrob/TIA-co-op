@@ -4,7 +4,7 @@ title: Developer overview
 description: What this repository is for, how its five tools and their helpers fit together, and where to read on when you change them.
 tags: [dev, overview]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T19:32:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
 ---
 
 # Developer overview
@@ -20,8 +20,8 @@ Two things make that work. The agent reaches TIA through an MCP server over Siem
 ## How the tools fit together
 
 ```
-Agent (Claude Code)
-  |  skill tia-change, guides in docs\agent\
+Agent (any MCP client)
+  |  guides in docs\agent\ (the order of a change: workflow\)
   |  MCP over stdio
   v
 TiaBridge ---------- Openness ----------> TIA Portal V20
@@ -55,7 +55,7 @@ One clone holds them all ([why](decisions.md#scope)). Every Python tool runs on 
 ## Around the tools
 
 - **`docs\agent\`** holds the file formats and Openness facts. An agent reads them while it works, and the bridge's MCP instructions name them by absolute path.
-- **`.claude\skills\tia-change\`** holds the order of a change. The other skills there hold how this repo is changed.
+- **`docs\agent\workflow\`** holds the order of a change, for any agent; the skill `tia-change` in `.claude\skills\` only points there. The other skills there hold how this repo is changed.
 - **`tools\`** holds first setup, the checks the commit hook runs, and the session and dashboard tools.
 - **Project repos** live outside this repo, by default under `%USERPROFILE%\TIA-Projects`. [The bridge's page](tools/tia-bridge.md#the-project-repo) has their layout.
 

@@ -14,21 +14,21 @@ Describe 'Get-BridgeInstructions' {
             (Get-BridgeInstructions $long).Length | Should BeLessThan 4096
         }
 
-        It "holds the rules and the skill's name in its first 512 characters at a root of $($long.Length)" {
+        It "holds the rules and the name of the guide to a change in its first 512 characters at a root of $($long.Length)" {
             $head = (Get-BridgeInstructions $long).Substring(0, 512)
             $head | Should Match 'The user owns downloads and online work'
             $head | Should Match "Only the user's own words allow what lifts a guard"
             $head | Should Match 'closing a project'
             $head | Should Match 'approving the release of a library type'
             $head | Should Match 'Start with connect'
-            $head | Should Match 'follow skill tia-change'
+            $head | Should Match 'To change a project, follow the guide tia-change\.md: '
         }
     }
 
     It 'leaves no placeholder and writes the root in every path' {
         $text = Get-BridgeInstructions 'D:\clone'
         $text | Should Not Match '\{root\}'
-        $text | Should Match ([regex]::Escape('D:\clone\.claude\skills\tia-change\SKILL.md'))
+        $text | Should Match ([regex]::Escape('D:\clone\docs\agent\workflow\tia-change.md'))
         $text | Should Match ([regex]::Escape('D:\clone\.claude\skills\tia-dashboard\SKILL.md'))
         $text | Should Match ([regex]::Escape('D:\clone\.venv\Scripts\python.exe'))
     }

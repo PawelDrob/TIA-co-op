@@ -4,7 +4,7 @@ title: Conventions
 description: The documentation convention of this repo, where a fact goes and how a document stays true, with pointers for code and names.
 tags: [dev, conventions]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-05T13:52:28-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
 ---
 
 # Conventions
@@ -16,7 +16,7 @@ generated: { by: claude-code/claude-opus-5-5, at: 2026-11-05T13:52:28-05:00 }
 | Reader | Home |
 |---|---|
 | Someone using a tool | The tool's `README.md`, longer how-tos in [`docs\user\`](../user/index.md) |
-| An agent working on a TIA project | [`docs\agent\`](../agent/index.md), `.claude\skills\tia-change\`, the bridge's tool descriptions |
+| An agent working on a TIA project | [`docs\agent\`](../agent/index.md), with the order of a change in `docs\agent\workflow\`, the bridge's tool descriptions |
 | Someone changing a tool | `docs\dev\`, this folder |
 | Someone sending a change | `CONTRIBUTING.md`, for commands and how a change gets in |
 | An agent changing this repo | `AGENTS.md`, the other skills |

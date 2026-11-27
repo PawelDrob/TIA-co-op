@@ -1,6 +1,14 @@
+---
+type: How-To
+title: "Changing project texts and settings"
+description: "The middle steps of a change of project texts, alarm classes, system diagnostics settings and ProDiag supervisions through TiaBridge, with the user's yes before an import with no undo."
+tags: [tia-portal, tia-bridge, agents, workflow]
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:25:09-05:00 }
+---
+
 # Project texts and settings
 
-Kinds `project_texts`, `alarm_classes`, `diagnostics_settings` and `supervisions`: the files `full_export` writes in `project\texts`, `project\alarmclasses`, `project\diagnostics` and `plc\[<device>\]supervisions`, each imported over the project's own (the PLC's for supervisions). What TIA does with them: openness-settings.md, section 1, "Settings parts through import". Supervision settings and PLC alarm texts are not imported: change them in TIA.
+Kinds `project_texts`, `alarm_classes`, `diagnostics_settings` and `supervisions`: the files `full_export` writes in `project\texts`, `project\alarmclasses`, `project\diagnostics` and `plc\[<device>\]supervisions`, each imported over the project's own (the PLC's for supervisions). What TIA does with them: [openness-settings.md](../openness-settings.md), section 1, "Settings parts through import". Supervision settings and PLC alarm texts are not imported: change them in TIA.
 
 ## The middle
 

@@ -111,7 +111,7 @@ The MCP server `tia`: an agent changes an offline TIA Portal V20 project through
 
    > Show me what changed in the last commit of Line1.
 
-At the first connect, TIA asks whether to allow access: answer **Yes**. The agent follows the skill `tia-change`. It ends
+At the first connect, TIA asks whether to allow access: answer **Yes**. The agent follows [the guide to a change](../docs/agent/workflow/tia-change.md). It ends
 with a commit in the project repo, a change report and what is left for you, such as the download.
 
 If TIA does not respond for more than a minute, look for an open message box in it. With none, another program attached to
