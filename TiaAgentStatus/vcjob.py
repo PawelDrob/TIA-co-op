@@ -1,6 +1,7 @@
-"""A job on a project: the version-control calls of TiaBridge, made without an agent. Its caller, a program, starts it
-as a process of its own, which outlives the caller, names itself with --caller, and reads the job's record and, while it
-runs, its JSON lines on stdout (--jsonl). The VS Code extension (TiaVsCode;
+"""A job on a project: the version-control calls of TiaBridge, or a change report from git alone, made without an
+agent. Its caller, a program, starts it as a process of its own, which outlives the caller, and reads, while it runs,
+its JSON lines on stdout (--jsonl); a job that attaches to TIA, all but change-report, also takes the caller's name
+(--caller) and keeps a record the caller can read. The VS Code extension (TiaVsCode;
 docs\\adr\\0005-vs-code-extension-for-tia-vc-and-status.md) is one caller.
 
 The jobs that attach to TIA run on the core of the dashboard's report run (reportrun.py): its hold and its record in

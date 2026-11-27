@@ -11,10 +11,10 @@ record's process runs and the record has not ended (TiaBridge\\Tools\\Session.ps
 Nothing is committed when the export did not hold the whole project: the repo goes back to its last commit, the logs of the
 run's calls kept, so a change no export reached is never in a report as no change.
 
-The jobs (vcjob.py) run on the same core: a Job says what a run does once connected. They share the hold, the record
-and its folder, so a report run and a job keep off each other as they keep off an agent's bridge. A job's record keeps
-who runs it as caller, the word its caller gives, and the last report run's as reportRun, and its bridge has a log of its
-own: the dashboard still shows how its last run ended.
+The jobs of vcjob.py that attach to TIA, all but change-report, run on the same core: a Job says what a run does once
+connected. They share the hold, the record and its folder, so a report run and a job keep off each other as they keep
+off an agent's bridge. A job's record keeps who runs it as caller, the word its caller gives, and the last report run's
+as reportRun, and its bridge has a log of its own: the dashboard still shows how its last run ended.
 """
 import datetime
 import functools

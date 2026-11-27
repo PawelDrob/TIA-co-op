@@ -181,12 +181,12 @@ function Invoke-ConnectTool($a) {
 }
 
 # Why an agent's bridge may not attach to TIA process Tia for the repo at Repo, or $null: a report run of the TIA dashboard
-# (TiaAgentStatus\reportrun.py) or a version-control job (TiaAgentStatus\vcjob.py) is on that TIA or that repo, as its
-# record in <projectsRoot>\_bridge\report-runs\ says, the record not ended, and its process alive (not started after the
-# record: a pid taken again) or its bridge alive (started after it: a run killed leaves its bridge in the call it is in).
-# As TiaAgentStatus\reportrun.py is_running reads it. A record that cannot be read says nothing; one without job, or with
-# job report-run, is the dashboard's. A job's names who runs it as its caller gave it (caller), else vc-job, as
-# reportrun.caller_of reads it.
+# (TiaAgentStatus\reportrun.py) or a version-control job on TIA (TiaAgentStatus\vcjob.py: all but change-report,
+# which keeps no record) is on that TIA or that repo, as its record in <projectsRoot>\_bridge\report-runs\ says, the
+# record not ended, and its process alive (not started after the record: a pid taken again) or its bridge alive
+# (started after it: a run killed leaves its bridge in the call it is in). As TiaAgentStatus\reportrun.py is_running
+# reads it. A record that cannot be read says nothing; one without job, or with job report-run, is the dashboard's. A
+# job's names who runs it as its caller gave it (caller), else vc-job, as reportrun.caller_of reads it.
 function Get-ProgramRunRefusal([string]$ProjectsRoot, [int]$Tia, [string]$Repo) {
     $want = $(if ($Repo) { [System.IO.Path]::GetFullPath($Repo).TrimEnd('\') } else { '' })
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $ProjectsRoot '_bridge\report-runs') -Filter '*.json' -ErrorAction SilentlyContinue)) {
@@ -222,10 +222,10 @@ function Get-TiaAttachedPrograms([int]$ProcessId) {
 }
 
 # Why connect may not attach to the selected TIA for the repo folder RepoName, or $null: two programs on one TIA have
-# hung it (docs\agent\openness-failures.md). A report run of the TIA dashboard or a version-control job refuses a
-# TIA another program is attached to; an agent's bridge refuses the TIA and the repo of either. Each first says which TIA
-# it is about to attach to (the bridge in its state file, the run or job in its record), then looks for the other: two
-# at once both refuse.
+# hung it (docs\agent\openness-failures.md). A report run of the TIA dashboard or a version-control job on TIA refuses
+# a TIA another program is attached to; an agent's bridge refuses the TIA and the repo of either. Each first says which
+# TIA it is about to attach to (the bridge in its state file, the run or job in its record), then looks for the other:
+# two at once both refuse.
 function Get-OtherAttachRefusal($Selected, [string]$RepoName) {
     if (Test-BridgeJobClient) {
         $others = @(Get-TiaAttachedPrograms $Selected.processId)
@@ -445,7 +445,7 @@ function Register-SessionTools {
     Register-McpTool -Name 'connect' -Handler { param($a) Invoke-ConnectTool $a } -Description (
         'Bind to a project open in TIA (project_open opens one when the user named it). Without project: the only open project, else the list. Creates or reuses the ' +
         'project repo, archives the project once per session (writes are refused until that archive exists), names each device with its online state (online: changes are refused until the user goes offline in TIA), and returns docs\project.md (the project notes): read it first, and standards when the repo''s standards\ holds files. ' +
-        'A switch to a project in a second TIA process is warned of (secondTia). Refused while the TIA dashboard makes a change report, or a version-control job runs, on that TIA or repo: tell the user. ' +
+        'A switch to a project in a second TIA process is warned of (secondTia). Refused while the TIA dashboard makes a change report on that TIA or repo, or a version-control job on TIA runs there: tell the user. ' +
         'recordUnreadable: writes and save are refused; it says why and what ends it. ' +
         'Calling it with another project switches the active project. A project is its .ap20 path: ' +
         'a project at a new path has its own session and archive. When the repo records another path, ' +

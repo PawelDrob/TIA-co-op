@@ -32,7 +32,8 @@ vc-job      a job on the project of repo R, for a program that starts it (vcjob.
             names without quotes), and a file only it can read stops a command that has no --root, with the file named.
             Such a file stops a report run with --root too: its bridge takes the other settings from it. A
             projectsRoot that is no text, or an empty one, stops a command that has no --root as well. With no
-            file, every command goes by the bridge's defaults.
+            file, every command goes by the bridge's defaults. vc-job change-report has no --root and reads no
+            settings: it reads git alone.
 """
 import argparse
 import math
