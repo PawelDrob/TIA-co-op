@@ -116,6 +116,57 @@ export function fakeSpawn(onRequest?: (w: FakeWorker, r: Request) => void) {
     return { spawn, workers, nextWorker };
 }
 
+// A run of the change report (vscode_theme) as themeBlock sees one: it ends when the test says, with what it writes
+export class FakeRun extends EventEmitter {
+    readonly stdin = new PassThrough();
+    readonly stdout = new PassThrough();
+    readonly stderr = new PassThrough();
+    exitCode: number | null = null;
+    signalCode: string | null = null;
+
+    finish(code: number | null, out = '', err = '', signal: string | null = null): void {
+        if (this.exitCode !== null || this.signalCode !== null) {
+            return;
+        }
+        this.exitCode = code;
+        this.signalCode = signal;
+        let open = 2;
+        const ended = () => {
+            if (--open === 0) {
+                this.emit('close', code, signal);
+            }
+        };
+        this.stdout.once('end', ended);
+        this.stderr.once('end', ended);
+        this.stdout.end(out);
+        this.stderr.end(err);
+    }
+
+    kill(): boolean {
+        this.finish(null, '', '', 'SIGTERM');
+        return true;
+    }
+
+    // Its close, and what the reader does on it
+    closed(): Promise<void> {
+        return new Promise((resolve) => this.once('close', () => setTimeout(resolve, 10)));
+    }
+}
+
+// spawn for themeBlock: each call a FakeRun, kept in order; next() the one the spawn after those so far makes
+export function fakeRuns() {
+    const runs: FakeRun[] = [];
+    const spawned: ((r: FakeRun) => void)[] = [];
+    const spawn = () => {
+        const r = new FakeRun();
+        runs.push(r);
+        spawned.shift()?.(r);
+        return r as unknown as ChildProcess;
+    };
+    const next = () => new Promise<FakeRun>((resolve) => spawned.push(resolve));
+    return { spawn, runs, next };
+}
+
 export function delay(ms: number): Promise<void> {
     return new Promise((r) => setTimeout(r, ms));
 }

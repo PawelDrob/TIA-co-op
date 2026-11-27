@@ -21,8 +21,11 @@
 //   userTheme(env)                            -> the change report's own theme file (TiaChangeReports\theme.py
 //                                                user_theme)
 //   themeBlock(python, clone, spec, env)      -> {css, warning}: the block vscode_theme writes for a spec, 'tia' or a
-//                                                file; ThemeError with the report's words for a theme it refuses,
-//                                                SetupError when python does not start (python.ts startPython)
+//                                                file; ThemeError with the report's words for a theme it refuses
+//                                                (refused: it ended with exit code 2, vscode_theme.main's), else
+//                                                for a run that ended otherwise (killed after THEME_TIMEOUT, another
+//                                                exit code, not started); SetupError when python is no program
+//                                                (python.ts startPython)
 //
 // What VS Code does is read from its workbench (colorThemeData.ts, colorThemeStore.ts, workbenchThemeService.ts,
 // color.ts; read in the bundle of VS Code 1.147).
@@ -61,6 +64,7 @@ export const PREFERRED_SETTINGS: readonly string[] = Object.values(PREFERRED);
 // The four forms of a colour VS Code and the report take, and 'default'; the report refuses a theme with any other
 const COLOUR = /^(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|default)$/;
 const THEME_TIMEOUT = 30_000;
+const REFUSED = 2;          // vscode_theme's exit code for a theme it refuses (TiaChangeReports\vscode_theme.py main)
 
 export interface ExtensionLike {
     extensionPath: string;
@@ -74,8 +78,10 @@ export interface InstalledTheme {
     uiTheme?: string;             // as contributes.themes gives it
 }
 
+// refused: the report refused the theme, which it refuses again until the theme or the choice changes; else the run
+// ended for a reason that may pass
 export class ThemeError extends Error {
-    constructor(message: string) {
+    constructor(message: string, readonly refused: boolean) {
         super(message);
         this.name = 'ThemeError';
     }
@@ -272,18 +278,24 @@ export function themeBlock(python: string, clone: string, spec: string, env: Nod
         let out = '', err = '';
         proc.stdout!.setEncoding('utf8').on('data', (c: string) => { out += c; });
         proc.stderr!.setEncoding('utf8').on('data', (c: string) => { err += c; });
-        const timer = setTimeout(() => proc.kill(), THEME_TIMEOUT);
+        let late = false;
+        const timer = setTimeout(() => {
+            late = true;
+            proc.kill();
+        }, THEME_TIMEOUT);
         proc.on('error', (e) => {
             clearTimeout(timer);
-            reject(new ThemeError(`The theme's colours could not be read: ${e.message}`));
+            reject(new ThemeError(`The theme's colours could not be read: ${e.message}`, false));
         });
         proc.on('close', (code, signal) => {
             clearTimeout(timer);
             if (code === 0) {
                 resolve({ css: out, warning: err.trim() });
+            } else if (late) {
+                reject(new ThemeError(`The theme's colours took more than ${THEME_TIMEOUT / 1000} s to read.`, false));
             } else {
                 reject(new ThemeError(err.trim()
-                    || `python -m TiaChangeReports.vscode_theme ${endedHow(code, signal)}`));
+                    || `python -m TiaChangeReports.vscode_theme ${endedHow(code, signal)}`, code === REFUSED));
             }
         });
         proc.stdin!.end();

@@ -49,6 +49,7 @@ export const stub = {
     commands: new Map<string, (...args: unknown[]) => unknown>(),
     executed: [] as unknown[][],
     outputShown: 0,
+    logged: [] as string[],                     // every line written to the output channel
     folders: undefined as { uri: { fsPath: string } }[] | undefined,
     // VS Code shows another theme: its setting, then the theme, as VS Code tells them
     setTheme(id: string, kind: number): void {
@@ -75,6 +76,7 @@ export const stub = {
         this.commands = new Map();
         this.executed = [];
         this.outputShown = 0;
+        this.logged = [];
         this.folders = undefined;
     },
 };
@@ -96,8 +98,12 @@ export const window = {
                 throw new Error('Channel has been closed');
             }
         };
+        const write = (text: string) => {
+            open();
+            stub.logged.push(text);
+        };
         return {
-            name, info: open, warn: open, error: open, dispose: () => { disposed = true; },
+            name, info: write, warn: write, error: write, dispose: () => { disposed = true; },
             show: () => {
                 open();
                 stub.outputShown++;

@@ -7,7 +7,8 @@
 //                                          WorkerTimeout, WorkerStopped
 //   viewObject, diffManifest, diffObject, commits, statusSnapshot -> request of that method, the language added
 //   start()      starts the worker now, not at the first request
-//   restart()    a new worker, the requests waiting sent to it again; after the client gave up, it tries again
+//   restart()    a new worker, the requests waiting sent to it again; after the client gave up, it tries again. The
+//                SetupError when none can start, as a request is refused with it
 //   cloneChanged() the clone asked for again: when it is another than the last worker's, the client starts afresh,
 //                the ends it counted being the old clone's: a new worker now when one runs or requests wait (in a
 //                backoff), else at the next request; after it gave up, it tries again
@@ -20,7 +21,9 @@
 // order they came, so a request's time runs only while it is the oldest one waiting: the time the worker spends on
 // it, not the time it waits behind others (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the
 // worker, busy with it, is ended and replaced at once by a new one that gets the others; every method only reads, so
-// asking again is safe. The worker's stderr goes to the log a line each. When the worker ends unasked, the request it
+// asking again is safe. The worker's stderr goes to the log a line each. A worker that cannot start (SetupError) is
+// logged at each try, of a request, of restart() or after a backoff, and refuses every request waiting with it; it
+// counts as no end, and the next request or restart() tries again. When the worker ends unasked, the request it
 // was answering is refused with WorkerStopped and what it said last on stderr, and a new worker starts after
 // BACKOFF[n] for the nth end in a row, the others sent to it; at the end after the last of BACKOFF, with no answer
 // between, the client gives up: every request is refused with WorkerGaveUp, saying so, until restart() or another
@@ -183,11 +186,12 @@ export class WorkerClient {
         }
     }
 
-    restart(): void {
-        if (!this.disposed) {
-            this.afresh();
-            this.replace();
+    restart(): SetupError | undefined {
+        if (this.disposed) {
+            return undefined;
         }
+        this.afresh();
+        return this.replace();
     }
 
     cloneChanged(): void {
@@ -223,14 +227,13 @@ export class WorkerClient {
         return this.opts.language?.() || 'en-US';
     }
 
-    // Start a worker when one is wanted, send what it has not been sent, and run the time of the oldest
-    private pump(): void {
+    // Start a worker when one is wanted, send what it has not been sent, and run the time of the oldest; the
+    // SetupError when none could start
+    private pump(): SetupError | undefined {
         if (!this.proc) {
-            if (!this.restartTimer) {
-                this.launch();
-            }
+            const failed = this.restartTimer ? undefined : this.launch();
             if (!this.proc) {
-                return;
+                return failed;
             }
         }
         const stdin = this.proc.stdin!;
@@ -241,17 +244,19 @@ export class WorkerClient {
             }
         }
         this.armOldest();
+        return undefined;
     }
 
-    private launch(): void {
+    // A worker on the clone as it is now; the SetupError when none can start, logged and given to every request
+    // waiting, none of which can be answered: no end to count, the next request or restart() tries again
+    private launch(): SetupError | undefined {
         let python: string;
         const clone = this.opts.clone();
         this.lastClone = clone;
         try {
             python = interpreter(clone);
         } catch (e) {
-            this.failAll(e as SetupError);
-            return;
+            return this.cannotStart(e as SetupError);
         }
         const args = ['-X', 'utf8', '-m', 'TiaVsCode.worker'];
         if (this.opts.cacheDir) {
@@ -261,8 +266,7 @@ export class WorkerClient {
         try {
             proc = startPython(this.spawn, python, clone!, args, this.opts.env ?? process.env);
         } catch (e) {
-            this.failAll(e as SetupError);          // no end to count: the next request tries again
-            return;
+            return this.cannotStart(e as SetupError);
         }
         this.proc = proc;
         this.stderrTail = [];
@@ -286,6 +290,13 @@ export class WorkerClient {
         proc.on('close', (code, signal) => end(endedHow(code, signal)));
         this.opts.log('info', `worker started (process ${proc.pid}): ${python} ${args.join(' ')}`);
         this.unsend();
+        return undefined;
+    }
+
+    private cannotStart(e: SetupError): SetupError {
+        this.opts.log('error', e.message);
+        this.failAll(e);
+        return e;
     }
 
     private onAnswer(line: string): void {
@@ -331,8 +342,8 @@ export class WorkerClient {
     }
 
     // A new worker in place of the one that runs, asked for: the requests waiting go to the new one. hung: the old
-    // one is ended at once, as it answers nothing more
-    private replace(hung = false): void {
+    // one is ended at once, as it answers nothing more. The SetupError when the new one cannot start
+    private replace(hung = false): SetupError | undefined {
         const old = this.proc;
         this.proc = undefined;
         this.unsend();
@@ -341,7 +352,7 @@ export class WorkerClient {
         } else {
             void this.stop(old);
         }
-        this.pump();
+        return this.pump();
     }
 
     private onEnd(proc: ChildProcess, how: string): void {

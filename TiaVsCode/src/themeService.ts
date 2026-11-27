@@ -1,32 +1,37 @@
 // ThemeService: the block of the theme chosen (tiaCoop.theme, theme.ts), kept up as VS Code's theme, the settings,
 // the extensions and the chosen theme file change.
 //
-//   css()        -> the block, '' for TIA's: read once, then kept; after a read that failed with a SetupError (no
-//                   clone, no .venv, or a python.exe that does not start), read again at the next css(), as no event
-//                   tells when first setup or uv sync mends it
+//   css()        -> the block, '' for TIA's: read once, then kept; after a read that failed for any reason but the
+//                   report's refusal of the theme (ThemeError.refused), read again at the next css(), as no event
+//                   tells when it is mended: a SetupError (no clone, no .venv, or a python.exe that does not start)
+//                   by first setup or uv sync, a run of the report killed after its time (a PC busy at VS Code's
+//                   start) or one that ended otherwise by itself
 //   latest       -> the block as last read ('' before)
 //   refresh()    reads it again soon (several changes at once read it once); onDidChange fires when it differs
 //
 // Each read has a number of its own (generation): only the read started last sets latest and readAgain, so that an
 // older read that ends after it does not write over it. A read of an event is the one css() gives from its start.
 //
-// A theme the report refuses is said in an error message, once for each message, and drawn in TIA's colours; what it
-// says of a theme it draws (pairs under their bound) goes to the log. No clone, a tiaCoop.clonePath that is no clone,
-// or a clone with no .venv or with a python.exe that does not start is only logged: every fragment needs the worker,
-// whose request fails with the same SetupError (python.ts interpreter and startPython), and extension.ts
-// showWorkerError says it, so that the user gets one message for it: for the clone with Open Settings on
-// tiaCoop.clonePath, for the .venv with Show Output, its message naming first setup and uv sync.
+// A theme the report refuses is said in an error message, once for each message, and drawn in TIA's colours until a
+// theme, a setting, an extension or the theme file changes; a read that failed otherwise is said so too, as drawn in
+// TIA's colours for now. What the report says of a theme it draws (pairs under their bound) goes to the log. No clone,
+// a tiaCoop.clonePath that is no clone, or a clone with no .venv or with a python.exe that does not start is only
+// logged, and not said in a message: every fragment needs the worker, whose request fails with the same SetupError
+// (python.ts interpreter and startPython), and extension.ts showWorkerError says it, so that the user gets one
+// message for it: for the clone with Open Settings on tiaCoop.clonePath, for the .venv with Show Output, its message
+// naming first setup and uv sync.
 //
 // The theme file of the extension's own (themeToDraw) is named by its text, vscode-theme-<hash>.json in the storage
 // every window shares: a window writes only a file that is not there, as each text has its file, so no window writes
 // over the file another reads. Each read sets its file's time; a file no window read for a day (KEPT) is removed when
 // a window writes one. Another window may remove it so between this window's setting its time and the report's read
 // of it: a read that fails with the file gone writes it again and reads once more.
+import { spawn as nodeSpawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { interpreter, SetupError } from './python';
+import { interpreter, SetupError, type Spawn } from './python';
 import {
     customColors, drawnAsIs, includingTheme, installedThemes, PREFERRED_SETTINGS, runningTheme, themeBlock, ThemeError,
     themeSettings, userTheme, type InstalledTheme, type ThemeChoice,
@@ -47,7 +52,7 @@ export class ThemeService implements vscode.Disposable {
     readonly onDidChange = this.changed.event;
     latest = '';
     private reading?: Promise<string>;
-    private readAgain = false;                  // the read started last failed with a SetupError
+    private readAgain = false;                  // the read started last failed, and not by the report's refusal
     private timer?: NodeJS.Timeout;
     private generation = 0;
     private readonly shownErrors = new Set<string>();
@@ -57,7 +62,7 @@ export class ThemeService implements vscode.Disposable {
     private readonly subscriptions: vscode.Disposable[];
 
     constructor(private readonly storage: vscode.Uri, private readonly clone: () => string | undefined,
-        private readonly log: Log) {
+        private readonly log: Log, private readonly spawn: Spawn = nodeSpawn) {
         this.subscriptions = [
             this.changed,
             vscode.window.onDidChangeActiveColorTheme(() => this.refresh()),
@@ -96,19 +101,19 @@ export class ThemeService implements vscode.Disposable {
     }
 
     private async read(g: number): Promise<string> {
-        let css = '', setupMissing = false;
+        let css = '', again = false;
         try {
             const { spec, watch, text } = this.themeToDraw();
             this.watch(watch);
             if (spec !== 'tia') {
                 const clone = this.clone();
                 const python = interpreter(clone);
-                const block = await themeBlock(python, clone!, spec, process.env).catch((e: unknown) => {
+                const block = await themeBlock(python, clone!, spec, process.env, this.spawn).catch((e: unknown) => {
                     if (text === undefined || fs.existsSync(spec)) {
                         throw e;
                     }
                     // removed by another window, as no window read it for a day, before the report read it
-                    return themeBlock(python, clone!, this.ownTheme(text), process.env);
+                    return themeBlock(python, clone!, this.ownTheme(text), process.env, this.spawn);
                 });
                 if (block.warning) {
                     this.log('warn', block.warning);
@@ -118,15 +123,17 @@ export class ThemeService implements vscode.Disposable {
         } catch (e) {
             const message = (e as Error).message;
             this.log('error', message);
-            setupMissing = e instanceof SetupError;
-            if (!setupMissing && !this.shownErrors.has(message)) {
+            const refused = e instanceof ThemeError && e.refused;
+            again = !refused;
+            if (!(e instanceof SetupError) && !this.shownErrors.has(message)) {
                 this.shownErrors.add(message);
-                void vscode.window.showErrorMessage(e instanceof ThemeError
-                    ? `TIA objects are drawn in TIA's colours: ${message}` : message);
+                void vscode.window.showErrorMessage(refused ? `TIA objects are drawn in TIA's colours: ${message}`
+                    : `TIA objects are drawn in TIA's colours for now: ${message} The theme is read again when a TIA `
+                    + 'object is shown next.');
             }
         }
         if (g === this.generation) {
-            this.readAgain = setupMissing;
+            this.readAgain = again;
             if (css !== this.latest) {
                 this.latest = css;
                 this.changed.fire(css);

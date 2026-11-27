@@ -9,7 +9,7 @@ import {
     runningTheme, themeBlock, ThemeError, userTheme, type InstalledTheme, type Settings,
 } from '../src/theme';
 import { SetupError } from '../src/python';
-import { CLONE, PYTHON, tempDir } from './support';
+import { CLONE, fakeRuns, PYTHON, tempDir, type FakeRun } from './support';
 import { configuration } from './vscodeStub';
 
 const THEMES = path.join(CLONE, 'TiaChangeReports', 'tests', 'fixtures', 'themes');
@@ -283,8 +283,26 @@ test('a theme the report refuses is a ThemeError with its words; tia is a block 
     const e = await themeBlock(PYTHON, CLONE, bad, process.env).catch((x) => x);
     assert.ok(e instanceof ThemeError, String(e));
     assert.match(e.message, /bad\.json/);
+    assert.equal(e.refused, true);
     const tia = await themeBlock(PYTHON, CLONE, 'tia', process.env);
     assert.match(tia.css, /--page:rgba\(255,255,255,1\)/);
+});
+
+test('a run that ends otherwise than by a refusal is a ThemeError not refused, which may pass', async () => {
+    const ends: [string, (r: FakeRun) => void, RegExp][] = [
+        ['another exit code', (r) => r.finish(1, '', 'Traceback (most recent call last): ...'), /^Traceback/],
+        ['killed', (r) => r.kill(), /ended by SIGTERM/],
+        ['not started', (r) => r.emit('error', new Error('spawn UNKNOWN')), /could not be read: spawn UNKNOWN/],
+    ];
+    for (const [how, end, says] of ends) {
+        const { spawn, runs } = fakeRuns();
+        const block = themeBlock(PYTHON, CLONE, 'tia', process.env, spawn);
+        end(runs[0]);
+        const e = await block.catch((x) => x);
+        assert.ok(e instanceof ThemeError, `${how}: ${e}`);
+        assert.equal(e.refused, false, how);
+        assert.match(e.message, says, how);
+    }
 });
 
 test('a python.exe that is no program: the block is refused with the SetupError the worker gets', async () => {

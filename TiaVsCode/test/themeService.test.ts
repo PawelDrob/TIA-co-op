@@ -10,7 +10,8 @@ import { Shells, type ShellHost } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { HIGH_CONTRAST, LIGHT } from '../src/theme';
 import { THEME_LOADED, THEME_MESSAGE } from '../src/webview';
-import { CLONE, delay, fakeClone, logs, PYTHON, tempDir } from './support';
+import type { Spawn } from '../src/python';
+import { CLONE, delay, fakeClone, fakeRuns, logs, PYTHON, tempDir, type FakeRun } from './support';
 import { EventEmitter, stub } from './vscodeStub';
 
 type T = Parameters<typeof tempDir>[0];
@@ -20,13 +21,13 @@ const EXTENSION = { extensionPath: THEMES, packageJSON: { contributes: { themes:
     { id: 'Paper', label: 'Paper', uiTheme: 'vs', path: './paper.json' },
 ] } } };
 
-function service(t: T, clone: () => string | undefined = () => CLONE) {
+function service(t: T, clone: () => string | undefined = () => CLONE, spawn?: Spawn) {
     stub.reset();
     stub.extensions = [EXTENSION];
     stub.config['workbench.colorTheme'] = 'Night';
     const storage = tempDir(t);
     const l = logs();
-    const s = new ThemeService({ fsPath: storage } as vscode.Uri, clone, l.log);
+    const s = new ThemeService({ fsPath: storage } as vscode.Uri, clone, l.log, spawn);
     t.after(() => s.dispose());
     return { s, storage, ...l };
 }
@@ -259,6 +260,58 @@ test("the extension's theme file removed by another window before its read is wr
         assert.deepEqual(ownThemes(storage), [name]);
     });
 
+test('a read ended for a passing reason, killed by its time or ended otherwise than by a refusal, is read again at '
+    + 'the next css(); a theme the report refuses is kept', async (t) => {
+    const cases: [string, (r: FakeRun) => void, boolean][] = [
+        ['killed, as after its time', (r) => r.kill(), false],
+        ['ended with exit code 1', (r) => r.finish(1, '', 'Traceback (most recent call last): ...'), false],
+        ['refused', (r) => r.finish(2, '', 'night.json: no color theme'), true],
+    ];
+    for (const [how, end, refused] of cases) {
+        const { spawn, runs } = fakeRuns();
+        const { s } = service(t, () => CLONE, spawn);
+        const first = s.css();
+        end(runs[0]);
+        assert.equal(await first, '', how);
+        assert.equal(stub.errors.length, 1, how);
+        assert.match(stub.errors[0], /^TIA objects are drawn in TIA's colours/, how);
+        const again = s.css();
+        if (refused) {
+            assert.equal(runs.length, 1, `${how}: kept`);
+            assert.equal(await again, '');
+        } else {
+            assert.equal(runs.length, 2, `${how}: read again`);
+            runs[1].finish(0, '@media screen{.ldiff{--page:red}}');
+            assert.equal(await again, '@media screen{.ldiff{--page:red}}', how);
+            assert.equal(s.latest, '@media screen{.ldiff{--page:red}}', how);
+            assert.equal(await s.css(), s.latest, `${how}: then kept`);
+            assert.equal(runs.length, 2, how);
+        }
+    }
+});
+
+test('a read that ends after a read started later writes nothing: the later one is kept', async (t) => {
+    const { spawn, runs, next } = fakeRuns();
+    const { s } = service(t, () => CLONE, spawn);
+    const first = s.css();
+    runs[0].finish(0, 'NIGHT');
+    assert.equal(await first, 'NIGHT');
+    const fired: string[] = [];
+    s.onDidChange((css) => fired.push(css));
+    const older = next();
+    stub.setTheme('Paper', LIGHT);
+    const run = await older;                // the event's read runs the report
+    const tia = changed(s);
+    stub.set('tiaCoop.theme', 'tia');       // its read runs no report: it ends first
+    assert.equal(await tia, '');
+    const closed = run.closed();
+    run.finish(0, 'PAPER');
+    await closed;
+    assert.equal(s.latest, '');
+    assert.deepEqual(fired, ['']);
+    assert.equal(await s.css(), '');
+});
+
 // A webview host as VS Code's extension host makes one, a WebviewPanel or a WebviewView, as read from its bundle
 // (extensionHostProcess.js: the classes of the panel, of the view and of their webview; workbench.desktop.main.js:
 // the page's overlay), before and after dispose:
@@ -278,8 +331,10 @@ test("the extension's theme file removed by another window before its read is wr
 // second dispose does nothing. hide() and reveal() are the user hiding the host and showing it again: a page not kept
 // (no retainContextWhenHidden) drops messages while hidden, and VS Code makes it again from its html when it is shown.
 // The stand-in's page is shown from the start and holds no message: Shells waits for the answer however late it
-// comes, and takes a late one as an early one. load() is VS Code making the page from its html, whose script then
-// says so. page and posted read the html set and every message posted, delivered or not, after dispose too.
+// comes, and takes a late one as an early one. hold() makes the answers late, as VS Code's come from another process:
+// those of the messages posted after it come when the function it gives back is called. load() is VS Code making the
+// page from its html, whose script then says so. page and posted read the html set and every message posted,
+// delivered or not, after dispose too.
 type Kind = 'panel' | 'view';
 const KINDS: Kind[] = ['panel', 'view'];
 
@@ -288,6 +343,7 @@ function host(kind: Kind) {
     const received = new EventEmitter<unknown>();
     const posted: unknown[] = [];
     let page = '', visible = true, hostGone = false, webviewGone = false;
+    let held: (() => void)[] | undefined;
     const notGone = (gone: boolean) => {
         if (gone) {
             throw new Error('Webview is disposed');
@@ -305,8 +361,21 @@ function host(kind: Kind) {
         cspSource: 'vscode-resource:', onDidReceiveMessage: received.event,
         postMessage: async (m: unknown) => {
             posted.push(m);
-            return !webviewGone && visible;
+            const delivered = !webviewGone && visible;
+            if (held) {
+                await new Promise<void>((resolve) => held!.push(resolve));
+            }
+            return delivered;
         },
+    };
+    // The answers of the messages posted from now on come when the function given back is called
+    const hold = () => {
+        held = [];
+        return () => {
+            const answers = held ?? [];
+            held = undefined;
+            answers.forEach((answer) => answer());
+        };
     };
     const load = () => received.fire({ type: THEME_LOADED });
     const h = {
@@ -318,7 +387,7 @@ function host(kind: Kind) {
             notGone(kind === 'panel' && hostGone);
             return visible;
         },
-        onDidDispose: disposed.event, posted, load,
+        onDidDispose: disposed.event, posted, load, hold,
         get page() {
             return page;
         },
@@ -417,6 +486,31 @@ for (const kind of KINDS) {
         await delay(10);
         assert.deepEqual(h.posted, [{ type: THEME_MESSAGE, css: paper }, { type: THEME_MESSAGE, css: paper }]);
     });
+
+    test(`${kind}: a message dropped whose answer comes after the page was shown again or disposed writes nothing`,
+        async (t) => {
+            const { s } = service(t);
+            const shells = shellsOf(t, s);
+            const failed = unheard(t);
+            const again = host(kind), gone = host(kind);
+            await shells.show(again, 'A', '<div class="ldiff">a</div>');
+            await shells.show(gone, 'B', '<div class="ldiff">b</div>');
+            const html = gone.page;
+            const answers = [again, gone].map((h) => {
+                h.hide();
+                return h.hold();
+            });
+            const next = changed(s);
+            stub.setTheme('Paper', LIGHT);
+            await next;                     // posted, dropped, the answers not come yet
+            await shells.show(again, 'A', '<div class="ldiff">a again</div>');
+            gone.dispose();
+            answers.forEach((answer) => answer());
+            await delay(10);
+            assert.ok(again.page.includes('<div class="ldiff">a again</div>'));
+            assert.equal(gone.page, html);
+            assert.deepEqual(failed, []);
+        });
 
     test(`${kind}: a page disposed while it is shown, before the theme is read, is forgotten: no html, no message`,
         async (t) => {

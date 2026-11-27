@@ -6,7 +6,10 @@
 // afresh (WorkerClient.cloneChanged). showWorkerError says what went wrong with a request in a message, with the
 // action that helps: the setting when the clone is missing or wrong, a new worker or the output after the client
 // gave up, the output otherwise (a missing .venv or a python.exe of it that does not start among them, its message
-// naming first setup and uv sync). The output is closed first when the window closes; what is logged after is dropped.
+// naming first setup and uv sync). A new worker asked for, by "TIA: Restart the worker" or that message's button,
+// that cannot start is said by it too. Another clone that cannot start a worker is only logged, as the Settings editor
+// writes tiaCoop.clonePath while it is typed, a second after each pause (SETTING_UPDATE_SLOW_DEBOUNCE): the next
+// request says it. The output is closed first when the window closes; what is logged after is dropped.
 import * as vscode from 'vscode';
 import { findClone, SetupError } from './python';
 import { Shells } from './shells';
@@ -44,6 +47,13 @@ export function activate(context: vscode.ExtensionContext): Services {
         themes.refresh();
     };
 
+    // A new worker; one that cannot start is said as a request's error is
+    const restartWorker = () => {
+        const e = worker.restart();
+        if (e) {
+            void showWorkerError(e);
+        }
+    };
     const showWorkerError = async (e: unknown) => {
         const message = e instanceof Error ? e.message : String(e);
         if (e instanceof SetupError && e.problem !== 'noVenv') {
@@ -53,7 +63,7 @@ export function activate(context: vscode.ExtensionContext): Services {
         } else if (e instanceof WorkerGaveUp) {
             const chosen = await vscode.window.showErrorMessage(message, 'Restart the worker', 'Show Output');
             if (chosen === 'Restart the worker') {
-                worker.restart();
+                restartWorker();
             } else if (chosen === 'Show Output') {
                 output.show(true);
             }
@@ -65,7 +75,7 @@ export function activate(context: vscode.ExtensionContext): Services {
     context.subscriptions.push(
         { dispose: () => { open = false; output.dispose(); } }, themes, shells,
         { dispose: () => void worker.dispose() },
-        vscode.commands.registerCommand('tiaCoop.restartWorker', () => worker.restart()),
+        vscode.commands.registerCommand('tiaCoop.restartWorker', restartWorker),
         vscode.commands.registerCommand('tiaCoop.showOutput', () => output.show()),
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('tiaCoop.clonePath')) {

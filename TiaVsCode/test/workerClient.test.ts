@@ -296,6 +296,82 @@ test('a clone that is missing, no clone or has no .venv is a SetupError that say
         }
     });
 
+test('a worker that cannot start is logged at each try: of a request, of restart(), of a start after an end with '
+    + 'nothing waiting; restart() gives its SetupError', async (t) => {
+    let clone: string | undefined = fakeClone(t);
+    const f = fakeSpawn();
+    const l = logs();
+    const c = new WorkerClient({ clone: () => clone, log: l.log, spawn: f.spawn, backoff: [10] });
+    t.after(() => c.dispose());
+    const noClone = () => l.lines.filter((x) => x.level === 'error' && /No TIA-co-op clone/.test(x.text)).length;
+    c.start();
+    clone = undefined;
+    f.workers[0].end(1, null);
+    await delay(40);                        // its backoff over, the start finds no clone
+    assert.equal(f.workers.length, 1);
+    assert.equal(noClone(), 1, JSON.stringify(l.lines));
+    assert.ok((await c.request('a').catch((x) => x)) instanceof SetupError);
+    assert.equal(noClone(), 2);
+    const e = c.restart();
+    assert.ok(e instanceof SetupError, String(e));
+    assert.equal(e.problem, 'noClone');
+    assert.equal(noClone(), 3);
+    clone = fakeClone(t);
+    assert.equal(c.restart(), undefined, 'a worker started');
+    assert.ok(c.running);
+});
+
+test("a worker replaced is heard no more: its answers and its stderr after are dropped, the new one's kept",
+    async (t) => {
+        const { c, workers } = client(t);
+        const a = c.request('a');
+        await delay(5);
+        const old = workers[0];
+        c.restart();
+        old.reply(old.received[0].id, 'old');     // as it ends on its stdin closed
+        old.stderr.write('the old one said this\n');
+        await delay(5);
+        const w = workers[1];
+        w.reply(w.received[0].id, 'new');
+        assert.equal(await a, 'new');
+        const b = c.request('b');
+        await delay(5);
+        w.end(1, null);
+        const e = await b.catch((x) => x);
+        assert.ok(e instanceof WorkerStopped, String(e));
+        assert.doesNotMatch(e.message, /the old one said/);
+    });
+
+test('start() starts none while a worker runs or in a backoff: the backoff runs out first', async (t) => {
+    const { c, workers } = client(t, { backoff: [60] });
+    c.start();
+    c.start();
+    assert.equal(workers.length, 1, 'one runs');
+    workers[0].end(1, null);
+    await delay(10);
+    c.start();
+    assert.equal(workers.length, 1, 'in the backoff');
+    await delay(80);
+    assert.equal(workers.length, 2);
+});
+
+test('after dispose nothing starts a worker, and a second dispose waits for the same end', async (t) => {
+    let clone = fakeClone(t);
+    const f = fakeSpawn();
+    const c = new WorkerClient({ clone: () => clone, log: () => undefined, spawn: f.spawn });
+    c.start();
+    const first = c.dispose(), second = c.dispose();
+    await second;
+    assert.notEqual(f.workers[0].exitCode, null, 'ended by then');
+    await first;
+    assert.equal(c.restart(), undefined);
+    clone = fakeClone(t);
+    c.cloneChanged();
+    c.start();
+    await delay(5);
+    assert.equal(f.workers.length, 1);
+});
+
 test('dispose closes the worker\'s stdin, refuses what waits and what comes after', async (t) => {
     const { c, workers } = client(t);
     const a = c.request('a');

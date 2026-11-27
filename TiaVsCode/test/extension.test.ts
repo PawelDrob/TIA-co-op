@@ -7,7 +7,7 @@ import type * as vscode from 'vscode';
 import { activate, type Services } from '../src/extension';
 import { SetupError } from '../src/python';
 import { WorkerGaveUp, WorkerStopped } from '../src/workerClient';
-import { fakeClone, tempDir } from './support';
+import { delay, fakeClone, tempDir } from './support';
 import { stub } from './vscodeStub';
 
 type T = Parameters<typeof tempDir>[0];
@@ -26,7 +26,7 @@ function start(t: T): Services & { restarts: () => number; cloneAsked: () => num
     };
     t.after(close);
     let restarts = 0, cloneAsked = 0;
-    services.worker.restart = () => { restarts++; };
+    services.worker.restart = () => { restarts++; return undefined; };
     services.worker.cloneChanged = () => { cloneAsked++; };
     return { ...services, restarts: () => restarts, cloneAsked: () => cloneAsked, close };
 }
@@ -37,6 +37,33 @@ test('the commands: a new worker, and the output', (t) => {
     assert.equal(s.restarts(), 1);
     stub.commands.get('tiaCoop.showOutput')!();
     assert.equal(stub.outputShown, 1);
+});
+
+test('restarting a worker that cannot start says why, as for a request, and the output has it', async (t) => {
+    stub.reset();
+    stub.config['tiaCoop.theme'] = 'tia';
+    const subscriptions: vscode.Disposable[] = [];
+    // the fake clone's python.exe is an empty file, which Node's spawn does not start
+    const context = { extensionPath: fakeClone(t), globalStorageUri: { fsPath: tempDir(t) }, subscriptions };
+    activate(context as unknown as vscode.ExtensionContext);
+    t.after(() => subscriptions.forEach((s) => s.dispose()));
+    stub.reply = 'Show Output';
+    stub.commands.get('tiaCoop.restartWorker')!();
+    await delay(5);
+    assert.equal(stub.errors.length, 1);
+    assert.match(stub.errors[0], /could not be started.*uv sync/s);
+    assert.equal(stub.outputShown, 1, 'a .venv that does not start: the output');
+    assert.ok(stub.logged.includes(stub.errors[0]), JSON.stringify(stub.logged));
+});
+
+test("the gave-up message's new worker that cannot start says why", async (t) => {
+    const s = start(t);
+    const missing = new SetupError('noClone', 'No TIA-co-op clone found.');
+    s.worker.restart = () => missing;
+    stub.reply = 'Restart the worker';
+    await s.showWorkerError(new WorkerGaveUp(6));
+    await delay(5);
+    assert.deepEqual(stub.errors.slice(1), [missing.message]);
 });
 
 test('tiaCoop.clonePath or the workspace folders changed: the clone is asked for again', (t) => {
