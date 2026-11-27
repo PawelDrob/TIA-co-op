@@ -6,6 +6,7 @@ import { ago, NO_COMMITS, PAGE } from '../src/historyView';
 import { CHANGES_VIEW, HISTORY_VIEW, NO_REPO } from '../src/scm';
 import { WorkerError, type Commit } from '../src/workerClient';
 import { BLOCK, commit, draw, manifest, node, obj, repo, tree, until, views, type Asked } from './scmSupport';
+import type { TreeItem } from './vscodeStub';
 import { delay } from './support';
 import { stub } from './vscodeStub';
 
@@ -211,4 +212,19 @@ test("a commit's objects that fail after a newer request for them (another langu
         for (const nodes of [await newer, await again]) {
             assert.deepEqual(nodes.map((n) => h.p.getTreeItem(n).label), ['Program blocks']);
         }
+    });
+
+test('a commit opened by a person, with no refresh: VS Code asks for its objects alone, and opened again for nothing',
+    async (t) => {
+        const m = manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]);
+        const h = history(t, (a) => (a.method === 'commits' ? { commits: [C3, C2], more: false } : m));
+        const methods = () => h.asked.map((a) => a.method);
+        const c3 = (it: TreeItem) => it.label === 'Seal-in on A';
+        assert.equal((await draw(h.p)).length, 2);
+        assert.deepEqual((await draw(h.p, c3)).map((l) => l.split(' (')[0]),
+            ['Seal-in on A', '  Program blocks', '    A [M]', 'Tags']);
+        assert.deepEqual(methods(), ['commits', 'diffManifest'], 'the commits not asked again');
+        await assert.rejects(draw(h.p, c3), /would not draw/, 'opened again: VS Code has its rows');
+        assert.equal((await draw(h.p, () => true)).length, 6, 'the other commit opened');
+        assert.deepEqual(methods(), ['commits', 'diffManifest', 'diffManifest']);
     });

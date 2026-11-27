@@ -1,7 +1,8 @@
 // TIA Changes (changesView.ts, repos.ts) on the stand-in of VS Code, a worker whose answers the test gives and repos
 // made in temp folders: the sections and groups drawn, the repos listed, the git writes of a row's buttons read back
-// from the repo, what makes each view read again, which answer is shown, what a root with no rows shows; and what
-// package.json gives the two views.
+// from the repo, what makes each view read again (TIA Changes only when git gives the repo otherwise: once after a
+// write, never for a file git ignores), which answer is shown, what a root with no rows shows; and what package.json
+// gives the two views.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -167,16 +168,96 @@ test('a refresh while the changes are read: the newer answer is shown, not the o
         }
     });
 
-test("Stage: a row's files staged together, then the changes asked again", async (t) => {
+// Each write: how the repo is made before it (A and B changed), the section its row is in, and what git status gives
+// after it ("Discard" chosen)
+const WRITE_CASES: [string, (top: string) => void, 'staged' | 'changes', Record<string, string>][] = [
+    ['Stage', () => undefined, 'changes', { [BLOCK[0]]: 'M ', [BLOCK[1]]: 'M ', [OTHER]: ' M' }],
+    ['Unstage', (top) => git(top, 'add', '--', ...BLOCK), 'staged',
+        { [BLOCK[0]]: ' M', [BLOCK[1]]: ' M', [OTHER]: ' M' }],
+    ['Discard', () => undefined, 'changes', { [OTHER]: ' M' }],
+];
+
+for (const [write, before, where, after] of WRITE_CASES) {
+    test(`${write}: a row's files together, and TIA Changes read once, by the write itself: it shows the write though `
+        + "no event comes; the write's events, a while later, read nothing; a change after it does", async (t) => {
+        const top = repo(t);
+        put(top, { [BLOCK[0]]: 'a2\n', [BLOCK[1]]: 'r2\n', [OTHER]: 'b2\n' });
+        before(top);
+        const a = manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]);
+        const none = manifest([]);
+        const v = views(t, [top], answers(where === 'staged' ? a : none, where === 'staged' ? none : a));
+        stub.reply = 'Discard';
+        const p = tree(CHANGES_VIEW);
+        await draw(p);
+        const row = await node(p, 'A');
+        const command = stub.commands.get(`tiaCoop.${write.toLowerCase()}Object`)!;
+        assert.equal(await asks(v, async () => command(row)),
+            'Changes diffManifest diffManifest', "the write's own read");
+        assert.deepEqual(status(top), after);
+        const w = watcher(top);
+        const events = (...rels: string[]) => asks(v, async () => {
+            for (const rel of rels) {
+                w.changed.fire(Uri.file(path.join(top, ...rel.split('/'))));
+            }
+            await delay(DELAYS.refresh * 3);
+            await v.settled();
+        });
+        assert.equal(await events('.git/index.lock', '.git/index', ...BLOCK), '', "the write's events: read already");
+        put(top, { [OTHER]: 'b3\n' });
+        assert.equal(await events(OTHER), 'Changes diffManifest diffManifest', 'a change after the write');
+    });
+}
+
+test("a change made while the write's read is in flight: TIA Changes reads again", async (t) => {
     const top = repo(t);
-    put(top, { [BLOCK[0]]: 'a2\n', [BLOCK[1]]: 'r2\n', [OTHER]: 'b2\n' });
-    const v = views(t, [top], answers(manifest([]), manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)])));
+    put(top, { [BLOCK[0]]: 'a2\n' });
+    let hold = false;
+    const ok = answers(manifest([]), manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]));
+    const v = views(t, [top], (a) => (hold ? undefined : ok(a)));
     const p = tree(CHANGES_VIEW);
     await draw(p);
-    await stub.commands.get('tiaCoop.stageObject')!(await node(p, 'A'));
-    assert.deepEqual(status(top), { [BLOCK[0]]: 'M ', [BLOCK[1]]: 'M ', [OTHER]: ' M' });
-    await draw(p);
-    assert.equal(manifestsAsked(v.asked).length, 4, 'both manifests again');
+    const row = await node(p, 'A');
+    hold = true;
+    await stub.commands.get('tiaCoop.stageObject')!(row);
+    const drawn = draw(p);                              // VS Code asks: git's state of the repo, then the manifests
+    await until("the write's read asks the worker", () => v.asked.length === 3);
+    const before = fired(CHANGES_VIEW);
+    put(top, { [OTHER]: 'b2\n' });
+    watcher(top).changed.fire(Uri.file(path.join(top, OTHER)));
+    await delay(DELAYS.refresh * 3);
+    hold = false;
+    v.asked[2].answer(ok(v.asked[2]));
+    await until('its second manifest', () => v.asked.length === 4);
+    v.asked[3].answer(ok(v.asked[3]));
+    await drawn;
+    await v.settled();
+    assert.equal(fired(CHANGES_VIEW), before + 1, 'read again');
+    await draw(p);                                      // VS Code draws again: the view fired while it drew
+});
+
+test('a file git ignores does not make TIA Changes read again: logs\\, archives\\, the bridge\'s session files; a '
+    + 'file git does not ignore does', async (t) => {
+    const top = repo(t);
+    put(top, { '.gitignore': 'logs/\narchives/\n.tiabridge-session.json\n.tiabridge-export.json\n' });
+    git(top, 'add', '.gitignore');
+    git(top, 'commit', '-q', '-m', 'ignore');
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    const w = watcher(top);
+    const write = (rel: string, text: string) => asks(v, async () => {
+        put(top, { [rel]: text });
+        w.created.fire(Uri.file(path.join(top, ...rel.split('/'))));
+        await delay(DELAYS.refresh * 3);
+        await v.settled();
+    });
+    for (const rel of ['logs/2026-11-27_export.json', 'archives/Plant_2026-11-27.zap20', '.tiabridge-session.json',
+        '.tiabridge-export.json']) {
+        assert.equal(await write(rel, '{}'), '', rel);
+    }
+    assert.equal(await write('logs/2026-11-27_export.json', '{"again": 1}'), '', 'written again');
+    assert.equal(await write('plc/blocks/C.s7dcl', 'c\n'), 'Changes diffManifest diffManifest',
+        'a file git does not ignore');
 });
 
 test('Unstage: a staged row back to HEAD in the index, the working tree as it is', async (t) => {
@@ -226,7 +307,8 @@ test('Discard of a block whose removal is staged and which was exported again: d
     stub.reply = 'Discard';
     await stub.commands.get('tiaCoop.discardObject')!(await node(tree(CHANGES_VIEW), 'A'));
     assert.equal(stub.messages[0].options?.detail, 'These files are deleted, as their removal is staged. The last '
-        + `commit still has them:\n${BLOCK.join('\n')}\n\nThis cannot be undone.`);
+        + 'commit still has them, but their changes since then are lost:\n'
+        + `${BLOCK.join('\n')}\n\nThis cannot be undone.`);
     assert.deepEqual(status(top), { [BLOCK[0]]: 'D ', [BLOCK[1]]: 'D ' });
     assert.equal(git(top, 'show', `HEAD:${BLOCK[0]}`), 'a1\n');
 });
@@ -274,8 +356,8 @@ async function asks(v: ReturnType<typeof views>, what: () => Promise<unknown>): 
 const BOTH = 'Changes History diffManifest diffManifest commits';
 
 test('an event of a repo asks a view again only when what it shows can have changed, once, a while after the last: '
-    + 'a file or the index TIA Changes; HEAD or its branch both; another branch, a tag or a change report TIA History; '
-    + 'another file of .git neither', async (t) => {
+    + 'a file or the index TIA Changes (git giving the repo otherwise); HEAD or its branch both; another branch, a tag '
+    + 'or a change report TIA History; another file of .git neither', async (t) => {
     const top = repo(t);
     const branch = git(top, 'symbolic-ref', 'HEAD').trim();         // refs/heads/ and git's first branch
     const v = views(t, [top], answers());
@@ -285,9 +367,12 @@ test('an event of a repo asks a view again only when what it shows can have chan
     assert.equal(w.pattern.pattern, '**');
     const events: RepoEvent[] = [];
     v.repos.onDidChange((e) => events.push(e));
+    let n = 0;
     const fire = (rel: string, kind: 'changed' | 'created' | 'deleted' = 'changed') => asks(v, async () => {
+        put(top, { [OTHER]: `changed ${++n}\n` });  // a change git gives: TIA Changes reads when it is asked
         w[kind].fire(Uri.file(path.join(top, ...rel.split('/'))));
         await delay(DELAYS.refresh * 3);
+        await v.settled();
     });
     w.changed.fire(Uri.file(path.join(top, 'plc', 'x.s7dcl')));
     await delay(DELAYS.refresh / 2);
@@ -437,11 +522,14 @@ test('a worktree of git: its git folder and the common one, outside the tree, ar
     const common = path.join(top, '.git'), own = path.join(common, 'worktrees', 'Plant-wt');
     assert.ok(watcher(own) && watcher(common), stub.watchers.map((x) => x.pattern.base.fsPath).join(', '));
     // as VS Code's watcher of the common folder sees the files of the worktree's own too, both are told
+    let n = 0;
     const fire = (folder: string, rel: string) => asks(v, async () => {
+        put(wt, { [OTHER]: `changed ${++n}\n` });   // a change git gives: TIA Changes reads when it is asked
         for (const w of [watcher(common), ...(folder === own ? [watcher(own)] : [])]) {
             w.changed.fire(Uri.file(path.join(folder, ...rel.split('/'))));
         }
         await delay(DELAYS.refresh * 3);
+        await v.settled();
     });
     assert.equal(await fire(own, 'index'), 'Changes diffManifest diffManifest', 'a stage in the worktree');
     assert.equal(await fire(own, 'HEAD'), BOTH, 'a checkout in the worktree');

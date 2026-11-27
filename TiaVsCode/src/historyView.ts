@@ -118,7 +118,7 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
                 this.objects.set(k, kept);
                 void asked.then((r) => {
                     if (r.failed && this.objects.get(k) === kept) {
-                        this.objects.delete(k);     // asked again when opened again; a newer request is kept
+                        this.objects.delete(k);     // asked again when VS Code next asks; a newer request is kept
                     }
                 });
             }

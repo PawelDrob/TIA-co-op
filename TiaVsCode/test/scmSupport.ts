@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import type { ChangesTree } from '../src/changesView';
 import { processEnv } from '../src/python';
 import { SaidOnce } from '../src/saidOnce';
 import { registerScmViews, type ScmDelays } from '../src/scm';
@@ -135,7 +136,22 @@ export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, f
         worker: w.worker, shells: shells as never, said: new SaidOnce(async (e) => { said.push(e); }), log: l.log,
     }, DELAYS);
     t.after(() => v.disposables.forEach((d) => d.dispose()));
-    return { ...v, ...w, shown, said, lines: l.lines };
+    return { ...v, ...w, shown, said, lines: l.lines, settled: checks(v.changes) };
+}
+
+// The checks of TIA Changes that a repo's events begin (refreshIfChanged), which ask git: settled() ends when each
+// begun so far has
+export function checks(changes: ChangesTree): () => Promise<void> {
+    const begun: Promise<void>[] = [];
+    const check = changes.refreshIfChanged.bind(changes);
+    changes.refreshIfChanged = (top) => {
+        const p = check(top);
+        begun.push(p);
+        return p;
+    };
+    return async () => {
+        await Promise.all(begun);
+    };
 }
 
 interface Provider {
@@ -152,20 +168,38 @@ export function fired(id: string): number {
     return stub.trees.get(id)!.fired;
 }
 
-const drawnAt = new WeakMap<object, number>();      // of a tree, how often it had fired when it was last drawn
+// Of a tree, what VS Code has of it since it last fired: how often it had fired, and the children of each node read
+// (the root's under undefined)
+interface Drawn {
+    fired: number;
+    read: Map<unknown, unknown[]>;
+}
+const drawnAt = new WeakMap<object, Drawn>();
 
 // A tree as VS Code draws it: a line per item, its depth as indent, its label, badge and description; the items
-// collapsed are not opened (but those of open). As VS Code, only when it is first shown or after it fired
-// onDidChangeTreeData: else it throws, as VS Code would show what it drew last and ask the provider nothing
+// collapsed are not opened (but those of open). As VS Code asks the provider: everything when the tree is first
+// shown or after it fired onDidChangeTreeData; else only the children of a node opened that it has not read since,
+// as when a person first opens it, the other rows as VS Code kept them. A draw that would ask nothing throws, as VS
+// Code would show what it drew last
 export async function draw(p: Provider, open: (item: TreeItem) => boolean = () => false): Promise<string[]> {
     const [id, t] = [...stub.trees].find(([, x]) => x.provider === (p as unknown))!;
-    if (drawnAt.get(t) === t.fired) {
-        throw new Error(`VS Code would not draw ${id} again: it fired no onDidChangeTreeData since it was drawn`);
-    }
-    drawnAt.set(t, t.fired);
+    const at = t.fired;                             // a fire while it draws: VS Code draws again
+    const last = drawnAt.get(t);
+    const kept = last?.fired === t.fired ? last.read : undefined;
+    const read = kept ?? new Map<unknown, unknown[]>();
+    let asked = false;
+    const childrenOf = async (n: unknown) => {
+        let c = read.get(n);
+        if (!c) {
+            c = await p.getChildren(n);
+            read.set(n, c);
+            asked = true;
+        }
+        return c;
+    };
     const lines: string[] = [];
     const walk = async (n: unknown, depth: number) => {
-        for (const c of await p.getChildren(n)) {
+        for (const c of await childrenOf(n)) {
             const it = p.getTreeItem(c);
             const d = it.resourceUri ? await stub.decoration(it.resourceUri as Uri) : undefined;
             lines.push(`${'  '.repeat(depth)}${it.label}${d?.badge ? ` [${d.badge}]` : ''}`
@@ -176,6 +210,11 @@ export async function draw(p: Provider, open: (item: TreeItem) => boolean = () =
         }
     };
     await walk(undefined, 0);
+    if (kept && !asked) {
+        throw new Error(`VS Code would not draw ${id} again: it fired no onDidChangeTreeData since it was drawn, and `
+            + 'no node is opened that it has not read');
+    }
+    drawnAt.set(t, { fired: at, read });
     return lines;
 }
 

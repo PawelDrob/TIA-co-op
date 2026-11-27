@@ -2,13 +2,14 @@
 // object of several files in each state, read back from git and the disk afterwards. The table of states holds each
 // write in each state git status gives a file (statusOf says which), with a commit and without, on an object of
 // several files and of one, side by side in one repo: what HEAD, the index and the disk have of each file afterwards,
-// and what Discard's plan names before it runs.
+// and what Discard's plan names before it runs. A repo whose git config would change what git gives, were it not
+// pinned; and repoState, what changes it and what does not.
 import * as assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { blob, blobText, discard, discardPlan, hasHead, stage, toplevel, unstage } from '../src/git';
+import { blob, blobText, discard, discardPlan, hasHead, repoState, stage, toplevel, unstage } from '../src/git';
 import { BLOCK, git, OTHER, put, read, repo, status } from './scmSupport';
 import { tempDir } from './support';
 
@@ -184,10 +185,10 @@ function ids(out: string, at: number): Map<string, string> {
 }
 
 // A path only added with intent (git add -N) has an entry but no content in the index: git status --porcelain=v2
-// gives it ".A"; its index here is null
+// gives it ".A" without renames (with them, a file moved and its new name added so is one ".R"); its index here is null
 function sides(top: string, head: Map<string, string>): Record<string, Sides> {
     const index = ids(git(top, 'ls-files', '-s', '-z'), 1);
-    const intent = new Set(git(top, 'status', '--porcelain=v2', '-z').split('\0')
+    const intent = new Set(git(top, 'status', '--porcelain=v2', '-z', '--no-renames').split('\0')
         .filter((r) => r.startsWith('1 .A ')).map((r) => r.split(' ').slice(8).join(' ')));
     return Object.fromEntries(ALL.map((p) => [p, { head: head.get(p) ?? null,
         index: intent.has(p) ? null : index.get(p) ?? null, disk: diskId(top, p) }]));
@@ -202,6 +203,16 @@ const rename = (top: string, files: string[]) =>
 
 const intend = (top: string, files: string[]) => git(top, 'add', '-N', '--', ...files);
 const mv = (top: string, files: string[]) => files.forEach((x, i) => git(top, 'mv', x, moved(files)[i]));
+
+// A file moved on disk (no git mv) and its new name added with intent: with renames on, git's default, git status
+// gives the new name .R (porcelain v2), a rename in the working tree. statusOf gives the letters without renames
+function movedAndIntended(top: string, f: string[]): string[] {
+    rename(top, f);
+    intend(top, moved(f));
+    const v2 = git(top, 'status', '--porcelain=v2', '-z').split('\0');        // "2 <XY> ... <new path>", <old path>
+    assert.ok(moved(f).every((m) => v2.some((r) => r.startsWith('2 .R ') && r.endsWith(` ${m}`))), v2.join(' | '));
+    return [...f, ...moved(f)];
+}
 
 // What git status gives the .s7dcl of the object of several files under its name and under its new name, its rows
 // joined by a comma: git status --porcelain=v1 --no-renames --untracked-files=all, which shows a rename as the removal
@@ -254,6 +265,7 @@ const WITH_COMMIT: Cell[] = [
     ['renamed, staged, then the old name written again', ['D ,??', 'A '], (top, f) => {
         mv(top, f); change(top, f, 'again'); return [...f, ...moved(f)];
     }],
+    ['renamed, the new name added with intent (.R)', [' D', ' A'], movedAndIntended],
 ];
 const WITHOUT_COMMIT: Cell[] = [
     ['new', ['??', ''], (_top, f) => f],
@@ -265,6 +277,9 @@ const WITHOUT_COMMIT: Cell[] = [
         add(top, f); rename(top, f); return [...f, ...moved(f)];
     }],
     ['renamed, staged', ['', 'A '], (top, f) => { add(top, f); mv(top, f); return [...f, ...moved(f)]; }],
+    ['renamed (staged, then moved), the new name added with intent (.R)', ['AD', ' A'], (top, f) => {
+        add(top, f); return movedAndIntended(top, f);
+    }],
 ];
 
 // Each write and what it leaves of each file of the object: the index as the disk, as HEAD; the disk as the index
@@ -311,3 +326,72 @@ for (const [commit, states] of [[true, WITH_COMMIT], [false, WITHOUT_COMMIT]] as
         });
     }
 }
+
+// A person's git config that would change what git gives, were it not pinned (the head of git.ts says how each is)
+
+test('a repo whose config would change the answers: renames on, names quoted, no untracked files shown, colour, '
+    + 'relative paths; a TIA name outside ASCII staged, unstaged and discarded', async (t) => {
+    const top = repo(t);
+    for (const [k, v] of [['diff.renames', 'copies'], ['status.renames', 'true'], ['core.quotePath', 'true'],
+        ['status.showUntrackedFiles', 'no'], ['color.ui', 'always'], ['diff.relative', 'true']]) {
+        git(top, 'config', k, v);
+    }
+    const odd = ['plc/blocks/Förderband_Ü.s7dcl', 'plc/blocks/Förderband_Ü.s7res'];
+    put(top, { [odd[0]]: 'f\n', [odd[1]]: 'fr\n' });
+    await stage(top, odd);
+    assert.deepEqual(status(top), { [odd[0]]: 'A ', [odd[1]]: 'A ' });
+    await unstage(top, odd);
+    assert.deepEqual(status(top), { [odd[0]]: '??', [odd[1]]: '??' });
+    assert.deepEqual(await discardPlan(top, odd), { restore: [], remove: odd, inHead: [] });
+    rename(top, BLOCK);
+    intend(top, moved(BLOCK));
+    assert.deepEqual(await discardPlan(top, [...BLOCK, ...moved(BLOCK)]),
+        { restore: BLOCK, remove: moved(BLOCK), inHead: [] }, 'a file moved and its new name added with intent');
+    await discard(top, await discardPlan(top, [...odd, ...BLOCK, ...moved(BLOCK)]));
+    assert.deepEqual(status(top), {});
+    assert.equal(read(top, BLOCK[0]), 'a1\n');
+});
+
+// repoState: what changes it, and what does not
+
+test('repoState differs when what diff_manifest reads does: a file changed again, a new file written, the index, '
+    + 'HEAD; not for a file git ignores, nor for nothing; it writes no index', async (t) => {
+    const top = repo(t);
+    put(top, { '.gitignore': 'logs/\n.tiabridge-session.json\n' });
+    git(top, 'add', '.gitignore');
+    git(top, 'commit', '-q', '-m', 'ignore');
+    git(top, 'config', 'status.showUntrackedFiles', 'no');
+    git(top, 'config', 'status.renames', 'true');
+    const states = [await repoState(top)];
+    const differs = async (what: string, change: () => void) => {
+        change();
+        const now = await repoState(top);
+        assert.ok(!states.includes(now), what);
+        states.push(now);
+    };
+    const same = async (what: string, change: () => void) => {
+        change();
+        assert.equal(await repoState(top), states.at(-1), what);
+    };
+    await same('nothing', () => undefined);
+    await differs('a file changed', () => put(top, { [BLOCK[0]]: 'a2\n' }));
+    await differs('the same file changed again: the same letters, the same size',
+        () => put(top, { [BLOCK[0]]: 'a3\n' }));
+    await differs('a new file', () => put(top, { [NEW[0]]: 'n\n' }));
+    await differs('the new file written again', () => put(top, { [NEW[0]]: 'm\n' }));
+    await differs('the index', () => git(top, 'add', '--', BLOCK[0]));
+    await differs('HEAD', () => git(top, 'commit', '-q', '-m', 'a3'));
+    await same('files git ignores',
+        () => put(top, { 'logs/2026-11-27_export.json': '{}', '.tiabridge-session.json': '{}' }));
+    await same('the worker reading the index as a tree (git write-tree)', () => git(top, 'write-tree'));
+    await differs('a rename staged', () => git(top, 'mv', OTHER, moved([OTHER])[0]));
+    await differs('the renamed file changed, git giving renames', () => put(top, { [moved([OTHER])[0]]: 'b2\n' }));
+    await differs('and again: the same letters', () => put(top, { [moved([OTHER])[0]]: 'b3\n' }));
+    // a file whose time changed but not its content: git status would write the index to note it, unless told not to
+    const index = path.join(top, '.git', 'index');
+    const before = fs.statSync(index).mtimeMs;
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(top, BLOCK[1]), later, later);
+    await same('a file touched', () => undefined);
+    assert.equal(fs.statSync(index).mtimeMs, before, 'the index as it was');
+});

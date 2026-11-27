@@ -7,15 +7,22 @@
 //                   always, "No changes." when empty. Each section holds the groups of tiaTree.groups, their
 //                   entries below
 //   refresh(top?)   the sections of the repo (of every repo) asked for again, when VS Code next draws them
-//   stage, unstage, discard (node) the git writes of git.ts on entryPaths(node), then a refresh of its repo.
+//   refreshIfChanged(top) a refresh of the repo, only when git gives it otherwise than when its sections were last
+//                   read (git.repoState): HEAD, the index or a file TIA Changes reads changed. None for a file git
+//                   ignores, nor for a write whose change the view has read already; one when git could not give the
+//                   state. With no read of the repo kept, nothing: VS Code has not drawn it, or asks for it already
+//   stage, unstage, discard (node) the git writes of git.ts on entryPaths(node), then a refresh of its repo, so the
+//                   view shows the write whether or not the watcher sees it. Its events, a while later, find the repo
+//                   as read and read nothing again (refreshIfChanged); a change made after the write does.
 //                   Discard asks first, modal, naming what is lost: the changes of each file put back as last staged
 //                   or committed; each file deleted that is not staged and not in the last commit; and each file
-//                   deleted whose removal is staged, which the last commit still has. Nothing is done unless
-//                   "Discard" is chosen. A git error is said in an error message with git's words
+//                   deleted whose removal is staged, whose changes since the last commit are lost. Nothing is done
+//                   unless "Discard" is chosen. A git error is said in an error message with git's words
 //
 // The two manifests of a repo are asked for once per refresh, when its sections are first listed, and kept until the
-// next. A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
-// later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce.
+// next. Git's state of the repo (repoState) is read before them, so that a change made while they are read differs
+// from it. A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that
+// comes later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce.
 // Each request's time is logged, of an answer or an error.
 //
 // What the view shows when there is nothing to list:
@@ -27,7 +34,7 @@
 // With several repos, a repo's node holds these lines.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { discard, discardPlan, hasHead, stage, unstage } from './git';
+import { discard, discardPlan, hasHead, repoState, stage, unstage } from './git';
 import type { Repos } from './repos';
 import type { SaidOnce } from './saidOnce';
 import {
@@ -50,6 +57,13 @@ interface Snapshot {
     changes: Part;
 }
 
+// A read of a repo's sections: git's state of the repo when it began (undefined when git could not give it), and the
+// sections
+interface Read {
+    state: Promise<string | undefined>;
+    snapshot: Promise<Snapshot>;
+}
+
 export type ChangesNode =
     | Node
     | { type: 'repo'; top: string }
@@ -60,17 +74,28 @@ export const STAGED_AFTER_FIRST_COMMIT = 'No commit yet: staged files are listed
 export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode.Disposable {
     private readonly changed = new vscode.EventEmitter<ChangesNode | undefined>();
     readonly onDidChangeTreeData = this.changed.event;
-    private readonly snapshots = new Map<string, Promise<Snapshot>>();
+    private readonly reads = new Map<string, Read>();
 
     constructor(private readonly repos: Repos, private readonly services: ChangesServices) {}
 
     refresh(top?: string): void {
         if (top === undefined) {
-            this.snapshots.clear();
+            this.reads.clear();
         } else {
-            this.snapshots.delete(top);
+            this.reads.delete(top);
         }
         this.changed.fire(undefined);
+    }
+
+    async refreshIfChanged(top: string): Promise<void> {
+        const r = this.reads.get(top);
+        if (!r) {
+            return;
+        }
+        const [was, now] = await Promise.all([r.state, repoState(top).catch(() => undefined)]);
+        if (was === undefined || now !== was) {
+            this.refresh(top);
+        }
     }
 
     dispose(): void {
@@ -136,10 +161,10 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
             const detail = [
                 plan.restore.length ? 'These files go back to how they were last staged or committed. '
                     + `Their changes are lost:\n${plan.restore.join('\n')}` : '',
-                lost.length ? `These files are deleted. They are not staged and not in the last commit:\n`
+                lost.length ? 'These files are deleted. They are not staged and not in the last commit:\n'
                     + lost.join('\n') : '',
                 plan.inHead.length ? 'These files are deleted, as their removal is staged. The last commit still has '
-                    + `them:\n${plan.inHead.join('\n')}` : '',
+                    + `them, but their changes since then are lost:\n${plan.inHead.join('\n')}` : '',
                 'This cannot be undone.',
             ].filter(Boolean).join('\n\n');
             const chosen = await vscode.window.showWarningMessage(
@@ -163,12 +188,12 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
     }
 
     private async sections(top: string): Promise<ChangesNode[]> {
-        let s: Promise<Snapshot> | undefined;
+        let r: Read;
         let snap: Snapshot;
         do {                                // a refresh while it was read: the newer one's
-            s = this.snapshot(top);
-            snap = await s;
-        } while (this.snapshots.get(top) !== s);
+            r = this.read(top);
+            snap = await r.snapshot;
+        } while (this.reads.get(top) !== r);
         const out: ChangesNode[] = [];
         if (!('cmp' in snap.staged) || rows(snap.staged.cmp.manifest)) {
             out.push({ type: 'section', top, where: 'staged', part: snap.staged });
@@ -177,16 +202,17 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
         return out;
     }
 
-    private snapshot(top: string): Promise<Snapshot> {
-        let s = this.snapshots.get(top);
-        if (!s) {
-            s = this.read(top);
-            this.snapshots.set(top, s);
+    private read(top: string): Read {
+        let r = this.reads.get(top);
+        if (!r) {
+            const state = repoState(top).catch(() => undefined);
+            r = { state, snapshot: state.then(() => this.snapshot(top)) };
+            this.reads.set(top, r);
         }
-        return s;
+        return r;
     }
 
-    private async read(top: string): Promise<Snapshot> {
+    private async snapshot(top: string): Promise<Snapshot> {
         const staged = await hasHead(top)
             ? await this.part(top, 'HEAD', STAGED) : { note: STAGED_AFTER_FIRST_COMMIT };
         const changes = await this.part(top, STAGED, WORKTREE);

@@ -9,7 +9,8 @@
 //                   watched: an older look that ends later, its git slower, changes nothing
 //   onDidChange     {top, files, head, refs, reports}: what changed in a repo, `delay` ms after the last of its events,
 //                   as an export or a git command writes many files; each true when one of the events was:
-//                     files    a file of the working tree, not a change report, or the tree's index
+//                     files    a file of the working tree, not a change report, or the tree's index; a file git
+//                              ignores too, as TIA Changes asks git whether the repo changed (refreshIfChanged)
 //                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
 //                              commit may be another
 //                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is

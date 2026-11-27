@@ -13,8 +13,12 @@
 // What makes a view read again: only what can change what it shows. A view reads again when it fires
 // onDidChangeTreeData, and VS Code then asks it. Of a repo's events (repos.ts), delays.refresh (SCM_DELAYS) after the
 // last of them:
-//   a file of the working tree, the tree's index       TIA Changes, of that repo
-//   the tree's HEAD, the branch it names, packed-refs  both, of that repo: HEAD -> STAGED, and the commits
+//   a file of the working tree, the tree's index       TIA Changes, of that repo, when git gives the repo otherwise
+//                                                      than at the view's last read of it (refreshIfChanged): never
+//                                                      for a file git ignores (logs\, the bridge's session files), nor
+//                                                      for the events of a write the view has read already
+//   the tree's HEAD, the branch it names, packed-refs  TIA History, of that repo: the commits; TIA Changes as for a
+//                                                      file, as HEAD -> STAGED can differ
 //   another branch or tag                              TIA History, of that repo: the names at its commits
 //   a file in changes\reports\ (a change report)       TIA History, of that repo: its count of reports. Git ignores
 //                                                      the folder, so TIA Changes cannot differ
@@ -22,7 +26,8 @@
 // Of the extension:
 //   the setting tiaCoop.language                       both, all repos, and History the objects of each commit too
 //   a refresh button                                   its view, all repos
-//   Stage, Unstage, Discard                            TIA Changes, of that repo (changesView.ts)
+//   Stage, Unstage, Discard                            TIA Changes, of that repo, once: the write's own read, which
+//                                                      its events then find read (changesView.ts)
 //   the folders changed, or a refresh button           the repos are looked for again: when others are found, both
 //                                                      views, all repos; when the same, neither (but the button's)
 // Which answer a view shows when two reads are in flight is in its module's head; which repos, in repos.ts.
@@ -96,7 +101,7 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
         }),
         repos.onDidChange((e) => {
             if (e.files || e.head) {
-                changes.refresh(e.top);
+                void changes.refreshIfChanged(e.top);
             }
             if (e.refs || e.reports) {
                 history.refresh(e.top);

@@ -12,30 +12,50 @@
 //                           in the index>, each untracked again; -f as git refuses a file staged and changed again
 //                           without it, and --cached writes the index only
 //   discardPlan(top, paths) -> {restore, remove, inHead}: restore, the paths whose working tree differs from the index
-//                           (changed or removed); remove, the files the index has no content of: untracked, or only
-//                           added with intent (git add -N); inHead, those of remove the last commit has, as when their
-//                           removal or rename is staged and the file was written again. What Discard loses: the
-//                           working tree's changes of restore, and the files of remove
+//                           (changed or removed), but those only added with intent (git add -N); remove, the files the
+//                           index has no content of: untracked, or only added with intent; inHead, those of remove the
+//                           last commit has, as when their removal or rename is staged and the file was written again.
+//                           What Discard loses: the working tree's changes of restore, and the files of remove
 //   discard(top, plan)      git restore --worktree -- <restore>: each file as the index has it (a staged change stays);
 //                           git rm --cached -q -- <those of remove added with intent>, then git clean -f -q --
 //                           <remove>: deleted from disk. Ignored files are in neither
+//   repoState(top)          -> a text that differs whenever what diff_manifest reads of HEAD, the index or the working
+//                           tree can: git status --porcelain=v2 --branch (HEAD's commit, each file whose index or
+//                           working tree differs, with its ids at HEAD and in the index; each untracked file), and the
+//                           sha1 of each of those files on disk. A file git ignores is not in it, as the worker reads
+//                           none (changes.py, worktree: ls-files --exclude-standard)
 //   blob(top, rev, path)    -> the id of a file's blob at a commit or STAGED (the index); '' where it is not, and for
 //                           WORKTREE (the disk has no blob)
 //   blobText(top, id)       -> the blob's text; '' for no id
 //   git(top, args)          -> git's stdout, run as said below
 //
 // Each write holds in every state git status gives a file (its two letters: changed, new, removed, renamed; staged,
-// not, or both; a staged removal or rename whose file is written again; added with intent), with a commit and
-// without, on an object of one file and of several: git.test.ts, the table, which names each state. Two kinds have no
-// row: a conflict of a merge, as the worker cannot read the index as a tree then, so both sections show its error;
-// a file turned into a link, which no export writes. The rows of TIA Changes offer fewer: Stage and Discard a row of
-// Changes, whose working tree differs from the index; Unstage a row of Staged Changes, which lists nothing before the
-// first commit, so no row offers Unstage there.
+// not, or both; a staged removal or rename whose file is written again; added with intent, also as the new name of a
+// file moved), with a commit and without, on an object of one file and of several: git.test.ts, the table, which names
+// each state. Two kinds have no row: a conflict of a merge, as the worker cannot read the index as a tree then, so both
+// sections show its error; a file turned into a link, which no export writes. The rows of TIA Changes offer fewer:
+// Stage and Discard a row of Changes, whose working tree differs from the index; Unstage a row of Staged Changes,
+// which lists nothing before the first commit, so no row offers Unstage there.
 //
-// Paths are the repo's, with /, as the worker names them. Every command runs with --literal-pathspecs, as a TIA name
-// may hold a character a glob reads ([, *, ?), and with no name git reads a repo from in its environment
-// (python.processEnv). git is the one on PATH, as the worker's. A command that fails throws GitError with git's words.
+// Paths are the repo's, with /, as the worker names them. What a person's git config could change in what git.ts reads
+// is pinned on each command:
+//   every command      -C <the top folder> (toplevel: the folder), so diff.relative has nothing to cut;
+//                      --literal-pathspecs, as a TIA name may hold a character a glob reads ([, *, ?);
+//                      --no-optional-locks, so a read writes no index (and gives no event of it, repos.ts);
+//                      core.quotepath=off, and -z wherever git lists paths, which it then writes as they are, a TIA
+//                      name outside ASCII too
+//   git diff           --no-renames: with renames on (diff.renames, git's default) a file moved and its new name added
+//                      with intent is one rename, and the old name is not listed. --name-only runs no external diff and
+//                      no textconv, and writes no colour
+//   git status         --no-renames as git diff; --untracked-files=all whatever status.showUntrackedFiles says;
+//                      --porcelain=v2, which no status.* setting changes
+//   ls-files, ls-tree  -z; no setting changes which paths they list
+//   rev-parse, cat-file blob  an id, a folder, or the blob as stored: no setting changes them
+// What git does with a file's content (core.autocrlf, its attributes) is the person's, as Git's own Stage does it.
+// Each command runs with no name git reads a repo from in its environment (python.processEnv). git is the one on PATH,
+// as the worker's. A command that fails throws GitError with git's words.
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { processEnv } from './python';
@@ -50,7 +70,8 @@ export class GitError extends Error {
 
 export function git(top: string, args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
-        execFile('git', ['-C', top, '-c', 'core.quotepath=off', '--literal-pathspecs', ...args],
+        execFile('git', ['-C', top, '-c', 'core.quotepath=off', '--literal-pathspecs', '--no-optional-locks',
+            ...args],
             { env: processEnv(process.env), windowsHide: true, maxBuffer: 1 << 30, encoding: 'utf8' },
             (e, stdout, stderr) => {
                 if (e) {
@@ -127,11 +148,12 @@ export interface DiscardPlan {
 
 // The paths of the index only added with intent (git add -N): git diff lists them as new
 async function intentToAdd(top: string, paths: string[]): Promise<Set<string>> {
-    return new Set(names(await git(top, ['diff', '--name-only', '-z', '--diff-filter=A', '--', ...paths])));
+    return new Set(names(await git(top, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', '--',
+        ...paths])));
 }
 
 export async function discardPlan(top: string, paths: string[]): Promise<DiscardPlan> {
-    const changed = new Set(names(await git(top, ['diff', '--name-only', '-z', '--', ...paths])));
+    const changed = new Set(names(await git(top, ['diff', '--name-only', '-z', '--no-renames', '--', ...paths])));
     const intent = await intentToAdd(top, paths);
     const untracked = new Set(names(await git(top, ['ls-files', '-z', '--others', '--exclude-standard', '--',
         ...paths])));
@@ -156,6 +178,28 @@ export async function discard(top: string, plan: DiscardPlan): Promise<void> {
         }
         await git(top, ['clean', '-f', '-q', '--', ...plan.remove]);
     }
+}
+
+// A record of git status --porcelain=v2 -z: "# <header>", "1 <XY> <6 fields> <path>", "u <XY> <8 fields> <path>",
+// "? <path>"; with --no-renames no "2" record. The path of each, after the fields before it
+const BEFORE_PATH: Record<string, number> = { '1': 8, u: 10, '?': 1 };
+
+export async function repoState(top: string): Promise<string> {
+    const records = names(await git(top, ['status', '--porcelain=v2', '--branch', '-z', '--no-renames',
+        '--untracked-files=all']));
+    const files = await Promise.all(records.map(async (r) => {
+        const fields = BEFORE_PATH[r[0]];
+        if (fields === undefined) {
+            return '';
+        }
+        const p = r.split(' ').slice(fields).join(' ');
+        try {
+            return createHash('sha1').update(await fs.promises.readFile(path.join(top, ...p.split('/')))).digest('hex');
+        } catch {
+            return '';                      // not on disk, or a folder (a repo inside)
+        }
+    }));
+    return records.map((r, i) => `${r}\t${files[i]}`).join('\n');
 }
 
 export async function blob(top: string, rev: string, p: string): Promise<string> {

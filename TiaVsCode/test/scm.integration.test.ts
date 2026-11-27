@@ -2,10 +2,11 @@
 // from the change report's fixtures (as the worker's test_changes.py makes one): staged, changed, renamed, removed
 // and HMI objects, a file the report does not read and one it does not compare. The objects are listed, staged and
 // unstaged together with their files, drawn in the tab (side by side and stacked), a commit's objects listed, and a
-// change report written, which TIA History counts and TIA Changes does not read again for; in a repo of two PLCs too,
-// whose objects are grouped by device and have the same names in each. The times, from the request to the tree drawn
-// or the tab's html, are told as the test's diagnostic: diff_manifest of each section and commit, diff_object of each
-// object, first and again, and TIA History drawn again after the report's event.
+// change report written, which TIA History counts and TIA Changes does not read again for; a Stage, which TIA Changes
+// reads once for, its events a while later reading nothing; in a repo of two PLCs too, whose objects are grouped by
+// device and have the same names in each. The times, from the request to the tree drawn or the tab's html, are told as
+// the test's diagnostic: diff_manifest of each section and commit, diff_object of each object, first and again, a Stage
+// from the click to TIA Changes drawn, and TIA History drawn again after the report's event.
 //
 // TIA_VSCODE_PAGES=<folder>: the tab's html of each object drawn is also written there (<name>-side.html,
 // <name>-stacked.html), whole pages for a browser to render, the notes of the comparison on the Changes ones.
@@ -17,13 +18,14 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
 import { LAYOUT_MESSAGE } from '../src/diffView';
-import { CHANGES_VIEW, HISTORY_VIEW, registerScmViews } from '../src/scm';
+import { CHANGES_VIEW, HISTORY_VIEW, registerScmViews, SCM_DELAYS } from '../src/scm';
 import { SaidOnce } from '../src/saidOnce';
 import { Shells } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { WorkerClient } from '../src/workerClient';
-import { draw, fired, git, node, status, tree, until } from './scmSupport';
-import { CLONE, logs, PYTHON, tempDir } from './support';
+import { entryPaths, type Node } from '../src/tiaTree';
+import { checks, draw, fired, git, node, status, tree, until } from './scmSupport';
+import { CLONE, delay, logs, PYTHON, tempDir } from './support';
 import { stub, Uri } from './vscodeStub';
 
 const MAKE_PROJECT = `
@@ -95,11 +97,11 @@ function realViews(t: Parameters<typeof tempDir>[0], make: string) {
         await worker.dispose();
         fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
     });
-    return { root, v, said, l };
+    return { root, v, said, l, settled: checks(v.changes) };
 }
 
 test('the views and the tab on the real worker: listed, staged, unstaged, drawn, with their times', async (t) => {
-    const { root, v, said, l } = realViews(t, MAKE_PROJECT);
+    const { root, v, said, l, settled } = realViews(t, MAKE_PROJECT);
     const pagesDir = process.env.TIA_VSCODE_PAGES;
     const times: string[] = [];
     const timed = async <R>(what: string, f: () => Promise<R>) => {
@@ -166,6 +168,25 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     await stub.commands.get('tiaCoop.stageObject')!(await node(changes, 'Caller2'));
     const again = status(root);
     assert.deepEqual([...CALLER, ...CALLER2].map((f) => again[f]), ['D ', 'D ', 'A ', 'A ']);
+    await draw(changes);
+
+    // Stage: from the click to TIA Changes drawn, one pair of diff_manifest, the write's own; its events, a while later
+    // (the index, the screen's file), find the repo as read and read nothing
+    const manifests = () => l.lines.filter((x) => x.text.startsWith('diff_manifest')).length;
+    const [m0, f0] = [manifests(), fired(CHANGES_VIEW)];
+    const filler = await node(changes, 'Filler');
+    await timed('Stage, from the click to TIA Changes drawn', async () => {
+        await stub.commands.get('tiaCoop.stageObject')!(filler);
+        await draw(changes);
+    });
+    assert.ok(entryPaths(filler as Node).every((f) => status(root)[f] === 'M '), 'Filler staged');
+    const watched = stub.watchers.find((w) => w.pattern.base.fsPath === root && !w.disposed)!;
+    for (const f of ['.git/index.lock', '.git/index', ...entryPaths(filler as Node)]) {
+        watched.changed.fire(Uri.file(path.join(root, ...f.split('/'))));
+    }
+    await delay(SCM_DELAYS.refresh * 2);
+    await settled();
+    assert.deepEqual([manifests() - m0, fired(CHANGES_VIEW) - f0], [2, 1], "one read, the write's");
 
     // A commit's objects
     const history = tree(HISTORY_VIEW);
@@ -191,7 +212,7 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     await until('TIA History asked again', () => fired(HISTORY_VIEW) > historyFired);
     const counted = await draw(history, all);
     times.push(`a change report: TIA History drawn again ${Math.round(performance.now() - event)} ms after the event`);
-    assert.match(counted[0],/· 1 change report\)$/);
+    assert.match(counted[0], /· 1 change report\)$/);
     assert.equal(fired(CHANGES_VIEW), changesFired, 'TIA Changes does not read again');
 
     assert.deepEqual(said, []);
