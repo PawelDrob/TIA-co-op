@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the version-control jobs on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:40:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:02:11-05:00 }
 ---
 
 # TiaAgentStatus internals

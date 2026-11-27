@@ -4,7 +4,7 @@ title: Setup
 description: How to set up this repository on a Windows PC for the AI client you use, with the setup window a person double-clicks or one command for agents, and what the window shows after the first run.
 tags: [setup, tia-portal]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:40:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:02:11-05:00 }
 sources:
   - id: setup
     resource: ../../tools/setup/
