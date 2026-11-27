@@ -5,8 +5,8 @@ if (-not ('Siemens.Engineering.ProjectArchivationMode' -as [type])) {
 }
 
 # The bridges that programs of this repo start (TiaBridge.ps1 -ClientMode): a report run of the TIA dashboard
-# (report-run, or -ReportRun; TiaAgentStatus\reportrun.py) reads the project and makes its change report; a job of the
-# VS Code extension (vc-ui; TiaAgentStatus\vcjob.py) exports, reports and archives. Each keeps out of the way of an
+# (report-run, or -ReportRun; TiaAgentStatus\reportrun.py) reads the project and makes its change report; a
+# version-control job (vc-ui; TiaAgentStatus\vcjob.py) exports, reports and archives. Each keeps out of the way of an
 # agent's bridge on the same TIA.
 
 Describe 'the client mode of TiaBridge.ps1''s parameters' {
@@ -84,13 +84,13 @@ Describe 'a vc-ui bridge' {
         foreach ($name in $others + 'a_tool_added_later') {
             $d = Invoke-BridgeTool $name { param($a) $script:ran++; @{ ok = $true } } (New-Object psobject)
             $d.result.ok | Should Be $false
-            $d.result.refused | Should Be ("$name is refused in a job of the VS Code extension (TiaBridge.ps1 -ClientMode vc-ui): " +
-                                           'it runs tia_status, connect, list, full_export, export, change_report, archive only.')
+            $d.result.refused | Should Be ("$name is refused in the mode for version-control jobs without an agent (TiaBridge.ps1 " +
+                                           '-ClientMode vc-ui): it runs tia_status, connect, list, full_export, export, change_report, archive only.')
         }
         $script:ran | Should Be 0
     }
 
-    It 'says in its state file that it is a job of the VS Code extension' {
+    It 'says in its state file that it is the bridge of a version-control job' {
         Initialize-BridgeContext @{ projectsRoot = $root; maxResponseChars = 20000 }
         $script:Bridge.clientMode = 'vc-ui'
         $script:BridgeState = @{ started = (Get-BridgeStateTime); project = $null; pendingTia = 0 }
@@ -99,7 +99,7 @@ Describe 'a vc-ui bridge' {
     }
 }
 
-Describe 'connect beside a report run or a job of the VS Code extension' {
+Describe 'connect beside a report run or a version-control job' {
     $root = Join-Path $TestDrive 'Projects'
     $runs = Join-Path $root '_bridge\report-runs'
 
@@ -142,7 +142,7 @@ Describe 'connect beside a report run or a job of the VS Code extension' {
         }
     }
 
-    It 'in a job of the VS Code extension, archive makes the archive asked for, in archives\ of the repo' {
+    It 'in a version-control job, archive makes the archive asked for, in archives\ of the repo' {
         Set-FakeTia 'vc-ui'
         $null = Invoke-ConnectTool ('{}' | ConvertFrom-Json)
         $d = Invoke-BridgeTool 'archive' { param($a) Invoke-ArchiveTool $a } ('{"reason": "before the release"}' | ConvertFrom-Json)
@@ -189,14 +189,20 @@ Describe 'connect beside a report run or a job of the VS Code extension' {
         $script:attached | Should Be 0
     }
 
-    It 'of an agent, refuses the repo and the TIA of a job of the VS Code extension that runs, naming the job' {
-        foreach ($more in @{ job = 'full-export' }, @{ job = 'archive'; tia = 1; repo = (Join-Path $root 'zzOther') }) {
+    It 'of an agent, refuses the repo and the TIA of a job that runs, naming the job and who runs it as its record says' {
+        $cases = @(
+            @{ more = @{ job = 'full-export'; caller = 'VS Code' }; who = 'VS Code' }
+            @{ more = @{ job = 'archive'; tia = 1; repo = (Join-Path $root 'zzOther'); caller = 'Line tool' }; who = 'Line tool' }
+            @{ more = @{ job = 'archive' }; who = 'vc-job' }      # a job whose caller gave no name
+        )
+        foreach ($c in $cases) {
             Clear-RunRecords
             Set-FakeTia
-            Write-RunRecord 'zzLine' $more
+            Write-RunRecord 'zzLine' $c.more
             try { $r = Invoke-ConnectTool ('{}' | ConvertFrom-Json) } finally { Clear-RunRecords }
             $r.ok | Should Be $false
-            $r.refused | Should Match "^VS Code runs the job $($more.job) of zzLine on this TIA, since \d\d:\d\d: connect after it ends; VS Code shows when\."
+            $r.refused | Should Match ("^$([regex]::Escape($c.who)) runs the job $($c.more.job) of zzLine on this TIA, since \d\d:\d\d: " +
+                                       'connect after it ends\. Two programs on one TIA have hung it\.$')
             $script:attached | Should Be 0
         }
     }

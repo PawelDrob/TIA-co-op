@@ -1336,22 +1336,24 @@ class ReportRuns(Case):
         self.procs.kill(900)
         self.assertIn('The report run ended without a word', self.text('run-zz-line'))
 
-    def test_a_vs_code_job_shows_as_its_own_and_the_last_report_run_stays(self):
-        """A job of the VS Code extension writes the report run's record (TiaAgentStatus\\vcjob.py), keeping the last run."""
+    def test_a_job_shows_as_its_own_by_who_runs_it_and_the_last_report_run_stays(self):
+        """A job (TiaAgentStatus\\vcjob.py) writes the report run's record, keeping the last run, and its caller's word."""
         end = NOW - datetime.timedelta(hours=1)
         last = {'v': 1, 'pid': 800, 'job': 'report-run', 'started': iso(end - datetime.timedelta(minutes=4)), 'ended': iso(end),
                 'outcome': 'done', 'text': 'Done: TIA as it stood. Committed 8d0e7b4.', 'project': 'zzLine'}
-        self.record(job='archive', step='archive', reportRun=last)
         self.procs.add(901)
         write(st.sessions_dir(self.root), state(901, 900, repo=os.path.join(self.root, 'zz-line'), tia=300, client='vc-ui',
                                                 operation={'name': 'archive', 'since': iso(NOW - datetime.timedelta(minutes=1))}))
-        text = self.text('run-zz-line')
-        self.assertIn('▸ VS Code runs the job archive: archive 5:00', text)
-        self.assertNotIn('change report', text)
-        self.assertIn('Leave TIA alone until it ends: it archives the project.', text)
-        self.assertNotIn('export', text)        # an archive exports nothing
-        self.assertIn('VS Code job: archive', self.text('now-zz-line'))
-        self.assertNotIn('Report run', self.text('now-zz-line'))
+        for caller, who in (('VS Code', 'VS Code'), ('Line tool', 'Line tool'), (None, 'vc-job')):
+            with self.subTest(caller=caller):
+                self.record(job='archive', step='archive', reportRun=last, **({'caller': caller} if caller else {}))
+                text = self.text('run-zz-line')
+                self.assertIn(f'▸ {who} runs the job archive: archive 5:00', text)
+                self.assertNotIn('change report', text)
+                self.assertIn('Leave TIA alone until it ends: it archives the project.', text)
+                self.assertNotIn('export', text)        # an archive exports nothing
+                self.assertIn(f'Job of {who}: archive', self.text('now-zz-line'))
+                self.assertNotIn('Report run', self.text('now-zz-line'))
         self.procs.kill(901)
         self.record(job='archive', ended=iso(NOW), outcome='warnings', text='Archived, with warnings: x.', reportRun=last)
         part = self.parts()['run-zz-line']

@@ -65,7 +65,7 @@ Describe 'TIA''s window after an export: the export ran' {
         $note | Should Be $restored
     }
 
-    It 'in a job of the VS Code extension (vc-ui), minimizes as an agent''s bridge does: it goes by minimizeTiaForExport' {
+    It 'in a version-control job (vc-ui), minimizes as an agent''s bridge does: it goes by minimizeTiaForExport' {
         Initialize-WindowSession
         $script:Bridge.clientMode = 'vc-ui'
         Enter-ExportWindow 100

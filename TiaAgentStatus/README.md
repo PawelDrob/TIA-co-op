@@ -14,9 +14,10 @@ From the state files of [TiaBridge](../TiaBridge/README.md):
   Its one button, **Make a change report of TIA now**, makes the change report of a project as your open TIA holds it,
   without an agent: through TiaBridge it exports the project, commits that and makes the report
   ([how](../docs/user/tia-agent-status.md#a-change-report-without-an-agent)).
-- **VS Code jobs:** what the VS Code extension runs on your open TIA without an agent, through TiaBridge: an export of the
-  project or of some objects into the working tree, an export with commit and change report, an archive. A change report
-  between two commits, or a commit and the working tree, needs no TIA.
+- **Version-control jobs:** what a program, such as the VS Code extension, runs on your open TIA without an agent,
+  through TiaBridge: an export of the project or of some objects into the working tree, an export with commit and change
+  report, an archive. A change report between two commits, or a commit and the working tree, needs no TIA. The program
+  says who it is, and the dashboard and an agent's refused connect name it so.
 - **Status line:** a TIA row in the Claude Code session that started the bridge.
 - **Watcher:** a pane in [herdr](https://herdr.dev), a terminal workspace for agents, that adds the TIA state to each agent's
   tab label, sends notifications and shows all bridges as a table.
@@ -26,8 +27,8 @@ From the state files of [TiaBridge](../TiaBridge/README.md):
 ## What it does not
 
 - Write the state files, or start or stop an HMI preview.
-- Touch TIA, except through that button's report run and the VS Code jobs, which save nothing and change nothing in the
-  project, and wait while a bridge or another program is connected to that TIA.
+- Touch TIA, except through that button's report run and the version-control jobs, which save nothing and change nothing
+  in the project, and wait while a bridge or another program is connected to that TIA.
 - Answer other machines: `127.0.0.1` or `localhost` only, as it has no login; a proxy such as `tailscale serve` gets 403.
   Anyone on this machine can read it.
 - See a message box of a TIA with a window as such: only as no CPU, after `--quiet-minutes`.
@@ -91,15 +92,16 @@ TIA row, or nothing when the session's bridge holds no TIA.
 Options: `--every S` (default 5 s), `--quiet-minutes M` (default 5), `--root DIR` (the projects root), `--once` (one round,
 printed as plain text).
 
-**VS Code jobs:** the extension starts them; by hand:
+**Version-control jobs:** a program starts them, the VS Code extension among them, and names itself with `--caller`
+(default `vc-job`); by hand:
 
 ```
-<repo>\.venv\Scripts\python.exe -X utf8 <repo>\TiaAgentStatus vc-job full-export --repo <project repo>
+<repo>\.venv\Scripts\python.exe -X utf8 <repo>\TiaAgentStatus vc-job full-export --repo <project repo> --caller "my tool"
 ```
 
 The other jobs are `snapshot-report`, `selective-export --kind K --names N...`, `archive` and `change-report`; each one's
 options, with what they do, are in its help (`vc-job <job> --help`), and what the job does in
-[the internals](../docs/dev/tools/tia-agent-status.md#vs-code-jobs).
+[the internals](../docs/dev/tools/tia-agent-status.md#version-control-jobs).
 
 TiaBridge has to run for anything live; history and change reports show without one. herdr is needed only for the watcher:
 the dashboard uses it when it is there, works without it, and renames and notifies nothing. git gives the commit subjects of

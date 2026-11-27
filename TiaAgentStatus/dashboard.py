@@ -515,15 +515,16 @@ class Dashboard:
 
     def run_view(self, folder, path, rows, runs):
         """The report run of a project as its part shows it: running (its record, the call of its bridge), else its last
-        record and why the button waits, if it does. A job of the VS Code extension writes the same record: while it runs,
-        job names it, and the last report run is the one its record keeps (reportrun.last_report_run)."""
+        record and why the button waits, if it does. A job (vcjob.py) writes the same record: while it runs, job names it
+        and caller who runs it, and the last report run is the one its record keeps (reportrun.last_report_run)."""
         record = next((r for k, r in runs.items() if k.casefold() == folder.casefold()), None)
         live = bool(record) and reportrun.is_running(record, self.procs)
         since = self.just_started(folder, record)
         job = reportrun.job_of_record(record)
         view = {'record': reportrun.last_report_run(record), 'running': live or bool(since),
                 'since': st.parse_time(record['started']) if live else since,
-                'job': job if live and job != reportrun.CLIENT else '', 'doing': '', 'waits': ''}
+                'job': job if live and job != reportrun.CLIENT else '', 'caller': reportrun.caller_of(record),
+                'doing': '', 'waits': ''}
         if live:
             bridge = next((r['state'] for r in rows if r['state'].get('pid') == record.get('bridge')), {})
             view['doing'] = statusline.operation_text(bridge['operation']) if bridge.get('operation') else str(record.get('step') or '')
@@ -539,7 +540,7 @@ class Dashboard:
         (the run itself checks the TIA too, and an agent's bridge on it)."""
         for k, r in runs.items():
             if reportrun.is_running(r, self.procs) or self.just_started(k, r):
-                return reportrun.going(r.get('project') or k, r.get('job'))
+                return reportrun.going(r.get('project') or k, r)
         for k in self.starting:
             if self.just_started(k, None) and k not in runs:
                 return reportrun.going(k)
@@ -605,8 +606,9 @@ class Dashboard:
                           'Ask the agent what it will do about it.')
         return status('quiet', IDLE)
 
-    def agent(self, r, now, calls):
-        """What the page says of one bridge, or of a TIA without a window its bridge left."""
+    def agent(self, r, now, calls, runs=None):
+        """What the page says of one bridge, or of a TIA without a window its bridge left. runs: the records of the report
+        runs and jobs (reportrun.records), where a job's bridge finds who runs it."""
         s, info = r['state'], r['info']
         tia, op = s.get('tia'), s.get('operation')
         state = self.state(r, calls)
@@ -623,8 +625,7 @@ class Dashboard:
                 'time': statusline.elapsed(op.get('since'), now) if op and not r.get('orphan') else '',
                 'since': when_text(since, now) if since else '',
                 'note': '' if r.get('orphan') else self.agent_note(r), 'ended': bool(r.get('orphan')), 'tia': tia_words, 'gone': bool(tia and not info),
-                # the client of a bridge a program of this repo started (report-run, vc-ui), '' for an agent's
-                'program_client': s.get('client') if s.get('client') in reportrun.JOB_CLIENTS else '',
+                'program': program_of(s, runs or {}),
                 'tia_project': project if project and project.casefold() != folder_of(s.get('repo')).casefold() else '',
                 'prompt': '' if state['what'].startswith(TIA_ASKS) else table.prompt_text(s.get('lastPrompt'))}
 
@@ -645,10 +646,10 @@ class Dashboard:
             found = self.projects(rows, previews(previews_folder(), self.procs))
             runs = reportrun.records(self.root)
             for p in found:
-                p['agents'] = [self.agent(r, now, p['calls']) for r in p['rows']]
+                p['agents'] = [self.agent(r, now, p['calls'], runs) for r in p['rows']]
                 p['run'] = self.run_view(p['name'], p['path'], rows, runs)
             found.sort(key=lambda p: RANK[worst(p)['kind']] if p['agents'] else len(RANK))     # stable: newest first in each
-            free = [self.agent(r, now, []) for r in rows if not r['state'].get('repo')]
+            free = [self.agent(r, now, [], runs) for r in rows if not r['state'].get('repo')]
             summary, waiting = summary_html(found, free)
             self.publish({'summary': summary, 'list': list_html(found, self.root), 'pane': pane_html(found),
                           **{key: text for p in found for key, text in project_parts(p, now).items()},
@@ -761,11 +762,23 @@ def row_html(p, now):
     return f'<span class="name">{esc(p["name"])}</span><span class="when">{esc(when)}</span>{state_html(s, more)}'
 
 
+def program_of(s, runs):
+    """Whose a bridge is when a program of this repo started it, '' for an agent's: the dashboard's report run, or a job
+    by who runs it, as the record whose bridge it is says (reportrun.caller_of)."""
+    client = s.get('client')
+    if client == reportrun.CLIENT:
+        return 'Report run'
+    if client != reportrun.VC_CLIENT:
+        return ''
+    record = next((r for r in runs.values() if r.get('bridge') == s.get('pid') and st.same_path(r.get('repo'), s.get('repo'))), None)
+    return f'Job of {reportrun.caller_of(record)}'
+
+
 def label(p, i):
-    """Whose a line is: the dashboard's report run, a job of the VS Code extension, or which agent's when there are two."""
-    client = p['agents'][i].get('program_client')
-    if client:
-        return 'Report run: ' if client == reportrun.CLIENT else 'VS Code job: '
+    """Whose a line is: the program's that started its bridge, or which agent's when there are two."""
+    program = p['agents'][i].get('program')
+    if program:
+        return f'{program}: '
     return f'Agent {i + 1}: ' if len(p['agents']) > 1 else ''
 
 
@@ -862,7 +875,7 @@ def run_html(view, name, now):
     it does, and how the last run ended."""
     if view['running']:
         time_ = statusline.elapsed(view['since'].isoformat(), now) if view['since'] else ''
-        what = f'VS Code runs the job {view["job"]}' if view['job'] else 'Making a change report'
+        what = f'{view["caller"]} runs the job {view["job"]}' if view['job'] else 'Making a change report'
         out = [f'<p class="run"><b>{MARKS["run"]} {esc(what)}: {esc(view["doing"])}</b> <span class="time">{esc(time_)}</span></p>']
         if view.get('step') == 'connect':
             out.append('<p class="run plain">TIA may ask to allow access: answer it in TIA.</p>')

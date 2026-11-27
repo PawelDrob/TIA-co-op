@@ -4,7 +4,7 @@ title: Developer overview
 description: What this repository is for, how its five tools and their helpers fit together, and where to read on when you change them.
 tags: [dev, overview]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T12:58:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T19:32:00-05:00 }
 ---
 
 # Developer overview
@@ -48,7 +48,7 @@ TiaBridge ---------- Openness ----------> TIA Portal V20
 | TiaChangeReports | Python | hmipreview, for the HMI part | [TiaChangeReports](tools/tia-change-reports.md) |
 | TiaHmiGenerator | Python; plain JavaScript in the browser | Nothing of the others | [TiaHmiGenerator](tools/tia-hmi-generator.md) |
 | TiaArchiveCompare | Python with tkinter | TiaBridge as a child, TiaChangeReports | [TiaArchiveCompare](tools/tia-archive-compare.md) |
-| TiaAgentStatus | Python | Reads the bridge's files; `tools\dashboard\` for its page; TiaBridge as a child for a report run and a VS Code job | [TiaAgentStatus](tools/tia-agent-status.md) |
+| TiaAgentStatus | Python | Reads the bridge's files; `tools\dashboard\` for its page; TiaBridge as a child for a report run and a version-control job | [TiaAgentStatus](tools/tia-agent-status.md) |
 
 One clone holds them all ([why](decisions.md#scope)). Every Python tool runs on the one `.venv` of the clone.
 

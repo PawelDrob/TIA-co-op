@@ -4,7 +4,7 @@ title: TIA agent status
 description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, and how the dashboard's button makes a change report without an agent.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T17:31:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T19:32:00-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -79,7 +79,7 @@ The next report, yours or an agent's, starts from that commit.
   `.gitignore`: the run then commits that line, with the logs the connect took out of git, and makes the report of that
   commit.
 - **It waits, and says why,** while a bridge is connected to that TIA or that repo, or another program is attached to that
-  TIA (two programs on one TIA have hung it), while another report run or a job of the VS Code extension goes on, and
+  TIA (two programs on one TIA have hung it), while another report run or a version-control job goes on, and
   while the repo has files not committed (the report would hold them). An agent's bridge in turn does not connect to that
   TIA or repo while the run goes on. A file of the repo you save, make or remove while the run connects, as while TIA
   asks whether to allow access, stays as you left it: the run stops before the export and names it, or, when the connect
@@ -93,8 +93,10 @@ The next report, yours or an agent's, starts from that commit.
   stub. An `index.md` a pull or checkout removes while the run connects comes back as that stub, and the run says it
   leaves it as it is. A doc whose removal you staged, and which you wrote back as that commit has it while the run
   connects, is removed as the connect's stub, its text still in that commit, and the run says it removed it.
-- **A job of the VS Code extension** on the project shows on its part by name while it runs, as `VS Code job:` on the
-  bridge's line. The line under the button still says how the last report run ended.
+- **A version-control job** on the project, which a program such as the VS Code extension starts, shows on its part by
+  name and by the name of who runs it, as that program gives it, while it runs: `VS Code runs the job archive`, and
+  `Job of VS Code:` on the bridge's line. A program that gives no name shows as `vc-job`. The line under the button still
+  says how the last report run ended.
 - The run goes on when you close the dashboard, and the page shows it again when you open it. Its record and the bridge's
   output are in `<projects root>\_bridge\report-runs\`.
 

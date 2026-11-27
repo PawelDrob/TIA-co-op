@@ -5,8 +5,8 @@
 
 # The clients that read the whole result: programs of this repo that drive the bridge over MCP and read fields
 # the short one leaves to the log (TiaArchiveCompare\runner\bridge.py: full_export details, background_open steps), by the
-# name their initialize sends. A report run of the TIA dashboard and a job of the VS Code extension (TiaBridge.ps1
-# -ClientMode report-run or vc-ui) read the whole one too.
+# name their initialize sends. A report run of the TIA dashboard and a version-control job (TiaBridge.ps1
+# -ClientMode report-run or vc-ui) read the whole one too, by their mode, whatever name their caller gives.
 # Tests\Results.Tests.ps1 holds the names against the clients' code.
 $script:WholeResultClients = @('TiaArchiveCompare')
 

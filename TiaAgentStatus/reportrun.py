@@ -11,10 +11,10 @@ record's process runs and the record has not ended (TiaBridge\\Tools\\Session.ps
 Nothing is committed when the export did not hold the whole project: the repo goes back to its last commit, the logs of the
 run's calls kept, so a change no export reached is never in a report as no change.
 
-The jobs of the VS Code extension (vcjob.py) run on the same core: a Job says what a run does once connected. They share
-the hold, the record and its folder, so a report run and a job keep off each other as they keep off an agent's bridge.
-A job's record keeps the last report run's as reportRun, and its bridge has a log of its own: the dashboard still shows
-how its last run ended.
+The jobs (vcjob.py) run on the same core: a Job says what a run does once connected. They share the hold, the record
+and its folder, so a report run and a job keep off each other as they keep off an agent's bridge. A job's record keeps
+who runs it as caller, the word its caller gives, and the last report run's as reportRun, and its bridge has a log of its
+own: the dashboard still shows how its last run ended.
 """
 import datetime
 import functools
@@ -55,7 +55,8 @@ IGNORES = ('.tiabridge-session.json', '.tiabridge-session.json.*.tmp', '*.' + '[
 NAMED = 5                   # files not committed named in a refusal
 FAILED_NAMED = 3            # objects that did not export named in a failure
 CLIENT = 'report-run'       # the client of a report run's bridge in its state file (TiaBridge\State.ps1)
-VC_CLIENT = 'vc-ui'         # the client of the bridge of a job of the VS Code extension (vcjob.py)
+VC_CLIENT = 'vc-ui'         # the client of the bridge of a job (vcjob.py)
+CALLER = 'vc-job'           # who runs a job whose caller gave no name (vc-job --caller): the command that started it
 JOB_CLIENTS = (CLIENT, VC_CLIENT)     # the bridges a program of this repo starts, not an agent
 BRIDGE_ON_IT = 'Not now: a bridge is connected to this TIA.'
 PUT_BACK = 'Nothing was committed; the repo is as it was.'
@@ -65,10 +66,11 @@ PROGRESS_EVERY = 0.5        # seconds: the record takes an object's progress at 
 READER_WAIT = 10            # seconds close waits for the reader of the bridge's stderr after the bridge ended
 
 
-def going(project, job=None):
-    """The words for a run of project that is going on; job, its record's: a job of the VS Code extension."""
-    if job and job != CLIENT:
-        return f'Not now: the VS Code job {job} of {project} is going on.'
+def going(project, r=None):
+    """The words for a run of project that is going on; r, its record when there is one: a job's names who runs it."""
+    job = job_of_record(r)
+    if job != CLIENT:
+        return f'Not now: {caller_of(r)} runs the job {job} of {project}.'
     return f'Not now: a report run of {project} is going on.'
 
 
@@ -194,6 +196,12 @@ def job_of_record(r):
     return (r or {}).get('job') or CLIENT
 
 
+def caller_of(r):
+    """Who runs the job of record r: the word its caller gave (vc-job --caller), else CALLER."""
+    c = (r or {}).get('caller')
+    return c if isinstance(c, str) and c.strip() else CALLER
+
+
 def last_report_run(r):
     """The dashboard's last report run of a repo whose record is r: r itself, or the one a job's record keeps, or None."""
     if job_of_record(r) == CLIENT:
@@ -234,7 +242,7 @@ class Record:
 
     def emit(self, msg):
         """msg to the stream, if any; the caller holds the lock. A stream that fails is dropped: its reader went away
-        (VS Code closed), and the run goes on without it, as a detached one has to."""
+        (the caller closed), and the run goes on without it, as a detached one has to."""
         if not self.stream:
             return
         try:
@@ -508,7 +516,7 @@ def other_run(root, folder, procs, pid):
     """The words for a report run or job but this one that runs, '' when none does."""
     for other, r in records(root).items():
         if other.casefold() != folder.casefold() and r.get('pid') != pid and is_running(r, procs):
-            return going(r.get('project') or other, r.get('job'))
+            return going(r.get('project') or other, r)
     return ''
 
 
@@ -526,8 +534,9 @@ def folder_of(repo):
 class Job:
     """What a run does once its bridge is connected to the user's TIA, and its words. This one is the dashboard's report
     run: export, commit, change report, in a repo with every file committed, put back when it cannot commit the whole
-    project. The jobs of the VS Code extension are in vcjob.py."""
+    project. The jobs are in vcjob.py."""
     name = CLIENT           # the record's job; the bridge's client mode is the report run's, else vc-ui
+    caller = None           # who runs a job, in its record (caller_of); the report run's record has none
     clean = True            # refuses a repo with files not committed, stops at files changed, made or removed since,
                             # and puts the repo back after a failed export or commit
     title = 'TIA dashboard'     # the commit's subject starts so
@@ -569,7 +578,7 @@ def run(repo, root, start_bridge, procs, pid=None, job=REPORT_RUN, stream=None):
     held = hold(root, folder)
     if not held:
         r = read_record(root, folder) or {}
-        return {'outcome': 'refused', 'text': going(r.get('project') or folder, r.get('job'))}
+        return {'outcome': 'refused', 'text': going(r.get('project') or folder, r)}
     try:
         return run_held(repo, root, start_bridge, procs, pid, job, stream)
     finally:
@@ -581,7 +590,7 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     pid = pid or os.getpid()
     mine = read_record(root, folder)
     if mine and mine.get('pid') != pid and is_running(mine, procs):
-        return {'outcome': 'refused', 'text': going(mine.get('project') or folder, mine.get('job'))}
+        return {'outcome': 'refused', 'text': going(mine.get('project') or folder, mine)}
     try:
         with open(os.path.join(repo, OWN), encoding='utf-8-sig') as f:
             path = json.load(f).get('projectPath')
@@ -590,6 +599,8 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     # a job's record stands where the report run's did: it keeps the last report run, which the dashboard shows
     last = None if job.name == CLIENT else last_report_run(mine)
     kept = {'reportRun': last} if last else {}
+    if job.caller:
+        kept['caller'] = job.caller
     rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,
                  **kept)
     bridge = connecting = None

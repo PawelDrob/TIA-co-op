@@ -1,14 +1,16 @@
-"""A job of the VS Code extension (TiaVsCode) on a project: the version-control calls of TiaBridge, made without an agent
-(docs\\adr\\0005-vs-code-extension-for-tia-vc-and-status.md). The extension starts it as a process of its own, which
-outlives VS Code, and reads its record and, while it runs, its JSON lines on stdout (--jsonl).
+"""A job on a project: the version-control calls of TiaBridge, made without an agent. Its caller, a program, starts it
+as a process of its own, which outlives the caller, names itself with --caller, and reads the job's record and, while it
+runs, its JSON lines on stdout (--jsonl). The VS Code extension (TiaVsCode;
+docs\\adr\\0005-vs-code-extension-for-tia-vc-and-status.md) is one caller.
 
 The jobs that attach to TIA run on the core of the dashboard's report run (reportrun.py): its hold and its record in
 <projectsRoot>\\_bridge\\report-runs\\<repo folder>.json, written before the job looks for a bridge on the same TIA or repo,
 so an agent's bridge refuses that TIA and repo while the job runs (TiaBridge\\Tools\\Session.ps1), and a job, a report run
 and an agent's bridge keep off each other. Their bridge runs as TiaBridge.ps1 -ClientMode vc-ui: tia_status, connect,
 list, full_export, export, change_report and archive, no write tool, no session archive, and TIA's window minimized for
-an export as minimizeTiaForExport says. Its stderr goes to <repo folder>.vc-job.log beside the record, and the record keeps
-the dashboard's last report run of the repo: the dashboard tells a job from its own run.
+an export as minimizeTiaForExport says. Its stderr goes to <repo folder>.vc-job.log beside the record. The record keeps
+who runs the job (caller: the word --caller gives, the client name of its bridge in initialize too; vc-job when none is
+given) and the dashboard's last report run of the repo: the dashboard tells a job from its own run, by its caller's word.
 
 full-export       full_export into the working tree, which may hold files not committed: nothing is committed or put
                   back; outcome warnings when objects did not export or files were kept.
@@ -32,18 +34,17 @@ from TiaAgentStatus import reportrun as rr
 from TiaAgentStatus import state as st
 from TiaAgentStatus import watch
 
-CLIENT_NAME = 'tia-vscode-job'       # the clientInfo name its bridge gets in initialize
 MODE = ('-ClientMode', rr.VC_CLIENT)
 LOG = '.vc-job.log'                  # after the repo folder: its bridge's log, beside the report run's <repo folder>.log
 REPORTS = 'changes/reports'          # the repo's folder of report pages, ignored by git as the bridge's change_report has it
 REPORT_MINUTES = 30                  # as the bridge's change_report: a report that takes longer hangs
-ARCHIVE_REASON = 'vs-code'           # an archive's reason, in its file name, when none is given
+ARCHIVE_REASON = 'vc-job'            # an archive's reason, in its file name, when none is given
 EXIT = {'done': 0, 'same': 0, 'warnings': 2}     # any other outcome: 1
 
 
 class VcJob(rr.Job):
-    """A job of the VS Code extension that works in the working tree: it may hold files not committed, and nothing is
-    committed or put back."""
+    """A job that works in the working tree: it may hold files not committed, and nothing is committed or put back."""
+    caller = rr.CALLER
     clean = False
     again = 'run the job again'
     no_project = 'A job works on a project an agent has connected to.'
@@ -121,16 +122,18 @@ class Archive(VcJob):
 
 
 class Snapshot(rr.Job):
-    """The report run's export, commit and change report (reportrun.Job), started from VS Code."""
+    """The report run's export, commit and change report (reportrun.Job), as a job: started by its caller."""
     name = 'snapshot-report'
+    caller = rr.CALLER
     title = 'TIA snapshot'
     again = 'run the job again'
     no_project = VcJob.no_project
 
 
-def start_bridge(root, folder, extra=()):
-    """What starts the bridge of a job: TiaBridge.ps1 -ClientMode vc-ui, called as reportrun.run calls it."""
-    return lambda on_progress: rr.McpBridge(root, folder, extra, on_progress=on_progress, mode=MODE, client=CLIENT_NAME,
+def start_bridge(root, folder, extra=(), caller=rr.CALLER):
+    """What starts the bridge of a job: TiaBridge.ps1 -ClientMode vc-ui, called as reportrun.run calls it, with who runs
+    the job as its client name in initialize."""
+    return lambda on_progress: rr.McpBridge(root, folder, extra, on_progress=on_progress, mode=MODE, client=caller,
                                             log=folder + LOG)
 
 
@@ -197,7 +200,7 @@ def change_report(repo, rev1=None, rev2=None, title=None, working_tree=False, re
         if title:
             args += ['--title', title]
         res = report(args)
-    except Exception as e:      # the extension says it, whatever it was
+    except Exception as e:      # the caller says it, whatever it was
         return {'outcome': 'failed', 'text': f"Failed at change_report: {str(e).rstrip('.')}."}
     rel = os.path.relpath(os.path.abspath(str(res.get('page') or page)), os.path.abspath(repo))
     out = {'outcome': 'done', 'text': f"Done: {rel}.", 'page': rel, 'before': before, 'after': after or 'working tree'}
@@ -208,14 +211,17 @@ def change_report(repo, rev1=None, rev2=None, title=None, working_tree=False, re
 
 
 def job_of(a):
-    """The Job of the command line's subcommand."""
+    """The Job of the command line's subcommand, with who runs it: --caller, its spaces made one, else CALLER."""
     if a.job == 'full-export':
-        return FullExport(a.full)
-    if a.job == 'snapshot-report':
-        return Snapshot()
-    if a.job == 'selective-export':
-        return SelectiveExport(a.kind, a.names, a.device, a.library)
-    return Archive(a.reason)
+        job = FullExport(a.full)
+    elif a.job == 'snapshot-report':
+        job = Snapshot()
+    elif a.job == 'selective-export':
+        job = SelectiveExport(a.kind, a.names, a.device, a.library)
+    else:
+        job = Archive(a.reason)
+    job.caller = ' '.join((a.caller or '').split()) or rr.CALLER
+    return job
 
 
 def jsonl(msg):
@@ -234,7 +240,8 @@ def main(a):
         except st.SettingsUnreadable as e:
             r = {'outcome': 'refused', 'text': rr.settings_unreadable(e)}
         else:
-            r = rr.run(repo, root, start_bridge(root, rr.folder_of(repo)), WinProcesses(), job=job_of(a),
+            job = job_of(a)
+            r = rr.run(repo, root, start_bridge(root, rr.folder_of(repo), caller=job.caller), WinProcesses(), job=job,
                        stream=jsonl if a.jsonl else None)
     try:
         if a.jsonl:

@@ -6,8 +6,8 @@ param(
     [switch]$NoTools,           # tests: register no bridge tools
     [string]$SettingsPath = "", # default: settings.json next to this script
     # who drives the bridge, which decides its tools (Bridge.ps1, $script:ClientModeTools): mcp, an agent (the default);
-    # report-run, a report run of the TIA dashboard (TiaAgentStatus\reportrun.py); vc-ui, a job of the VS Code extension
-    # (TiaAgentStatus\vcjob.py)
+    # report-run, a report run of the TIA dashboard (TiaAgentStatus\reportrun.py); vc-ui, a version-control job, which a
+    # program starts without an agent (TiaAgentStatus\vcjob.py)
     [ValidateSet('mcp', 'report-run', 'vc-ui')][string]$ClientMode = '',
     [switch]$ReportRun          # the same as -ClientMode report-run
 )

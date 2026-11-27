@@ -23,10 +23,10 @@ dashboard   a local page on 127.0.0.1, port P (default 8771): what happens to th
 report-run  the change report of the project of repo R as the user's TIA holds it, without an agent: what the
             dashboard's button starts. Attaches through TiaBridge, exports, commits and runs change_report; its record
             in <root>\\_bridge\\report-runs\\ says how it went. Refuses while a bridge is on that TIA or repo.
-vc-job      a job of the VS Code extension on the project of repo R (vcjob.py): full-export, snapshot-report,
+vc-job      a job on the project of repo R, for a program that starts it (vcjob.py): full-export, snapshot-report,
             selective-export, archive or change-report. All but change-report attach through TiaBridge -ClientMode
-            vc-ui and keep a record as a report run does. Exits 0 when done, 2 with warnings, 1 when refused or
-            failed. vc-job --help says what each job does, vc-job <job> --help its options.
+            vc-ui and keep a record as a report run does, with who runs the job (--caller). Exits 0 when done, 2 with
+            warnings, 1 when refused or failed. vc-job --help says what each job does, vc-job <job> --help its options.
 --root      the projects root (default: projectsRoot of TiaBridge\\settings.json, in any case of the name, else
             %USERPROFILE%\\TIA-Projects). The settings are read as strict JSON: the bridge takes more (single quotes,
             names without quotes), and a file only it can read stops a command that has no --root, with the file named.
@@ -72,8 +72,8 @@ VC_JOBS = {      # what each job does, as vc-job --help lists them
 def add_vc_job(sub):
     """The vc-job command and its subcommands (vcjob.py), each option with its help: the README points to it."""
     v = sub.add_parser('vc-job', description=(
-        'A job of the VS Code extension on the project of a repo. Exits 0 when done, 2 with warnings, 1 when refused or '
-        'failed. Each job lists its options: vc-job <job> --help.'))
+        'A job on the project of a repo, for a program that starts it. Exits 0 when done, 2 with warnings, 1 when refused '
+        'or failed. Each job lists its options: vc-job <job> --help.'))
     jobs = v.add_subparsers(dest='job', required=True, metavar='<job>')
     parsers = {name: jobs.add_parser(name, help=words, description=words[0].upper() + words[1:] + '.')
                for name, words in VC_JOBS.items()}
@@ -82,6 +82,9 @@ def add_vc_job(sub):
         if name != 'change-report':
             p.add_argument('--root', help='the projects root (default: projectsRoot of TiaBridge\\settings.json, else '
                                           '%%USERPROFILE%%\\TIA-Projects); the job\'s record is in <root>\\_bridge\\report-runs\\')
+            p.add_argument('--caller', help="who runs the job, a name: the job's record keeps it, the TIA dashboard and an "
+                                            "agent's refused connect show it, its bridge gets it as the client's name "
+                                            '(default: vc-job)')
         p.add_argument('--jsonl', action='store_true', help='the result as a JSON line on stdout' if name == 'change-report' else
                        'each step and progress event as a JSON line on stdout as it happens, then the result')
     parsers['full-export'].add_argument('--full', action='store_true', help="pass full: true to the bridge's full_export, "
@@ -92,7 +95,7 @@ def add_vc_job(sub):
     s.add_argument('--names', required=True, nargs='+', help='exact names, or wildcards with * and ?')
     s.add_argument('--device', help='the PLC or HMI device; needed when the project has several')
     s.add_argument('--library', help='for a library kind: a global library open in TIA (default: the project library)')
-    parsers['archive'].add_argument('--reason', help='a word in the archive\'s file name (default: vs-code)')
+    parsers['archive'].add_argument('--reason', help='a word in the archive\'s file name (default: vc-job)')
     c = parsers['change-report']
     c.add_argument('--rev1', help='the commit before (default: the one before --rev2, or HEAD with --working-tree)')
     after = c.add_mutually_exclusive_group()

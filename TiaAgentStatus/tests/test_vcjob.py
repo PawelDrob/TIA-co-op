@@ -1,4 +1,4 @@
-"""The jobs of the VS Code extension on made-up project repos (real git), against a stand-in for the bridge they start,
+"""The version-control jobs on made-up project repos (real git), against a stand-in for the bridge they start,
 and once against TiaBridge.ps1 -ClientMode vc-ui with stand-ins for its tools: what each job leaves in the working tree,
 what its record says, how it keeps off a report run and an agent's bridge, and the bridge's progress lines in the
 record and on stdout."""
@@ -36,7 +36,7 @@ class VcFakeBridge(FakeBridge):
         self.on_progress, self.progress = on_progress, progress
         self.selective = selective or (lambda args: put(repo, 'plc/blocks/Pump.s7dcl', 'pump') or
                                        {'ok': True, 'kind': args['kind'], 'items': [{'name': 'Pump', 'ok': True}]})
-        self.archive = archive or {'ok': True, 'file': 'archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20'}
+        self.archive = archive or {'ok': True, 'file': 'archives\\tia-co-op-zzLine-2026-11-26_120000-vc-job.zap20'}
 
     def call(self, name, args):
         if name in ('full_export', 'export'):
@@ -281,19 +281,19 @@ class Jobs(unittest.TestCase):
         r = self.run_job(vcjob.Archive('before release'))
         self.assertEqual(self.bridge.calls[2], ('archive', {'reason': 'before release'}))
         self.assertEqual(r['outcome'], 'done')
-        self.assertEqual(r['archive'], 'archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20')
-        self.assertEqual(r['text'], 'Archived: archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20.')
+        self.assertEqual(r['archive'], 'archives\\tia-co-op-zzLine-2026-11-26_120000-vc-job.zap20')
+        self.assertEqual(r['text'], 'Archived: archives\\tia-co-op-zzLine-2026-11-26_120000-vc-job.zap20.')
         self.assertEqual(r['removed'], [])
-        self.assertEqual(vcjob.Archive(None).reason, 'vs-code')
+        self.assertEqual(vcjob.Archive(None).reason, 'vc-job')
 
     def test_archive_says_which_archives_the_bridge_removed_beyond_those_kept(self):
-        removed = ['tia-co-op-zzLine-2026-11-01_120000-vs-code.zap20', 'tia-co-op-zzLine-2026-11-02_120000.zap20']
-        r = self.run_job(vcjob.Archive(), archive={'ok': True, 'file': 'archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20',
+        removed = ['tia-co-op-zzLine-2026-11-01_120000-vc-job.zap20', 'tia-co-op-zzLine-2026-11-02_120000.zap20']
+        r = self.run_job(vcjob.Archive(), archive={'ok': True, 'file': 'archives\\tia-co-op-zzLine-2026-11-26_120000-vc-job.zap20',
                                                    'removed': removed})
         self.assertEqual(r['outcome'], 'done')
         self.assertEqual(r['removed'], removed)
-        self.assertEqual(r['text'], 'Archived: archives\\tia-co-op-zzLine-2026-11-26_120000-vs-code.zap20; removed as older than '
-                                    'the archives kept: tia-co-op-zzLine-2026-11-01_120000-vs-code.zap20, '
+        self.assertEqual(r['text'], 'Archived: archives\\tia-co-op-zzLine-2026-11-26_120000-vc-job.zap20; removed as older than '
+                                    'the archives kept: tia-co-op-zzLine-2026-11-01_120000-vc-job.zap20, '
                                     'tia-co-op-zzLine-2026-11-02_120000.zap20.')
 
     def test_archive_that_tia_refuses_fails_in_its_words(self):
@@ -320,8 +320,23 @@ class Jobs(unittest.TestCase):
         self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: a report run of zzOther is going on.'))
         rr.Record(self.root, 'zzOther', pid=6000, job='full-export', project='zzOther', repo=other)
         r = rr.run(self.repo, self.root, lambda _: FakeBridge(self.repo), self.procs, pid=RUNNER)
-        self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: the VS Code job full-export of zzOther is going on.'))
+        self.assertEqual((r['outcome'], r['text']), ('refused', 'Not now: vc-job runs the job full-export of zzOther.'))
         self.assertEqual(rr.read_record(self.root, 'zzOther')['pid'], 6000)
+
+    def test_who_runs_a_job_is_in_its_record_and_in_the_words_of_a_run_it_keeps_off(self):
+        """Who runs a job is the word its caller gives (vc-job --caller); a job named by nobody is vc-job's."""
+        other = make_repo(self.root, 'zzOther', r'C:\P\zzOther\zzOther.ap20')
+        self.procs.add(6000, 1, 'python.exe')
+        for caller in ('VS Code', 'Line tool'):
+            with self.subTest(caller=caller):
+                job = vcjob.Archive()
+                job.caller = caller
+                self.assertEqual(self.run_job(job)['caller'], caller)
+                rr.Record(self.root, 'zzOther', pid=6000, job='full-export', caller=caller, project='zzOther', repo=other)
+                r = rr.run(self.repo, self.root, lambda _: FakeBridge(self.repo), self.procs, pid=RUNNER)
+                self.assertEqual((r['outcome'], r['text']), ('refused', f'Not now: {caller} runs the job full-export of zzOther.'))
+        self.assertEqual(self.run_job(vcjob.Archive())['caller'], 'vc-job')
+        self.assertNotIn('caller', self.run_job(rr.REPORT_RUN))      # the dashboard's own run
 
     def test_a_jobs_record_keeps_the_last_report_run_and_a_report_run_s_none(self):
         """The record of the repo is the report run's and the job's: the dashboard still shows how its last run ended."""
@@ -335,7 +350,7 @@ class Jobs(unittest.TestCase):
         self.assertNotIn('reportRun', rr.read_record(self.root, 'zzLine'))
 
     def test_a_stream_whose_reader_went_away_ends_and_the_job_runs_on(self):
-        """VS Code closed during a snapshot: the commit and the report still come, and nothing is put back."""
+        """The caller closed during a snapshot: the commit and the report still come, and nothing is put back."""
         def gone(msg):
             self.stream.append(msg)
             raise OSError(22, 'Invalid argument')      # as a write to a pipe nobody reads any more fails on Windows
@@ -507,7 +522,7 @@ class WhatConnectLeaves(unittest.TestCase):
                 def person():
                     if act in ('removed', 'removed-crlf'):
                         os.remove(path)
-                    elif act in ('removed-staged', 'restaged'):      # as VS Code's source control does
+                    elif act in ('removed-staged', 'restaged'):      # as an editor's source control does
                         git(repo, 'rm', '-q', '--', file)
                         if act == 'restaged':
                             with open(path, 'wb') as f:
@@ -736,6 +751,18 @@ class CommandLine(unittest.TestCase):
         job = vcjob.job_of(self.parse('selective-export', '--repo', 'R', '--kind', 'block', '--names', 'Pump'))
         self.assertEqual((job.device, job.library), (None, None))
 
+    def test_each_job_that_attaches_takes_who_runs_it_and_gives_it_to_its_bridge(self):
+        """The caller's word, its spaces made one, is the job's caller and its bridge's client name in initialize."""
+        for name in ('full-export', 'snapshot-report', 'selective-export', 'archive'):
+            more = ('--kind', 'block', '--names', 'Pump') if name == 'selective-export' else ()
+            for given, caller in ((('--caller', 'VS Code'), 'VS Code'), (('--caller', ' Line \n tool '), 'Line tool'),
+                                  (('--caller', ' '), 'vc-job'), ((), 'vc-job')):
+                with self.subTest(job=name, caller=caller):
+                    self.assertEqual(vcjob.job_of(self.parse(name, '--repo', 'R', *more, *given)).caller, caller)
+        for caller in ('VS Code', 'Line tool'):
+            with self.subTest(caller=caller), mock.patch.object(rr, 'McpBridge', lambda *a, **kw: kw):
+                self.assertEqual(vcjob.start_bridge('root', 'zzLine', caller=caller)(None)['client'], caller)
+
     def test_each_option_of_each_job_says_in_its_help_what_it_does(self):
         """The README and the internals page send the reader to vc-job <job> --help for the options."""
         from TiaAgentStatus import __main__ as cli
@@ -753,7 +780,7 @@ class CommandLine(unittest.TestCase):
 
 class TheResult(unittest.TestCase):
     def test_a_result_nobody_reads_any_more_costs_nothing_and_the_exit_stays(self):
-        """VS Code closed before the job ended: its stdout fails, and the record holds the outcome."""
+        """The caller closed before the job ended: its stdout fails, and the record holds the outcome."""
         class Gone:
             def write(self, text):
                 raise OSError(22, 'Invalid argument')     # as a write to a pipe nobody reads any more fails on Windows
@@ -775,12 +802,12 @@ class TheRepo(unittest.TestCase):
         os.chdir(repo)
         self.addCleanup(os.chdir, here)
         got = []
-        a = argparse.Namespace(job='archive', repo='.', root=root, reason=None, jsonl=False)
-        with mock.patch.object(vcjob, 'start_bridge', lambda root, folder: got.append(folder)), \
+        a = argparse.Namespace(job='archive', repo='.', root=root, reason=None, caller='Line tool', jsonl=False)
+        with mock.patch.object(vcjob, 'start_bridge', lambda root, folder, caller: got.append((folder, caller))), \
                 mock.patch.object(rr, 'run', lambda repo, *args, **kw: got.append(repo) or {'outcome': 'done', 'text': ''}), \
                 mock.patch.object(sys, 'stdout', io.StringIO()):
             vcjob.main(a)
-        self.assertEqual(got, ['zzLine', os.path.abspath(repo)])
+        self.assertEqual(got, [('zzLine', 'Line tool'), os.path.abspath(repo)])
 
 
 class RealBridge(unittest.TestCase):
@@ -795,9 +822,9 @@ class RealBridge(unittest.TestCase):
         r = rr.run(repo, root, vcjob.start_bridge(root, 'zzLine', ('-NoTools', '-ToolScript', tools)), FakeProcesses(), job=vcjob.FullExport())
         self.assertEqual(r['outcome'], 'failed')
         # import is no tool of a job: the bridge refuses it before its handler would write the file
-        self.assertEqual(r['text'], 'Failed at full_export: import is refused in a job of the VS Code extension (TiaBridge.ps1 '
-                                    '-ClientMode vc-ui): it runs tia_status, connect, list, full_export, export, change_report, '
-                                    'archive only. What it exported before stays in the working tree.')
+        self.assertEqual(r['text'], 'Failed at full_export: import is refused in the mode for version-control jobs without an '
+                                    'agent (TiaBridge.ps1 -ClientMode vc-ui): it runs tia_status, connect, list, full_export, '
+                                    'export, change_report, archive only. What it exported before stays in the working tree.')
         self.assertFalse(os.path.exists(os.path.join(root, 'imported')))
         self.assertEqual(r['progress']['last'], {'part': 'blocks', 'device': 'PLC_1', 'state': 'done', 'exported': 1, 'count': 1, 'failed': 0, 'ms': 5})
         with open(os.path.join(rr.runs_dir(root), 'zzLine.vc-job.log'), encoding='utf-8') as f:

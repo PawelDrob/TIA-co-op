@@ -343,7 +343,7 @@ Describe 'The short result of a tool' {
         (Get-ShortResult 'background_open' ([ordered]@{ ok = $false; step = 'open'; error = @{ type = 'T'; message = 'm' } }) @{}).step | Should Be 'open'
     }
 
-    It 'gives a program of this repo, a report run and a job of the VS Code extension the whole result' {
+    It 'gives a program of this repo, a report run and a version-control job the whole result' {
         $script:TestResult = [ordered]@{ ok = $true; parts = @('a: 0/0, 0 s'); failed = @(); limits = @('x'); details = @((New-TestPartRecord 'a' 0)) }
         $script:McpClientName = 'TiaArchiveCompare'
         $a = (Invoke-Short 'full_export').text | ConvertFrom-Json

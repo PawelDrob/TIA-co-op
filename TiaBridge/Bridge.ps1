@@ -70,14 +70,14 @@ $script:BackgroundWriteTools = $script:BackgroundTools + $script:WriteTools + @(
 # The tools of a bridge a report run of the TIA dashboard starts (TiaAgentStatus\reportrun.py): it reads the project the
 # user has open and makes its change report; its connect makes no session archive (Tools\Session.ps1).
 $script:ReportRunTools = @('tia_status', 'connect', 'full_export', 'change_report')
-# The tools of a bridge a job of the VS Code extension starts (TiaAgentStatus\vcjob.py): it exports the project the user
-# has open into its repo, makes change reports and archives; no write tool. Its connect makes no session archive either,
-# its archive makes one when asked.
+# The tools of the bridge of a version-control job, which a program starts without an agent (TiaAgentStatus\vcjob.py):
+# it exports the project the user has open into its repo, makes change reports and archives; no write tool. Its connect
+# makes no session archive either, its archive makes one when asked.
 $script:VcUiTools = @('tia_status', 'connect', 'list', 'full_export', 'export', 'change_report', 'archive')
 # client mode -> the tools it runs and the words of a refusal; mcp (an agent) runs every tool
 $script:ClientModeTools = @{
     'report-run' = @{ tools = $script:ReportRunTools; who = 'a report run of the TIA dashboard' }
-    'vc-ui'      = @{ tools = $script:VcUiTools; who = 'a job of the VS Code extension (TiaBridge.ps1 -ClientMode vc-ui)' }
+    'vc-ui'      = @{ tools = $script:VcUiTools; who = 'the mode for version-control jobs without an agent (TiaBridge.ps1 -ClientMode vc-ui)' }
 }
 
 # The client mode of TiaBridge.ps1's parameters: -ReportRun is -ClientMode report-run; no mode is mcp. Throws on -ReportRun
@@ -89,7 +89,7 @@ function Resolve-BridgeClientMode([string]$Mode, [switch]$ReportRun) {
     'mcp'
 }
 
-# Whether the bridge runs for a program of this repo (a report run or a job of the VS Code extension), not an agent.
+# Whether the bridge runs for a program of this repo (a report run or a version-control job), not an agent.
 function Test-BridgeJobClient { [bool]($script:Bridge -and $script:ClientModeTools.ContainsKey([string]$script:Bridge.clientMode)) }
 
 function Get-ClientModeToolRefusal([string]$Name) {
