@@ -226,8 +226,8 @@ def number(token):
 def read_bridge_settings():
     """The bridge's settings, decoded as the bridge decodes them; Claude Code's files are UTF-8 (read_json). {} without a
     file, and for an empty file or a value that is no object, where the bridge runs on its defaults. Strict JSON only:
-    what else the bridge takes (single quotes, names without quotes) stops setup with ValueError, as does what the
-    bridge refuses in strict JSON: a number too large for a double (number), deep nesting and names (refused_in). A
+    what else the bridge takes (single quotes, names without quotes) raises ValueError, naming the file, as does what
+    the bridge refuses in strict JSON: a number too large for a double (number), deep nesting and names (refused_in). A
     name has one value then, whatever its case (spelled). Its twin: bridge_settings, TiaAgentStatus\\state.py."""
     if not BRIDGE_SETTINGS.exists():
         return {}
@@ -317,8 +317,8 @@ def add_server(claude, scope, done_text):
 
 
 def server_change(claude, scope, plan, write, done_text, details=(), now='Not registered.', chosen=True):
-    """now: the row's first sentence in the window, what is registered for this clone before the change. Not chosen
-    (no --client claude-code): what the command would add, as an offer."""
+    """now: the row's first sentence in the window, what is registered for this clone before the change. chosen:
+    --client claude-code names it, or the window shows Claude Code found; else what the command would add, as an offer."""
     if write:
         return add_server(claude, scope, done_text)
     command = subprocess.list2cmdline(['claude', 'mcp', 'add', '--scope', scope, 'tia', '--', *BRIDGE_COMMAND])
@@ -342,7 +342,7 @@ def claude_tia(state):
 
 
 def server_step(claude, write=False, chosen=True):
-    """Claude Code's server tia; chosen: --client claude-code, else a change is only offered. User scope for the first clone. A second clone takes the name for its own folder: the first keeps its server, and no question stops the setup.
+    """Claude Code's server tia; chosen: --client claude-code names it, or the window shows Claude Code found; else a change is only offered. User scope for the first clone. A second clone takes the name for its own folder: the first keeps its server, and no question stops the setup.
     With a stand-in server, `claude mcp list` started only the local definition in that folder and only the user one elsewhere; a real session has not been tried."""
     try:
         state = read_json(claude_state_file())
@@ -856,7 +856,8 @@ def starts_this_clone(servers):
 
 
 def unreadable(topic, path, text, chosen):
-    """A client's file that cannot be read: missing for a client --client names, a warning for one only found."""
+    """A client's file that cannot be read: missing for a chosen client (--client names it, or the window shows it found),
+    a warning for one the command only found."""
     return [Finding('missing' if chosen else 'warning', f'{topic}: {text}', topic, shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[text])]
 
 
@@ -917,7 +918,8 @@ def codex_table():
 def codex_step(chosen, write=False):
     """Codex's server tia, as a table of its config.toml. A new table goes at the end of the file, which keeps the rest
     as it is; the file is read back before it is written, so one where the table does not fit (an inline table of
-    mcp_servers) is left as it is, with the table for a person to put in."""
+    mcp_servers) is left as it is, with the table for a person to put in. chosen: --client codex names it, or the window
+    shows Codex found; else Codex found gets an offer and not found nothing."""
     path = codex_file()
     try:
         text, servers = codex_servers()
@@ -1004,12 +1006,12 @@ class Client(NamedTuple):
 
 # The clients, by the word --client takes, in setup's order.
 CLIENTS = {
-    'vscode': Client(TOPIC_VSCODE, JSON_CLIENTS['vscode'].found, lambda claude, named: [lambda: json_client_step('vscode', named)],
+    'vscode': Client(TOPIC_VSCODE, JSON_CLIENTS['vscode'].found, lambda claude, chosen: [lambda: json_client_step('vscode', chosen)],
                      lambda: json_starts_this_clone('vscode')),
-    'cursor': Client(TOPIC_CURSOR, JSON_CLIENTS['cursor'].found, lambda claude, named: [lambda: json_client_step('cursor', named)],
+    'cursor': Client(TOPIC_CURSOR, JSON_CLIENTS['cursor'].found, lambda claude, chosen: [lambda: json_client_step('cursor', chosen)],
                      lambda: json_starts_this_clone('cursor')),
     'claude-code': Client(TOPIC_CLAUDE, lambda: bool(shutil.which('claude')), claude_steps, claude_has_this_clone),
-    'codex': Client(TOPIC_CODEX, codex_found, lambda claude, named: [lambda: codex_step(named)], codex_starts_this_clone),
+    'codex': Client(TOPIC_CODEX, codex_found, lambda claude, chosen: [lambda: codex_step(chosen)], codex_starts_this_clone),
 }
 
 

@@ -34,6 +34,25 @@ Describe 'Get-OtherBridges' {
         $r[0].clientName | Should BeNullOrEmpty
     }
 
+    It 'names a bridge whose optional fields are null or left out, each alone and all at once' {
+        $full = [ordered]@{ pid = $other.Id; started = (Get-Date).ToString('o'); project = 'P'; tia = @{ pid = 4711 }
+                            claude = @{ pid = 50; from = 'parent' }; session = 's1'; herdr = @{ tab = 'w1:t9'; pane = 'w1:p9' }; clientName = 'Visual Studio Code' }
+        $optional = 'claude', 'session', 'herdr', 'clientName'
+        foreach ($fields in @(@($optional | ForEach-Object { , @($_) }) + , $optional)) {
+            foreach ($how in 'null', 'left out') {
+                $doc = [ordered]@{}
+                foreach ($k in $full.Keys) { $doc[$k] = $full[$k] }
+                foreach ($f in $fields) { if ($how -eq 'null') { $doc[$f] = $null } else { $doc.Remove($f) } }
+                Set-Content (Join-Path $dir "$($other.Id).json") (ConvertTo-Json $doc)
+                $r = @(Get-OtherBridges $dir @(4711))
+                "$($fields -join ', ') $how`: $($r.Count)" | Should Be "$($fields -join ', ') $how`: 1"
+                $r[0].project | Should Be 'P'
+                if ($fields -contains 'session') { $r[0].session | Should BeNullOrEmpty } else { $r[0].session | Should Be 's1' }
+                if ($fields -contains 'clientName') { $r[0].clientName | Should BeNullOrEmpty } else { $r[0].clientName | Should Be 'Visual Studio Code' }
+            }
+        }
+    }
+
     It 'leaves out another TIA, no TIA, itself, a gone bridge, a pid taken again and a file it cannot read' {
         Remove-Item (Join-Path $dir '*.json')
         Write-State $other.Id @{ pid = 1 }
