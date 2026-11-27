@@ -9,10 +9,10 @@ This file is for changing this repo. To change a TIA project, follow [docs\agent
 Once per clone, in the main working tree. Run it again at any time: it is also the check, and changes only what is off.
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 --dev --client <yours>
 ```
 
-Done when it exits 0. A `Question:` line: ask the user, then run it with `--projects-root "<path>"`. `missing` lines name what is off. Its list "A person does these" goes to the user as it stands. When you ran it for a task that needs the bridge, end your turn on that list: its `claude --continue` brings this conversation back with the server.
+`--dev` sets up what working on this repo takes: the commit checks, and for Claude Code the plugin, the tracked settings and the status line. `--client` adds the bridge's MCP server to the client you run in: `vscode`, `cursor`, `claude-code` or `codex`. Done when it exits 0. A `Question:` line: ask the user, then run it with `--projects-root "<path>"`. `missing` lines name what is off. Its list "A person does these" goes to the user as it stands. When you ran it for a task that needs the bridge, end your turn on that list: a client reads a new server only when it starts again, and the list says how for yours.
 
 ## Workflow skills
 

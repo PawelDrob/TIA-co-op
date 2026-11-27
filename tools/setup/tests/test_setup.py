@@ -56,6 +56,10 @@ def _setup_clone_template():
 
 
 class SetupCase(unittest.TestCase):
+    # what each run of the class gets on its command line after its own: the maintainer's flow is --client claude-code --dev
+    flags = ()
+    AS_BEFORE = ('--client', 'claude-code', '--dev')
+
     def setUp(self):
         self.temp_folder = tempfile.TemporaryDirectory(prefix='setup-')     # it deletes git's read-only files, rmtree does not
         self.addCleanup(self.temp_folder.cleanup)
@@ -65,6 +69,7 @@ class SetupCase(unittest.TestCase):
         self.tracked_settings = self.clone / '.claude' / 'settings.json'
         self.config = self.temp / 'config'
         self.config.mkdir()
+        self.home = self.temp / 'home'
         self.tia = self.temp / 'Portal V20'
         (self.tia / 'PublicAPI' / 'V20').mkdir(parents=True)
         (self.tia / 'PublicAPI' / 'V20' / 'Siemens.Engineering.dll').write_text('dll')
@@ -90,20 +95,32 @@ class SetupCase(unittest.TestCase):
         (self.fakes / f'{name}.cmd').write_text(line + '\n')
 
     def env(self):
-        env = {k: v for k, v in GIT_ENV.items() if k != 'FAKE_CLAUDE_FAIL'}
-        env.update(PATH=os.pathsep.join(self.path), CLAUDE_CONFIG_DIR=str(self.config), FAKE_GROUP=self.group, USERPROFILE=str(self.temp / 'home'))
+        """Every folder an AI client keeps its settings in is the test's: the home (Cursor's, Codex's), app data (VS Code's),
+        the Claude config. CODEX_HOME of this PC goes."""
+        env = {k: v for k, v in GIT_ENV.items() if k not in ('FAKE_CLAUDE_FAIL', 'CODEX_HOME')}
+        env.update(PATH=os.pathsep.join(self.path), CLAUDE_CONFIG_DIR=str(self.config), FAKE_GROUP=self.group, USERPROFILE=str(self.home),
+                   HOME=str(self.home), APPDATA=str(self.temp / 'appdata'), LOCALAPPDATA=str(self.temp / 'local'))
         env.update(self.extra_env)
         return env
 
+    def vscode(self):
+        return self.temp / 'appdata' / 'Code' / 'User' / 'mcp.json'
+
+    def cursor(self):
+        return self.home / '.cursor' / 'mcp.json'
+
+    def codex(self):
+        return self.home / '.codex' / 'config.toml'
+
     def run_setup(self, *args, cwd=None):
         """Runs the tool in the clone; its exit code and what it printed."""
-        done = subprocess.run([sys.executable, '-X', 'utf8', str(self.clone / 'tools' / 'setup' / 'setup.py'), *args], cwd=cwd or self.clone,
+        done = subprocess.run([sys.executable, '-X', 'utf8', str(self.clone / 'tools' / 'setup' / 'setup.py'), *args, *self.flags], cwd=cwd or self.clone,
                               env={**self.env(), 'SystemRoot': str(self.system_root)}, capture_output=True, text=True, encoding='utf-8', stdin=subprocess.DEVNULL, timeout=120)
         self.assertEqual(done.stderr, '')
         return done.returncode, done.stdout
 
-    def answered(self):
-        return self.run_setup('--projects-root', r'C:\Work\Repos')
+    def answered(self, *more):
+        return self.run_setup('--projects-root', r'C:\Work\Repos', *more)
 
     def calls(self):
         log = self.config / 'claude-calls.log'
@@ -143,8 +160,23 @@ class CleanupThatFails(unittest.TestCase):
 
 
 class FreshClone(SetupCase):
-    def test_sets_up_what_it_can_and_asks_for_the_projects_root(self):
+    def test_a_person_with_no_client_named_gets_the_core_and_the_question_and_nothing_of_a_client_or_of_this_repos_work(self):
         code, out = self.run_setup()
+
+        self.assertEqual(code, 3, out)
+        self.assertIn('--projects-root', out)
+        self.assertIn(str(self.temp / 'home' / 'TIA-Projects'), out)
+        self.assertNotIn('projectsRoot', self.stored())
+        self.assertEqual(self.changes(), [])
+        self.assertIn('found    Claude Code: no MCP server tia of this clone for your Windows user. --client claude-code adds it', out)
+        self.assertEqual(subprocess.run(['git', '-C', str(self.clone), 'config', '--local', 'core.hooksPath'], env=GIT_ENV,
+                                        capture_output=True).returncode, 1)
+        for word in ('commit hook', 'plugin', 'status line', 'tracked', '.claude/settings.json'):
+            self.assertNotIn(word, out)
+        self.assertFalse(self.user_settings.exists())
+
+    def test_the_maintainers_flow_sets_up_what_it_did_before(self):
+        code, out = self.run_setup(*self.AS_BEFORE)
 
         self.assertEqual(code, 3, out)
         self.assertEqual(git(self.clone, 'config', '--local', 'core.hooksPath').strip(), '.githooks')
@@ -152,10 +184,17 @@ class FreshClone(SetupCase):
         self.assertIn(['mcp', 'add', '--scope', 'user', 'tia', '--', 'powershell.exe', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], self.calls())
         self.assertIn(['plugin', 'marketplace', 'add', 'anthropics/claude-plugins-official'], self.calls())
         self.assertIn(['plugin', 'install', PLUGIN, '--scope', 'user'], self.calls())
-        self.assertIn('--projects-root', out)
-        self.assertIn(str(self.temp / 'home' / 'TIA-Projects'), out)
-        self.assertNotIn('projectsRoot', self.stored())
         self.assertNotIn('permissions', self.user())
+        self.assertIn('statusLine', self.user())
+
+    def test_a_client_it_does_not_know_is_refused_with_the_names_it_takes(self):
+        done = subprocess.run([sys.executable, '-X', 'utf8', str(self.clone / 'tools' / 'setup' / 'setup.py'), '--client', 'windsurf'],
+                              cwd=self.clone, env={**self.env(), 'SystemRoot': str(self.system_root)}, capture_output=True, text=True, timeout=60)
+
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("invalid choice: 'windsurf'", done.stderr)
+        for name in ('vscode', 'cursor', 'claude-code', 'codex'):
+            self.assertIn(name, done.stderr)
 
 
 class WithoutClaudeCode(SetupCase):
@@ -171,43 +210,33 @@ class WithoutClaudeCode(SetupCase):
 
         self.assertEqual(code, 0, out)
         self.assertNotIn('missing', out)
-        self.assertEqual(git(self.clone, 'config', '--local', 'core.hooksPath').strip(), '.githooks')
+        self.assertNotIn('Claude Code:', out)
         self.assertEqual(self.stored()['projectsRoot'], r'C:\Work\Repos')
         self.assertIn('ok       TIA Portal V20', out)
         self.assertIn("ok       the Windows group 'Siemens TIA Openness'", out)
 
-    def test_a_clone_that_no_longer_enables_the_plugin_is_named(self):
-        self.tracked_settings.write_text('{}')
-
-        code, out = self.answered()
+    def test_naming_it_says_how_to_get_it_and_is_missing(self):
+        code, out = self.answered('--client', 'claude-code')
 
         self.assertEqual(code, 1, out)
-        self.assertIn('missing  .claude', out)
-        self.assertIn('so a Claude Code session here goes without it', out)
+        self.assertIn('missing  Claude Code: claude is not on the PATH. Install Claude Code (https://code.claude.com/docs), then run this again in a new terminal', out)
 
-    def test_what_holds_only_for_claude_code_says_so(self):
-        _, out = self.answered()
-
-        self.assertIn('each time it starts; with Claude Code, in every new session and at claude mcp get tia', out)
-        self.assertIn('Claude Code allow rules for read, edit and git', out)
-
-    def test_a_person_reads_what_it_left_out_once_with_the_command_for_their_agent(self):
+    def test_with_no_client_a_person_reads_how_to_add_one_and_the_server_to_paste_once(self):
         code, out = self.answered()
 
         self.assertEqual(code, 0, out)
-        command = subprocess.list2cmdline(['powershell.exe', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', rf'{self.clone}\TiaBridge\TiaBridge.ps1'])
-        self.assertEqual(out.count(command), 1, out)
-        self.assertEqual(out.count('did not register'), 1, out)
         steps = self.person_steps(out)
-        self.assertIn(command, steps)
-        line = next(line for line in steps.splitlines() if command in line)
-        self.assertIn('did not register the MCP server tia', line)
-        self.assertIn(PLUGIN, line)
-        self.assertIn('not on the PATH', line)
-        self.assertIn('Tested with Claude Code only', line)
+        self.assertIn('None of VS Code, Cursor, Claude Code and Codex starts the bridge yet. To add the server tia to yours, run this again '
+                      'with --client and its name: vscode, cursor, claude-code or codex.', steps)
+        self.assertNotIn('Found on this PC', steps)
+        line = next(line for line in steps.splitlines() if 'mcpServers' in line)
+        pasted = json.loads(line[line.index('{'):])
+        self.assertEqual(pasted, {'mcpServers': {'tia': {'command': 'powershell.exe', 'args': [
+            '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')]}}})
+        self.assertEqual(out.count('mcpServers'), 1, out)
         self.assertIn('first connect', steps)
 
-    def test_the_command_holds_a_clone_path_with_a_space_as_one_argument(self):
+    def test_the_server_to_paste_holds_a_clone_path_with_a_space_as_one_argument(self):
         spaced = self.temp / 'my clone'
         self.clone.rename(spaced)
         self.clone = spaced
@@ -216,24 +245,24 @@ class WithoutClaudeCode(SetupCase):
         code, out = self.answered()
 
         self.assertEqual(code, 0, out)
-        self.assertIn(rf'-File "{spaced}\TiaBridge\TiaBridge.ps1"', out)
+        line = next(line for line in out.splitlines() if 'mcpServers' in line)
+        self.assertEqual(json.loads(line[line.index('{'):])['mcpServers']['tia']['args'][-1], rf'{spaced}\TiaBridge\TiaBridge.ps1')
 
     def test_it_asks_no_person_for_a_claude_code_session(self):
         _, out = self.answered()
 
         self.assertNotIn('trust prompt', out)
-        self.assertNotIn('tia_status', out)
+        self.assertNotIn('claude --continue', out)
 
     def test_the_first_run_still_asks_for_the_projects_root(self):
         code, out = self.run_setup()
 
         self.assertEqual(code, 3, out)
         self.assertIn('Question:', out)
-        self.assertIn('did not register', out)
 
     def test_a_root_moved_while_claude_is_away_takes_the_old_rules_with_it(self):
         self.put_claude_on_the_path()
-        self.run_setup('--projects-root', r'C:\Old\Repos')
+        self.run_setup('--projects-root', r'C:\Old\Repos', '--client', 'claude-code')
         (self.fakes / 'claude.cmd').unlink()
 
         code, out = self.run_setup('--projects-root', r'C:\New\Repos')
@@ -242,21 +271,300 @@ class WithoutClaudeCode(SetupCase):
         self.assertIn('Read(//c/New/Repos/**)', self.allow())
         self.assertFalse([r for r in self.allow() if 'Old' in r], self.allow())
 
+    def test_a_root_moved_leaves_settings_without_its_rules_alone(self):
+        self.answered()
+        self.user_settings.write_text(json.dumps({'permissions': {'allow': ['Bash(ls:*)']}}))
+
+        code, out = self.run_setup('--projects-root', r'C:\New\Repos')
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.user(), {'permissions': {'allow': ['Bash(ls:*)']}})
+        self.assertNotIn('allow rules', out)
+
     def test_a_run_after_claude_code_came_does_what_it_left_out(self):
         self.answered()
         self.put_claude_on_the_path()
 
-        code, out = self.run_setup()
+        code, out = self.run_setup('--client', 'claude-code')
 
         self.assertEqual(code, 0, out)
-        self.assertNotIn('did not register', out)
         script = str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')
         self.assertIn(['mcp', 'add', '--scope', 'user', 'tia', '--', 'powershell.exe', '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script], self.calls())
-        self.assertIn(['plugin', 'install', PLUGIN, '--scope', 'user'], self.calls())
         self.assertIn('Read(//c/Work/Repos/**)', self.allow())
+        self.assertIn('claude --continue', out)
+
+
+class ClaudeCode(SetupCase):
+    def test_its_server_of_this_clone_keeps_its_allow_rules_with_no_client_named(self):
+        self.answered('--client', 'claude-code')
+        self.user_settings.write_text('{}')
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn('Read(//c/Work/Repos/**)', self.allow())
+        self.assertIn('done     Claude Code allow rules for read, edit and git in C:\\Work\\Repos', out)
+
+    def test_not_named_and_without_its_server_it_writes_nothing_of_it(self):
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.changes(), [])
+        self.assertFalse(self.user_settings.exists())
+        self.assertIn('Found on this PC: Claude Code.', out)
+
+
+SCRIPT_ARGS = ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File']
+
+
+class JsonClients(SetupCase):
+    """VS Code and Cursor: a JSON file of the user's, with the servers under a name of its own."""
+
+    CASES = (('vscode', 'VS Code', 'vscode', 'servers'), ('cursor', 'Cursor', 'cursor', 'mcpServers'))
+
+    def entry(self):
+        return {'type': 'stdio', 'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')]}
+
+    def each(self):
+        for name, topic, file, key in self.CASES:
+            with self.subTest(name):
+                path = getattr(self, file)()
+                yield name, topic, path, key
+                shutil.rmtree(path.parent, ignore_errors=True)
+
+    def test_named_it_adds_the_server_and_keeps_what_else_the_file_holds(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({key: {'other': {'command': 'x'}}, 'inputs': [1]}), encoding='utf-8')
+
+            code, out = self.answered('--client', name)
+
+            self.assertEqual(code, 0, out)
+            self.assertIn(f'done     {topic}: MCP server tia added to {path}', out)
+            data = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(data, {key: {'other': {'command': 'x'}, 'tia': self.entry()}, 'inputs': [1]})
+            self.assertIn(f'Restart {topic} if open', out)
+            self.assertNotIn('starts the bridge yet', out)
+
+            code, again = self.answered('--client', name)
+            self.assertEqual(code, 0, again)
+            self.assertIn(f'ok       {topic}: the MCP server tia, in {path}', again)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)
+
+    def test_named_with_no_file_it_makes_one(self):
+        for name, topic, path, key in self.each():
+            code, out = self.answered('--client', name)
+
+            self.assertEqual(code, 0, out)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {key: {'tia': self.entry()}})
+
+    def test_found_and_not_named_it_is_offered_and_left_as_it_is(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+
+            code, out = self.answered()
+
+            self.assertEqual(code, 0, out)
+            self.assertIn(f'found    {topic}: no MCP server tia. --client {name} adds it to {path}', out)
+            self.assertFalse(path.exists())
+            self.assertIn(f'Found on this PC: {topic} and Claude Code.', out)
+
+    def test_found_by_its_command_on_the_path(self):
+        for name, topic, path, key in self.each():
+            self.fake('code' if name == 'vscode' else 'cursor', '@echo x')
+            _, out = self.answered()
+            self.assertIn(f'found    {topic}:', out)
+            (self.fakes / ('code.cmd' if name == 'vscode' else 'cursor.cmd')).unlink()
+
+    def test_not_found_and_not_named_it_says_nothing_of_it(self):
+        for name, topic, path, key in self.each():
+            _, out = self.answered()
+            self.assertNotIn(topic + ':', out)
+
+    def test_a_server_tia_of_something_else_stays_and_says_how_to_make_it_this_clones(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+            other = {'command': 'powershell.exe', 'args': ['-File', r'C:\other\TiaBridge\TiaBridge.ps1']}
+            path.write_text(json.dumps({key: {'tia': other}}), encoding='utf-8')
+
+            code, out = self.answered('--client', name)
+
+            self.assertEqual(code, 0, out)
+            self.assertIn(f'warning  {topic}: the MCP server tia in {path} starts C:\\other\\TiaBridge\\TiaBridge.ps1, and stays. '
+                          f"To make it this clone's, take tia out of {key} in", out)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {key: {'tia': other}})
+
+    def test_a_file_with_comments_is_read_and_not_written(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+            text = '{\n  // mine\n  "%s": { /* none yet */ "x": {"command": "a//b"}, },\n}\n' % key
+            path.write_text(text, encoding='utf-8')
+
+            code, out = self.answered('--client', name)
+
+            self.assertEqual(code, 1, out)
+            self.assertIn(f'missing  {topic}: {path} holds comments, which setup would lose: add the server tia under {key} yourself: ', out)
+            self.assertEqual(path.read_text(encoding='utf-8'), text)
+            self.assertIn(f'- Add the server tia under {key} in {path}: ', out)
+
+            path.write_text(text.replace('"x"', '"tia": %s, "x"' % json.dumps(self.entry())), encoding='utf-8')
+            code, out = self.answered('--client', name)
+            self.assertEqual(code, 0, out)
+            self.assertIn(f'ok       {topic}: the MCP server tia', out)
+
+    def test_a_file_it_cannot_read_stays_and_is_named(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+            for text, why in (('{ not json', 'cannot be read'), ('[1]', 'is not a JSON object'), (json.dumps({key: [1]}), f'holds no object at {key}')):
+                path.write_text(text, encoding='utf-8')
+
+                code, out = self.answered('--client', name)
+                self.assertEqual(code, 1, out)
+                self.assertIn(f'missing  {topic}: {path} {why}', out)
+                self.assertEqual(path.read_text(encoding='utf-8'), text)
+
+                code, out = self.answered()
+                self.assertEqual(code, 0, out)
+                self.assertIn(f'warning  {topic}: {path} {why}', out)
+
+    def test_an_empty_file_or_one_with_a_byte_order_mark_is_read(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+            for raw in (b'', b' \n', b'\xef\xbb\xbf{}'):
+                path.write_bytes(raw)
+                code, out = self.answered('--client', name)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {key: {'tia': self.entry()}})
+
+
+class Codex(SetupCase):
+    def table(self, path=None):
+        import tomllib
+        return tomllib.loads((path or self.codex()).read_text(encoding='utf-8'))['mcp_servers']['tia']
+
+    def test_named_it_adds_the_table_at_the_end_with_the_times_a_call_takes(self):
+        self.codex().parent.mkdir(parents=True)
+        mine = 'model = "o3"\n# mine\n[mcp_servers.other]\ncommand = "x"'
+        self.codex().write_text(mine, encoding='utf-8')
+
+        code, out = self.answered('--client', 'codex')
+
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'done     Codex: MCP server tia added to {self.codex()}, calls up to 3600 s', out)
+        text = self.codex().read_text(encoding='utf-8')
+        self.assertTrue(text.startswith(mine + '\n\n[mcp_servers.tia]\n'), text)
+        self.assertEqual(self.table(), {'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')],
+                                         'startup_timeout_sec': 60, 'tool_timeout_sec': 3600})
+        self.assertIn('Restart Codex if open', out)
+
+        code, again = self.answered('--client', 'codex')
+        self.assertEqual(code, 0, again)
+        self.assertIn(f'ok       Codex: the MCP server tia, in {self.codex()}', again)
+        self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
+
+    def test_codex_home_moves_it(self):
+        home = self.temp / 'codex home'
+        self.extra_env['CODEX_HOME'] = str(home)
+
+        code, out = self.answered('--client', 'codex')
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.table(home / 'config.toml')['tool_timeout_sec'], 3600)
+        self.assertFalse(self.codex().exists())
+
+    def test_a_path_outside_ascii_and_with_a_quote_reads_back_as_written(self):
+        odd = self.temp / "Zoë's clone"
+        self.clone.rename(odd)
+        self.clone = odd
+        self.bridge_settings = odd / 'TiaBridge' / 'settings.json'
+
+        code, out = self.answered('--client', 'codex')
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.table()['args'][-1], str(odd / 'TiaBridge' / 'TiaBridge.ps1'))
+
+    def test_its_own_table_with_the_default_time_says_how_to_raise_it(self):
+        self.codex().parent.mkdir(parents=True)
+        for seconds, ends in ((None, 'after 60 s, its default'), (120, 'after 120 s')):
+            with self.subTest(seconds):
+                extra = '' if seconds is None else f'tool_timeout_sec = {seconds}\n'
+                script = json.dumps(str(self.clone / 'TiaBridge' / 'TiaBridge.ps1'))
+                self.codex().write_text(f'[mcp_servers.tia]\ncommand = "powershell.exe"\nargs = ["-File", {script}]\n{extra}', encoding='utf-8')
+
+                code, out = self.answered('--client', 'codex')
+
+                self.assertEqual(code, 0, out)
+                self.assertIn(f'warning  Codex: it ends a call of tia {ends}, and a full export takes minutes: set tool_timeout_sec = 3600 under [mcp_servers.tia] in {self.codex()}', out)
+
+    def test_a_table_that_does_not_fit_at_the_end_is_left_for_a_person(self):
+        self.codex().parent.mkdir(parents=True)
+        mine = 'mcp_servers = { other = { command = "x" } }\n'
+        self.codex().write_text(mine, encoding='utf-8')
+
+        code, out = self.answered('--client', 'codex')
+
+        self.assertEqual(code, 1, out)
+        self.assertIn(f'missing  Codex: the table [mcp_servers.tia] does not fit at the end of {self.codex()}, which stays as it is. Put it in yourself:', out)
+        self.assertIn('         tool_timeout_sec = 3600', out)
+        self.assertEqual(self.codex().read_text(encoding='utf-8'), mine)
+        self.assertIn(f'- Put the table [mcp_servers.tia] shown above in {self.codex()}.', out)
+
+    def test_a_file_it_cannot_read_stays_and_is_named(self):
+        self.codex().parent.mkdir(parents=True)
+        for text in ('not = = toml', 'mcp_servers = 1\n'):
+            with self.subTest(text):
+                self.codex().write_text(text, encoding='utf-8')
+
+                code, out = self.answered('--client', 'codex')
+
+                self.assertEqual(code, 1, out)
+                self.assertIn(f'missing  Codex: {self.codex()} cannot be read', out)
+                self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
+
+    def test_found_by_its_folder_or_command_and_not_named_it_is_offered(self):
+        self.fake('codex', '@echo x')
+        _, out = self.answered()
+        self.assertIn(f'found    Codex: no MCP server tia. --client codex adds it to {self.codex()}', out)
+        self.assertFalse(self.codex().exists())
+
+
+class SeveralClients(SetupCase):
+    def test_any_combination_in_one_run_and_one_restart_line_for_them(self):
+        (self.fakes / 'claude.cmd').unlink()
+        code, out = self.answered('--client', 'vscode', '--client', 'cursor', '--client', 'codex')
+
+        self.assertEqual(code, 0, out)
+        for path in (self.vscode(), self.cursor(), self.codex()):
+            self.assertTrue(path.exists(), path)
+        self.assertIn('- Restart VS Code, Cursor and Codex if open', out)
+        self.assertEqual(out.count('Restart'), 1, out)
+
+
+class NothingOfThisPc(SetupCase):
+    """Every run of these tests writes into the temp folder only: the settings files of this PC's own clients stay as they are."""
+
+    def own(self):
+        home, appdata = Path(os.environ['USERPROFILE']), Path(os.environ['APPDATA'])
+        codex = Path(os.environ.get('CODEX_HOME') or home / '.codex')
+        files = [appdata / 'Code' / 'User' / 'mcp.json', home / '.cursor' / 'mcp.json', codex / 'config.toml', home / '.claude.json',
+                 home / '.claude' / 'settings.json', Path(os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude') / 'settings.json']
+        return {str(f): (f.stat().st_mtime_ns, f.stat().st_size) if f.exists() else None for f in files}
+
+    def test_every_client_named_and_this_repos_work_leave_this_pcs_files_alone(self):
+        before = self.own()
+
+        code, out = self.answered('--client', 'vscode', '--client', 'cursor', '--client', 'claude-code', '--client', 'codex', '--dev')
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.own(), before)
+        for written in (self.vscode(), self.cursor(), self.codex(), self.user_settings, self.config / '.claude.json'):
+            self.assertTrue(written.exists(), written)
+            self.assertTrue(written.resolve().is_relative_to(self.temp), written)
 
 
 class WhatIsMissing(SetupCase):
+    flags = SetupCase.AS_BEFORE
+
     def test_all_there_says_what_a_person_does_next(self):
         code, out = self.answered()
 
@@ -437,7 +745,7 @@ class WhatIsMissing(SetupCase):
         self.assert_failure_shows_its_cause('plugin marketplace', 'plugin')
 
     def test_a_failed_registration_shows_its_cause_where_it_stands_in_the_output(self):
-        self.assert_failure_shows_its_cause('mcp add', 'MCP server tia')
+        self.assert_failure_shows_its_cause('mcp add', 'Claude Code: MCP server tia')
 
     def test_a_long_failure_keeps_its_head_and_tail_and_says_how_much_went(self):
         # A real marketplace clone under a long path printed some 900 lines of one error.
@@ -526,6 +834,8 @@ class Starter(SetupCase):
 
 
 class StatusLine(SetupCase):
+    flags = SetupCase.AS_BEFORE
+
     def this_clone(self):
         forward = self.clone.as_posix()
         return f'"{forward}/.venv/Scripts/python.exe" -X utf8 "{forward}/TiaAgentStatus" statusline'
@@ -718,6 +1028,8 @@ class StatusLineAtADriveRoot(unittest.TestCase):
 
 
 class ProjectsRoot(SetupCase):
+    flags = ('--client', 'claude-code')
+
     def test_an_answer_goes_in_the_bridge_settings_and_the_allow_rules(self):
         self.user_settings.write_text(json.dumps({'model': 'opus', 'permissions': {'allow': ['Bash(ls:*)'], 'deny': ['Read(x)']}}))
 
@@ -796,7 +1108,7 @@ class ProjectsRoot(SetupCase):
         code, out = self.run_setup('--projects-root', str(self.temp / 'new'))
 
         self.assertEqual(code, 0, out)
-        self.assertIn('Another clone on the old folder loses these rules', out)
+        self.assertIn('Another clone on the old folder loses them', out)
         self.assertIn('run setup in it', out)
 
     def test_a_rule_gone_comes_back(self):
@@ -832,15 +1144,15 @@ class ProjectsRoot(SetupCase):
                 self.assertNotIn('projectsRoot', self.stored())
                 self.assertNotIn('permissions', self.user())
 
-    def test_user_settings_that_cannot_be_read_stay_and_are_named(self):
+    def test_claude_codes_settings_that_cannot_be_read_stay_and_are_named_and_the_folder_is_saved(self):
         self.user_settings.write_text('{ not json')
 
         code, out = self.run_setup('--projects-root', r'C:\Work\Repos')
 
         self.assertEqual(code, 1, out)
-        self.assertIn(str(self.user_settings), out)
+        self.assertIn(f'missing  Claude Code allow rules: {self.user_settings}', out)
         self.assertEqual(self.user_settings.read_text(), '{ not json')
-        self.assertNotIn('projectsRoot', self.stored())
+        self.assertEqual(self.stored()['projectsRoot'], r'C:\Work\Repos')
 
     def test_bridge_settings_that_cannot_be_read_stay_and_are_named(self):
         for text in ('{ not json', ' \x1f '):       # the second is blank to Python only: the bridge refuses it

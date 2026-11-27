@@ -1,5 +1,6 @@
 # First setup of a clone, also its check: run it again at any time. uv and uv sync come first, as setup.py runs on what they make.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 [--projects-root <path>]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 [--projects-root <path>] [--client <name> ...] [--dev]
+# Its options are setup.py's: python tools\setup\setup.py --help.
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     'missing  uv, which makes the Python environment of this repo: install it (https://docs.astral.sh/uv/), then run this again in a new terminal.'

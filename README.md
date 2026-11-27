@@ -59,10 +59,11 @@ Changing this repository: [CONTRIBUTING.md](CONTRIBUTING.md) and [tools/README.m
 Clone this repository, then double-click **Setup** (`Setup.wsf`) in its folder. It makes the Python environment and takes
 you through the setup page by page. Double-clicked again, it opens a menu: what is set up, and which dashboard runs.
 
-From a terminal, or for an agent, run this in the clone's folder instead:
+From a terminal, or for an agent, run this in the clone's folder instead. Name your AI client: `vscode`, `cursor`,
+`claude-code` or `codex`:
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 --client vscode
 ```
 
 Details: [Setup](docs/user/setup.md).

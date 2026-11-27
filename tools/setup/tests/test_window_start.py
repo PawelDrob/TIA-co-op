@@ -46,21 +46,27 @@ class SetupFile(unittest.TestCase):
 class SnapOnlyInATestsEnvironment(unittest.TestCase):
     """--snap finishes the first run and --snap-changes presses every button: neither may land on the person's own."""
 
-    def refusal(self, *args, config=None):
-        environ = {'CLAUDE_CONFIG_DIR': config} if config else {}
-        return window_main.refusal(window_main.parse(list(args)), environ)
+    TEMP = os.path.join(tempfile.gettempdir(), 'setup-x')
+    HOMES = {'USERPROFILE': os.path.join(TEMP, 'home'), 'APPDATA': os.path.join(TEMP, 'appdata'), 'CLAUDE_CONFIG_DIR': os.path.join(TEMP, 'config')}
+
+    def refusal(self, *args, environ=None):
+        return window_main.refusal(window_main.parse(list(args)), {} if environ is None else environ)
 
     def test_snap_without_its_own_first_run_record_is_refused(self):
         self.assertIn('--first-run', self.refusal('--snap', 'out'))
         self.assertEqual(self.refusal('--snap', 'out', '--first-run', 'f.json'), '')
 
-    def test_changes_need_a_test_key_and_a_claude_config_in_the_temp_folder(self):
-        snap = ('--snap', 'out', '--first-run', 'f.json', '--snap-changes')
-        temp_config = os.path.join(tempfile.gettempdir(), 'setup-x', 'config')
-        self.assertIn('--viewer-key', self.refusal(*snap, config=temp_config))
-        self.assertIn('CLAUDE_CONFIG_DIR', self.refusal(*snap, '--viewer-key', 'K'))
-        self.assertIn('CLAUDE_CONFIG_DIR', self.refusal(*snap, '--viewer-key', 'K', config=os.path.expanduser(r'~\.claude')))
-        self.assertEqual(self.refusal(*snap, '--viewer-key', 'K', config=temp_config), '')
+    def test_changes_need_a_test_key_and_every_clients_settings_in_the_temp_folder(self):
+        snap = ('--snap', 'out', '--first-run', 'f.json', '--snap-changes', '--viewer-key', 'K')
+        self.assertIn('--viewer-key', self.refusal(*snap[:-2], environ=self.HOMES))
+        self.assertEqual(self.refusal(*snap, environ=self.HOMES), '')
+        self.assertEqual(self.refusal(*snap, environ={**self.HOMES, 'CODEX_HOME': os.path.join(self.TEMP, 'codex')}), '')
+        for name in ('USERPROFILE', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
+            with self.subTest(name):
+                own = {**self.HOMES, name: os.path.expanduser(r'~\.x')}
+                self.assertIn(f'needs {name} in the temp folder', self.refusal(*snap, environ=own))
+                if name != 'CODEX_HOME':
+                    self.assertIn(f'needs {name} in the temp folder', self.refusal(*snap, environ={k: v for k, v in self.HOMES.items() if k != name}))
 
 
 class Viewer(unittest.TestCase):

@@ -7,7 +7,7 @@ from TiaArchiveCompare.window.snapshot import screenshot
 from tools.setup.window import model
 
 POLL_MS = 100
-PRESSED_ON = ('repository', 'bridge', 'viewer', 'dashboards')
+PRESSED_ON = ('bridge', 'clients', 'viewer', 'dashboards')
 
 
 class Snapshot:

@@ -5,12 +5,14 @@
 You need Windows, [uv](https://docs.astral.sh/uv/) and [git](https://git-scm.com/downloads/win). In the clone's folder:
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 --dev
 ```
 
-It makes the Python environment, turns on the commit checks and names what is missing. [The setup guide](docs/user/setup.md) has the rest. If you only work on code that needs no TIA, the two steps that matter are `uv sync` and `git config core.hooksPath .githooks`. A worktree needs its own `uv sync`.
+It makes the Python environment, turns on the commit checks and names what is missing. With Claude Code, `--dev` also installs the plugin `mattpocock-skills@claude-plugins-official`, checks `.claude/settings.json` and adds the TIA row to Claude Code's status line, unless you have a status line of your own. Add `--client` and your AI client for the bridge ([the setup guide](docs/user/setup.md), which has the rest). If you only work on code that needs no TIA, the two steps that matter are `uv sync` and `git config core.hooksPath .githooks`. A worktree needs its own `uv sync`.
 
-**A second clone** on the same Windows user. The first clone holds the server `tia` for your Windows user. A second clone gets it for its own folder only, and in other folders `tia` stays the first clone's. `claude mcp list` then marks `tia` with `[Conflicting scopes]` and advises removing the others. Expect that and leave it. To make the second clone the one for all folders, run `claude mcp remove --scope user tia`, then run setup again. The status line stays the first clone's too, as it is per user; to make it the second clone's, remove `statusLine` from `~\.claude\settings.json`, then run setup again in that clone. The allow rules on the projects root are per Windows user as well: when one clone moves to a new `--projects-root`, another clone still on the old folder loses them. Run setup in that clone to bring them back.
+**`claude plugin list` shows the plugin many times.** Claude Code has been seen to add an entry of project scope for clones and worktrees where sessions ran, and to keep it after the folder is gone. Leave these entries: no harm has been seen from them, and removing one also changes the tracked `.claude/settings.json`.
+
+**A second clone** on the same Windows user, with Claude Code. The first clone holds the server `tia` for your Windows user. A second clone gets it for its own folder only, and in other folders `tia` stays the first clone's. `claude mcp list` then marks `tia` with `[Conflicting scopes]` and advises removing the others. Expect that and leave it. To make the second clone the one for all folders, run `claude mcp remove --scope user tia`, then run setup again. The status line stays the first clone's too, as it is per user; to make it the second clone's, remove `statusLine` from `~\.claude\settings.json`, then run setup again in that clone. The allow rules on the projects root are per Windows user as well: when one clone moves to a new `--projects-root`, another clone still on the old folder loses them. Run setup in that clone to bring them back.
 
 ## How a change gets in
 

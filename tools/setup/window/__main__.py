@@ -40,15 +40,18 @@ def parse(argv):
 def refusal(a, environ=os.environ):
     """Why a run with no one at the window would touch what is the person's own, '' when it would not: --snap finishes
     the first run, so it keeps that in --first-run; --snap-changes presses every button, so it registers the viewer under
-    --viewer-key and needs a Claude config in the temp folder, a test's (CLAUDE_CONFIG_DIR)."""
+    --viewer-key and needs every folder an AI client keeps its settings in to be a test's, in the temp folder: the user's
+    (USERPROFILE: Cursor's and Codex's), APPDATA (VS Code's), CLAUDE_CONFIG_DIR, and CODEX_HOME where it is set."""
     if a.snap and not a.first_run:
         return '--snap needs --first-run: it finishes the first run, which would otherwise count as yours'
     if a.snap_changes:
-        config = environ.get('CLAUDE_CONFIG_DIR', '')
         if not a.viewer_key:
             return '--snap-changes needs --viewer-key: it registers the viewer'
-        if not (config and os.path.normcase(os.path.abspath(config)).startswith(os.path.normcase(tempfile.gettempdir()) + os.sep)):
-            return '--snap-changes needs CLAUDE_CONFIG_DIR in the temp folder: it registers the server, installs the plugin and writes the status line'
+        temp = os.path.normcase(tempfile.gettempdir()) + os.sep
+        for name in ('USERPROFILE', 'APPDATA', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
+            folder = environ.get(name, '')
+            if (folder or name != 'CODEX_HOME') and not (folder and os.path.normcase(os.path.abspath(folder)).startswith(temp)):
+                return f'--snap-changes needs {name} in the temp folder: it adds the server tia to each AI client found'
     return ''
 
 

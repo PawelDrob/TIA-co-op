@@ -1,5 +1,6 @@
 """The window changes what setup.ps1 changes for the same answers: its buttons call the steps of setup.py, in a temp clone
-with a temp Claude config and fake claude and whoami, as the setup tests run the command."""
+with a temp home, app data and Claude config, fake claude and whoami, as the setup tests run the command. Every AI client
+is found there, so the window offers each one's change, as the command makes it with --client for each."""
 import importlib.util
 import json
 import os
@@ -12,9 +13,15 @@ from tools.setup.window import model
 from tools.setup.window.dashboards import Status, dashboards
 
 ANSWER = r'C:\Work\Repos'
+EVERY_CLIENT = ('--client', 'vscode', '--client', 'cursor', '--client', 'claude-code', '--client', 'codex')
 
 
 class TheWindowsChanges(SetupCase):
+    def setUp(self):
+        super().setUp()
+        for path in (self.vscode(), self.cursor(), self.codex()):    # each client found by its settings folder
+            path.parent.mkdir(parents=True)
+
     def setup_module(self):
         """setup.py of the temp clone, in this process, with the environment the command gets."""
         env = {**self.env(), 'SystemRoot': str(self.system_root)}
@@ -43,7 +50,7 @@ class TheWindowsChanges(SetupCase):
     def press_every_change(self, setup, folder):
         """Each button that changes something, page by page, as a person presses them; the outcomes."""
         outcomes = []
-        for page in ('installed', 'repository', 'bridge'):
+        for page in ('installed', 'bridge', 'clients'):
             for row in self.page(setup, page, folder):
                 for action in row.actions:
                     if action.kind == 'make':
@@ -55,24 +62,26 @@ class TheWindowsChanges(SetupCase):
         hooks = subprocess.run(['git', '-C', str(self.clone), 'config', '--local', '--get-all', 'core.hooksPath'], env=GIT_ENV,
                                capture_output=True, text=True).stdout.strip()     # exit code 1 while there is none
         claude_state = self.config / '.claude.json'
-        return {'bridge': self.stored(), 'user': self.user(), 'hooks': hooks,
+        clients = {str(p): p.read_text(encoding='utf-8') if p.exists() else None for p in (self.vscode(), self.cursor(), self.codex())}
+        return {'bridge': self.stored(), 'user': self.user(), 'hooks': hooks, 'clients': clients,
                 'claude': json.loads(claude_state.read_text()) if claude_state.exists() else {},
                 'changes': sorted(json.dumps(c) for c in self.changes())}
 
     def undo(self):
         """Back to the fresh clone of setUp."""
-        git(self.clone, 'config', '--local', '--unset', 'core.hooksPath')
-        for f in (self.user_settings, self.config / '.claude.json', self.config / 'fake-plugins.json', self.config / 'claude-calls.log'):
+        for f in (self.user_settings, self.config / '.claude.json', self.config / 'fake-plugins.json', self.config / 'claude-calls.log',
+                  self.vscode(), self.cursor(), self.codex()):
             f.unlink(missing_ok=True)
         self.bridge_settings.write_text(json.dumps({'tiaRoot': str(self.tia), 'archivesKept': 3}))
 
     def test_every_button_changes_what_the_command_changes_for_the_same_answer(self):
         setup = self.setup_module()
-        self.assertEqual([failed for failed, _ in self.press_every_change(setup, ANSWER)], [False] * 5)
+        self.assertEqual([failed for failed, _ in self.press_every_change(setup, ANSWER)], [False] * 6)
         by_window = self.state()
+        self.assertTrue(all(by_window['clients'].values()), by_window['clients'])
         self.undo()
         self.leave()
-        code, out = self.answered()
+        code, out = self.answered(*EVERY_CLIENT)
         self.assertEqual(code, 0, out)
         self.assertEqual(self.state(), by_window)
 
@@ -84,7 +93,7 @@ class TheWindowsChanges(SetupCase):
                 for line in [row.about, *row.text.split('\n')]:
                     if line:
                         self.assertTrue(line[0].isupper() or line[0].isdigit(), (page, row.title, line))
-                        for word in ('projectsRoot', '--projects-root', 'core.hooksPath', 'run this again', 'Allow(', 'Read(/',
+                        for word in ('projectsRoot', '--projects-root', '--client', 'core.hooksPath', 'run this again', 'Allow(', 'Read(/',
                                      'claude --continue', 'claude mcp', 'claude plugin', 'git config', 'git restore', 'pythonw.exe'):
                             self.assertNotIn(word, line, (page, row.title))
                 for line in row.commands:
@@ -112,7 +121,8 @@ class TheWindowsChanges(SetupCase):
         self.assertEqual(rows['projectsRoot'].text, 'TiaBridge\\settings.json cannot be read: fix it, then press Refresh.')
         self.assertEqual(rows['bridge settings'].text, 'TiaBridge\\settings.json cannot be read: fix it, then press Refresh.')
         self.assertIn('cannot be read', rows['bridge settings'].details[0])
-        self.assertTrue(rows['MCP server tia'].text.endswith('.claude.json cannot be read: fix it, then press Refresh.'))
+        clients = {r.key: r for r in self.page(setup, 'clients')}
+        self.assertTrue(clients['Claude Code'].text.endswith('.claude.json cannot be read: fix it, then press Refresh.'))
 
     def test_a_missing_tia_or_group_says_how_to_get_it_in_its_own_row(self):
         (self.tia / 'PublicAPI' / 'V20' / 'Siemens.Engineering.dll').unlink()
@@ -125,31 +135,29 @@ class TheWindowsChanges(SetupCase):
         self.assertNotIn(str(self.clone), rows['TIA Portal'].text)
         self.assertIn('An administrator or IT adds you', rows['Openness group'].text)
 
-    def test_the_folders_row_says_one_thing_a_line_with_the_rules_one_click_away(self):
+    def test_the_folders_row_says_one_thing_a_line_and_the_rules_are_claude_codes(self):
         setup = self.setup_module()
         folder = next(r for r in self.page(setup, 'bridge', ANSWER) if r.key == 'projectsRoot')
-        lines = folder.text.split('\n')
-        self.assertEqual(lines[:3], ['Not saved. Save writes:', f'Folder: {ANSWER}', 'Saved in: TiaBridge\\settings.json'])
-        self.assertEqual(lines[3], f'Claude Code may read, edit and use git there: 6 allow rules to add, in {self.user_settings}.')
-        self.assertEqual(sum(line.startswith('+ ') for line in folder.details), 6)
-        self.assertNotIn('Read(', folder.text)
+        self.assertEqual(folder.text.split('\n'), ['Not saved. Save writes:', f'Folder: {ANSWER}', 'Saved in: TiaBridge\\settings.json'])
+        self.assertEqual(folder.details, [f'{self.bridge_settings}: projectsRoot = {ANSWER}'])
 
-    def test_a_stored_folder_with_a_rule_gone_is_not_saved_and_counts_one_rule(self):
+    def test_a_stored_folder_with_a_rule_gone_stays_saved_and_claude_code_counts_one_rule(self):
         setup = self.setup_module()
         self.press_every_change(setup, ANSWER)
         user = self.user()
         user['permissions']['allow'] = user['permissions']['allow'][1:]
         self.user_settings.write_text(json.dumps(user), encoding='utf-8')
         folder = next(r for r in self.page(setup, 'bridge', ANSWER) if r.key == 'projectsRoot')
-        self.assertEqual(folder.state, 'todo')
-        self.assertEqual(folder.text.split('\n'), ['Not saved. Save writes:', f'Folder: {ANSWER} (stays)',
-                                                   f'Claude Code may read, edit and use git there: 1 allow rule to add, in {self.user_settings}.'])
-        self.assertEqual([a.label for a in folder.actions if a.kind == 'make'], ['Save'])
+        self.assertEqual(folder.state, 'ok')
+        claude = next(r for r in self.page(setup, 'clients') if r.key == 'Claude Code')
+        self.assertEqual(claude.state, 'todo')
+        self.assertIn(f'Add rules writes 1 allow rule in {self.user_settings}.', claude.text)
+        self.assertEqual([a.label for a in claude.actions if a.kind == 'make'], ['Add rules'])
 
     def server_of(self, script):
-        """The bridge page's server row, with the user's tia running script and none in this folder."""
+        """Claude Code's row, with the user's tia running script and none in this folder."""
         (self.config / '.claude.json').write_text(json.dumps({'mcpServers': {'tia': {'type': 'stdio', 'command': 'x', 'args': ['-File', script]}}}))
-        return next(r for r in self.page(self.setup_module(), 'bridge') if r.key == 'MCP server tia')
+        return next(r for r in self.page(self.setup_module(), 'clients') if r.key == 'Claude Code')
 
     def test_a_server_of_another_clone_is_named_so_with_what_it_runs(self):
         other = str(self.temp / 'other' / 'TiaBridge' / 'TiaBridge.ps1')
@@ -166,26 +174,26 @@ class TheWindowsChanges(SetupCase):
         setup = self.setup_module()
         self.press_every_change(setup, ANSWER)
         self.leave()
-        code, out = self.answered()
+        code, out = self.answered(*EVERY_CLIENT)
         self.assertEqual(code, 0, out)
         self.assertNotIn('done ', out)
 
     def test_a_step_skipped_stays_not_done_and_its_button_still_does_it(self):
         setup = self.setup_module()
         look = self.read(setup)
-        status = next(r for r in model.page_rows(look, 'bridge') if r.key == 'status line')
-        self.assertEqual(status.state, 'todo')
-        self.assertNotIn('statusLine', self.user())
-        failed, text = model.outcome(status.actions[0].finding.make())
+        vscode = next(r for r in model.page_rows(look, 'clients') if r.key == 'VS Code')
+        self.assertEqual(vscode.state, 'todo')
+        self.assertFalse(self.vscode().exists())
+        self.assertEqual(next(r for r in self.page(setup, 'clients') if r.key == 'VS Code').state, 'todo')
+        failed, text = model.outcome(vscode.actions[0].finding.make())
         self.assertFalse(failed, text)
-        self.assertIn('statusLine', self.user())
-        status = next(r for r in self.page(setup, 'bridge') if r.key == 'status line')
-        self.assertEqual(status.state, 'ok')
+        self.assertTrue(self.vscode().exists())
+        self.assertEqual(next(r for r in self.page(setup, 'clients') if r.key == 'VS Code').state, 'ok')
 
     def test_a_failed_change_shows_the_tools_own_message(self):
         self.extra_env = {'FAKE_CLAUDE_FAIL': 'mcp add'}
         setup = self.setup_module()
-        server = next(r for r in self.page(setup, 'bridge') if r.key == 'MCP server tia')
+        server = next(r for r in self.page(setup, 'clients') if r.key == 'Claude Code')
         failed, text = model.outcome(server.actions[0].finding.make())
         self.assertTrue(failed)
         self.assertIn('Filename too long', text)
@@ -193,7 +201,8 @@ class TheWindowsChanges(SetupCase):
     def test_reading_changes_nothing(self):
         setup = self.setup_module()
         before = self.state()
-        self.page(setup, 'bridge', ANSWER)
+        for page, _, _ in model.PAGES:
+            self.page(setup, page, ANSWER)
         self.assertEqual(self.state(), before)
 
     def test_a_worktree_shows_what_setup_says_and_nothing_else(self):

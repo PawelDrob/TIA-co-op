@@ -1,5 +1,5 @@
-# TiaBridge.ps1 - MCP server giving a Claude Code agent access to the offline TIA Portal V20 project.
-# First setup registers it (tools\setup\setup.ps1).
+# TiaBridge.ps1 - MCP server over stdio giving an agent, of any MCP client, access to the offline TIA Portal V20 project.
+# First setup adds it to the clients it is told (tools\setup\setup.ps1 --client).
 # Agent guides: docs\agent\. Settings: TiaBridge\settings.json (optional, gitignored).
 param(
     [string]$ToolScript = '',   # tests: extra tool registrations dot-sourced after the bridge tools

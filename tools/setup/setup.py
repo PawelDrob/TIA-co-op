@@ -1,6 +1,10 @@
 """First setup of a clone, also its check: what is there stays as it is, what is missing it sets up or names.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 [--projects-root <path>]
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 [--projects-root <path>] [--client <name> ...] [--dev]
+
+--client adds the MCP server tia to an AI client: vscode, cursor, claude-code or codex, once each for more than one. Setup
+checks every client it finds, and adds the server only to one named so. --dev also sets up what working on this repo takes:
+the commit checks, and for Claude Code the plugin, the tracked settings and the status line.
 
 Exit code 0 is done, 1 something is missing (a question may wait as well), 3 only the question about the projects root waits for an answer.
 
@@ -15,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 CLONE = Path(__file__).resolve().parents[2]
@@ -43,27 +48,29 @@ ARCHIVE_PATH_AROUND_NAMES = 39  # around the project's name, which it holds twic
 PROJECT_NAME_WANTED = 30
 
 
-# What a finding is about: the window groups and finds them by it.
-TOPIC_GIT, TOPIC_HOOK, TOPIC_CLAUDE, TOPIC_SERVER, TOPIC_PLUGIN, TOPIC_TRACKED, TOPIC_STATUS, TOPIC_ROOT, TOPIC_TIA, TOPIC_GROUP, TOPIC_UV = (
-    'git', 'commit hook', 'Claude Code', 'MCP server tia', 'plugin', 'tracked settings', 'status line', 'projectsRoot',
-    'TIA Portal', 'Openness group', 'uv')
-PREFIXES = {'ok': 'ok       ', 'done': 'done     ', 'warning': 'warning  ', 'missing': 'missing  ', 'note': '         '}
+# What a finding is about: the window groups and finds them by it. A client's topic is its name as a person knows it.
+TOPIC_GIT, TOPIC_HOOK, TOPIC_PLUGIN, TOPIC_TRACKED, TOPIC_STATUS, TOPIC_ROOT, TOPIC_TIA, TOPIC_GROUP, TOPIC_UV = (
+    'git', 'commit hook', 'plugin', 'tracked settings', 'status line', 'projectsRoot', 'TIA Portal', 'Openness group', 'uv')
+TOPIC_VSCODE, TOPIC_CURSOR, TOPIC_CLAUDE, TOPIC_CODEX = 'VS Code', 'Cursor', 'Claude Code', 'Codex'
+# The clients setup adds the server tia to, by the word --client takes, in setup's order.
+CLIENTS = {'vscode': TOPIC_VSCODE, 'cursor': TOPIC_CURSOR, 'claude-code': TOPIC_CLAUDE, 'codex': TOPIC_CODEX}
+PREFIXES = {'ok': 'ok       ', 'done': 'done     ', 'warning': 'warning  ', 'missing': 'missing  ', 'offer': 'found    ', 'note': '         '}
 
 
 class Finding:
-    """One thing a step found. kind: ok, done, warning, missing, note (a line under the one before it), question, or
-    change: a change not made yet, its text saying what it changes and where; make() makes it, from what is there then,
-    and gives the findings of that. A step looks only, and changes nothing until make() is called: setup calls it at
+    """One thing a step found. kind: ok, done, warning, missing, note (a line under the one before it), question, offer
+    (an AI client found that has no server tia, and how the command adds it), or change: a change not made yet, its text
+    saying what it changes and where; make() makes it, from what is there then, and gives the findings of that. A step looks only, and changes nothing until make() is called: setup calls it at
     once, the window when the person says so.
 
     What the window shows, written for it, as text is the command's line: shown, sentences with short paths (short());
     commands, each a command a person or the change runs, one a line; details, what changes one thing a line with full
-    paths, which the window keeps one click away. text is the window's when a change has no shown: the command makes a
-    change at once and prints its outcome, never its text."""
+    paths, which the window keeps one click away; label, a change's button where its topic has more than one change. text
+    is the window's when a change has no shown: the command makes a change at once and prints its outcome, never its text."""
 
-    def __init__(self, kind, text, topic, make=None, person_step=None, shown='', commands=(), details=()):
+    def __init__(self, kind, text, topic, make=None, person_step=None, shown='', commands=(), details=(), label=''):
         self.kind, self.text, self.topic, self.make, self.person_step = kind, text, topic, make, person_step
-        self.shown, self.commands, self.details = shown, list(commands), list(details)
+        self.shown, self.commands, self.details, self.label = shown, list(commands), list(details), label
 
     def __repr__(self):
         return f'Finding({self.kind!r}, {self.text!r}, {self.topic!r})'
@@ -305,16 +312,19 @@ def is_this_clone(server):
 def add_server(claude, scope, done_text):
     code, output = run(claude, 'mcp', 'add', '--scope', scope, 'tia', '--', *BRIDGE_COMMAND)
     if code:
-        return [Finding('missing', f'MCP server tia: claude mcp add failed:{output_lines(output)}', TOPIC_SERVER)]
-    return [Finding('done', done_text, TOPIC_SERVER)]
+        return [Finding('missing', f'Claude Code: MCP server tia: claude mcp add failed:{output_lines(output)}', TOPIC_CLAUDE)]
+    return [Finding('done', done_text, TOPIC_CLAUDE)]
 
 
-def server_change(claude, scope, plan, write, done_text, details=(), now='Not registered.'):
-    """now: the row's first sentence in the window, what is registered for this clone before the change."""
+def server_change(claude, scope, plan, write, done_text, details=(), now='Not registered.', chosen=True):
+    """now: the row's first sentence in the window, what is registered for this clone before the change. Not chosen
+    (no --client claude-code): what the command would add, as an offer."""
     if write:
         return add_server(claude, scope, done_text)
     command = subprocess.list2cmdline(['claude', 'mcp', 'add', '--scope', scope, 'tia', '--', *BRIDGE_COMMAND])
-    return [Finding('change', f'MCP server tia: registers it {plan}: {command}. Claude Code keeps it in {claude_state_file()}', TOPIC_SERVER,
+    if not chosen:
+        return [Finding('offer', f'Claude Code: no MCP server tia of this clone {plan}. --client claude-code adds it: {command}', TOPIC_CLAUDE)]
+    return [Finding('change', f'Claude Code: MCP server tia: registers it {plan}: {command}. Claude Code keeps it in {claude_state_file()}', TOPIC_CLAUDE,
                     lambda: server_step(claude, write=True), commands=[command], details=details,
                     shown=f'{now} Register adds it {plan}, in {short(claude_state_file())}, with:')]
 
@@ -325,13 +335,13 @@ def holder_of(script):
     return 'another clone' if script and Path(script).name.lower() == BRIDGE_SCRIPT.name.lower() else 'another command'
 
 
-def server_step(claude, write=False):
-    """User scope for the first clone. A second clone takes the name for its own folder: the first keeps its server, and no question stops the setup.
+def server_step(claude, write=False, chosen=True):
+    """Claude Code's server tia; chosen: --client claude-code, else a change is only offered. User scope for the first clone. A second clone takes the name for its own folder: the first keeps its server, and no question stops the setup.
     With a stand-in server, `claude mcp list` started only the local definition in that folder and only the user one elsewhere; a real session has not been tried."""
     try:
         state = read_json(claude_state_file())
     except ValueError as e:
-        return [Finding('missing', f'MCP server tia: {e}', TOPIC_SERVER, shown=f'{short(claude_state_file())} cannot be read: fix it, then press Refresh.',
+        return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: {e}', TOPIC_CLAUDE, shown=f'{short(claude_state_file())} cannot be read: fix it, then press Refresh.',
                         details=[str(e)])]
     user = (state.get('mcpServers') or {}).get('tia')
     projects = state.get('projects') or {}
@@ -339,8 +349,8 @@ def server_step(claude, write=False):
     local = (here.get('mcpServers') or {}).get('tia')
     local_runs = script_of(local) if local else ''
     # an entry of this folder comes first in a session here: with one of something else, the user's of this clone does not start here
-    before_yours = [Finding('warning', f'MCP server tia: in this folder it is registered for {local_runs or "another command"}, which a session here starts in place of '
-                                       'the one of your Windows user. To start this clone here too: claude mcp remove --scope local tia, then run this again', TOPIC_SERVER,
+    before_yours = [Finding('warning', f'Claude Code: MCP server tia: in this folder it is registered for {local_runs or "another command"}, which a session here starts in place of '
+                                       'the one of your Windows user. To start this clone here too: claude mcp remove --scope local tia, then run this again', TOPIC_CLAUDE,
                             shown=f'In this folder, though, {holder_of(local_runs)} is registered, and a session here starts that one. To start this clone '
                                   'here too, run this, then press Refresh:',
                             commands=['claude mcp remove --scope local tia'], details=[f'In this folder tia starts {local_runs or "another command"}.'])
@@ -349,22 +359,22 @@ def server_step(claude, write=False):
         # with this clone's entry in this folder a session here starts it already; the user's is for other folders
         now, plan = (('Registered for this folder only, so a session here starts this clone.', 'for your Windows user too, for sessions in other folders')
                      if local and is_this_clone(local) else ('Not registered.', 'for your Windows user'))
-        made = server_change(claude, 'user', plan, write, 'MCP server tia registered, user scope', now=now)
+        made = server_change(claude, 'user', plan, write, 'Claude Code: MCP server tia registered, user scope', now=now, chosen=chosen)
         return made if write else made + before_yours
     if is_this_clone(user):
-        return [Finding('ok', 'MCP server tia', TOPIC_SERVER, shown='Registered for your Windows user: it starts the bridge of this clone.')] + before_yours
+        return [Finding('ok', 'Claude Code: MCP server tia', TOPIC_CLAUDE, shown='Registered for your Windows user: it starts the bridge of this clone.')] + before_yours
     other = script_of(user) or 'another command'
     elsewhere = f'in other folders tia stays {other}. To make this clone the one for all: claude mcp remove --scope user tia, then run this again'
     holder = holder_of(script_of(user))
     starts = [f'For your Windows user, in other folders, tia starts {other}.']
     if not local:
         return server_change(claude, 'local', f'for this folder only, as {holder} has it for your Windows user', write,
-                             f'MCP server tia registered for this folder; {elsewhere}', starts)
+                             f'Claude Code: MCP server tia registered for this folder; {elsewhere}', starts, chosen=chosen)
     if is_this_clone(local):
-        return [Finding('ok', f'MCP server tia, for this folder; {elsewhere}', TOPIC_SERVER, commands=['claude mcp remove --scope user tia'],
+        return [Finding('ok', f'Claude Code: MCP server tia, for this folder; {elsewhere}', TOPIC_CLAUDE, commands=['claude mcp remove --scope user tia'],
                         details=starts, shown=f'Registered for this folder; {holder} has it for your Windows user. To make this clone the one '
                                               'for all folders, run this, then press Refresh and Register:')]
-    return [Finding('missing', f'MCP server tia: in this folder it is registered for {local_runs or "another command"}; left as it is. To move it here: claude mcp remove --scope local tia, then run this again', TOPIC_SERVER,
+    return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: in this folder it is registered for {local_runs or "another command"}; left as it is. To move it here: claude mcp remove --scope local tia, then run this again', TOPIC_CLAUDE,
                     shown=f'Registered in this folder for {holder_of(local_runs)}, which a session here starts; it stays as it is. To start '
                           'this clone here, run this, then press Refresh and Register:',
                     commands=['claude mcp remove --scope local tia'], details=[f'In this folder tia starts {local_runs or "another command"}.'])]
@@ -551,23 +561,42 @@ def long_path_warning(root, subject='projectsRoot is long'):
 WINDOW_LONG_PATH = "This folder's path is long"
 
 
-def projects_root_step(answer=None, write=False):
-    """Stores the answer and keeps the allow rules on the folder. Reads all first: a file that cannot be read stops it with nothing written."""
+def stored_root(bridge):
+    """(name, the stored folder or None, no_folder): no_folder is the JSON of a value that names no folder (no text, or an
+    empty one, which the bridge takes over its default), '' for any other."""
+    name = spelled(bridge, 'projectsRoot')
+    stored = bridge.get(name)
+    no_folder = json.dumps(stored) if name in bridge and not (stored and isinstance(stored, str)) else ''
+    return name, None if no_folder else stored, no_folder
+
+
+def moved_rules(stored, root):
+    """Claude Code's allow rules on the old folder moved to the new one: (user file, its settings, the list as it is, the list
+    after), or None where its settings hold none of them, as with no Claude Code. ValueError for settings it cannot read."""
+    if not (stored and is_full_path(stored)):
+        return None
     user_file = user_settings_file()
+    user = read_json(user_file)
+    permissions = user.get('permissions')
+    allow = permissions.get('allow') if isinstance(permissions, dict) else None
+    old = allow_rules(normal_root(stored))
+    if not isinstance(allow, list) or not any(r in allow for r in old):
+        return None
+    kept = [r for r in allow if r not in old]
+    return user_file, user, allow, kept + [r for r in allow_rules(root) if r not in kept]
+
+
+def projects_root_step(answer=None, write=False):
+    """Stores the answer in the bridge's settings. A new folder takes Claude Code's allow rules of the old one with it, where
+    its settings hold them; claude_rules_step adds them for a client that has none. Reads all first: a file that cannot be
+    read stops it with nothing written."""
     try:
         bridge = read_bridge_settings()
-        user = read_json(user_file)
-        allow = ensure_allow_list(user, user_file)
-        name = spelled(bridge, 'projectsRoot')
-        stored = bridge.get(name)
-        # no text, or an empty one: the bridge takes it over its default, so it is said and an answer replaces it
-        no_folder = json.dumps(stored) if name in bridge and not (stored and isinstance(stored, str)) else ''
-        if no_folder:
-            stored = None
+        name, stored, no_folder = stored_root(bridge)
         root = normal_root(answer or stored) if answer or stored else None
     except ValueError as e:
         shown = (f'{e.text} is not a full path on a drive, such as C:\\TIA-Projects.' if isinstance(e, NotAFullPath)
-                 else f'{short(BRIDGE_SETTINGS if str(BRIDGE_SETTINGS) in str(e) else user_file)} cannot be read: fix it, then press Refresh.')
+                 else f'{short(BRIDGE_SETTINGS)} cannot be read: fix it, then press Refresh.')
         return [Finding('missing', f'projectsRoot: {e}', TOPIC_ROOT, shown=shown, details=[] if isinstance(e, NotAFullPath) else [str(e)])]
     if not root:
         question = ((f'{BRIDGE_SETTINGS} holds {no_folder} as projectsRoot, which names no folder. ' if no_folder else '')
@@ -577,25 +606,26 @@ def projects_root_step(answer=None, write=False):
     changed = not (stored and same_path(stored, root))
     if not changed:
         root = normal_root(stored)
-    old_rules = allow_rules(normal_root(stored)) if changed and is_full_path(stored) else []
-    kept = [r for r in allow if r not in old_rules]
-    updated = kept + [r for r in allow_rules(root) if r not in kept]
-    if (changed or updated != allow) and not write:
-        added, removed = [r for r in updated if r not in allow], [r for r in allow if r not in updated]
-        shown = 'Not saved. Save writes:\n' + (f'Folder: {root}' + (f' (in place of {stored})' if stored else '') + f'\nSaved in: {short(BRIDGE_SETTINGS)}\n'
-                                               if changed else f'Folder: {stored} (stays)\n')
-        shown += (f'Claude Code may read, edit and use git there: {counted(len(added), "allow rule")} to add, in {short(user_file)}.' if added else
-                  f'Claude Code may read, edit and use git there already: its allow rules are in {short(user_file)}.')
-        if removed:
-            shown += f'\nAllow rules on the old folder, {stored}: {len(removed)} to take away.'
-        details = ([f'{BRIDGE_SETTINGS}: projectsRoot = {root}'] if changed else []) + [f'{user_file}, permissions.allow:']
-        details += [f'+ {r}' for r in added] + [f'- {r}' for r in removed]
+    move, unmoved = None, ''
+    if changed:
+        try:
+            move = moved_rules(stored, root)
+        except ValueError as e:
+            unmoved = str(e)
+    if changed and not write:
+        shown = f'Not saved. Save writes:\nFolder: {root}' + (f' (in place of {stored})' if stored else '') + f'\nSaved in: {short(BRIDGE_SETTINGS)}'
+        details = [f'{BRIDGE_SETTINGS}: projectsRoot = {root}']
+        if move:
+            user_file, _, allow, updated = move
+            shown += f"\nClaude Code's allow rules on the old folder move to this one, in {short(user_file)}."
+            details += [f'{user_file}, permissions.allow:'] + [f'+ {r}' for r in updated if r not in allow] + [f'- {r}' for r in allow if r not in updated]
         return [Finding('change', shown, TOPIC_ROOT, lambda: projects_root_step(answer, write=True), shown=shown, details=details)]
     try:
         if changed:
-            bridge[spelled(bridge, 'projectsRoot')] = root      # never a second spelling: the bridge refuses two
+            bridge[name] = root      # never a second spelling: the bridge refuses two
             write_json(BRIDGE_SETTINGS, bridge, ascii_only=True)  # Windows PowerShell 5.1 reads a file with no byte order mark as ANSI
-        if updated != allow:
+        if move:
+            user_file, user, _, updated = move
             user['permissions']['allow'] = updated
             write_json(user_file, user, ascii_only=False)
     except OSError as e:
@@ -603,18 +633,52 @@ def projects_root_step(answer=None, write=False):
     if not changed:
         found = [Finding('ok', f'projectsRoot {stored}. To change it: --projects-root "<path>"', TOPIC_ROOT, shown=f'Folder: {stored}')]
     elif stored:
-        found = [Finding('done', f'projectsRoot changed from {stored} to {root}. No repo moved: those in the old folder stay there. A bridge already running keeps the old value until it restarts. Another clone on the old folder loses these rules, as they are per user: run setup in it to bring them back', TOPIC_ROOT)]
+        found = [Finding('done', f'projectsRoot changed from {stored} to {root}. No repo moved: those in the old folder stay there. A bridge already running keeps the old value until it restarts', TOPIC_ROOT)]
+        if move:
+            found.append(Finding('done', f"Claude Code's allow rules moved from {stored} to {root}, in {move[0]}. Another clone on the old folder loses them, as they are per user: run setup in it to bring them back", TOPIC_ROOT))
+        if unmoved:
+            found.append(Finding('warning', f"Claude Code's allow rules on {stored} were not moved: {unmoved}", TOPIC_ROOT))
     else:
         found = [Finding('done', f'projectsRoot {root}, in {BRIDGE_SETTINGS}' + (f', in place of {no_folder}, which named no folder' if no_folder else ''), TOPIC_ROOT)]
-    found.append(Finding('note', f'Setup makes no folder there: the bridge makes {root}\\_bridge\\sessions each time it starts; with Claude Code, in every new session and at claude mcp get tia.', TOPIC_ROOT,
-                         shown='The bridge makes its sessions folder there, _bridge\\sessions, each time it starts.'))
-    git_form = f'git -C "{forward_slashes(root)}/<repo>"'
-    found.append(Finding('ok' if updated == allow else 'done', f'Claude Code allow rules for read, edit and git in that folder, in {user_file}. Git goes by {git_form}: with a backslash or a cd first it asks', TOPIC_ROOT,
-                         shown=f'Claude Code may read, edit and use git there: {counted(len(allow_rules(root)), "allow rule")}, in {short(user_file)}.',
-                         details=[f'{user_file}, permissions.allow:', *allow_rules(root),
-                                  f'Git runs without asking when written as {git_form}; with a backslash or a cd first it asks.']))
+    found.append(Finding('note', f'Setup makes no folder there: the bridge makes {root}\\_bridge\\sessions each time a client starts it.', TOPIC_ROOT,
+                         shown='The bridge makes its sessions folder there, _bridge\\sessions, each time a client starts it.'))
     warning = long_path_warning(root)
     return found + ([Finding('warning', warning, TOPIC_ROOT, shown=long_path_warning(root, WINDOW_LONG_PATH) + '.')] if warning else [])
+
+
+def claude_rules_step(write=False):
+    """Claude Code's allow rules for read, edit and git in the projects folder, in its user settings: without them it asks
+    for each. Nothing while no folder is stored, or while the bridge's settings cannot be read: projects_root_step says so."""
+    try:
+        _, stored, _ = stored_root(read_bridge_settings())
+        root = normal_root(stored) if stored and is_full_path(stored) else None
+    except ValueError:
+        return []
+    if not root:
+        return []
+    user_file = user_settings_file()
+    try:
+        user = read_json(user_file)
+        allow = ensure_allow_list(user, user_file)
+    except ValueError as e:
+        return [Finding('missing', f'Claude Code allow rules: {e}', TOPIC_CLAUDE, shown=f'{short(user_file)} cannot be read: fix it, then press Refresh.', details=[str(e)])]
+    rules = allow_rules(root)
+    lacking = [r for r in rules if r not in allow]
+    git_form = f'git -C "{forward_slashes(root)}/<repo>"'
+    listed = [f'{user_file}, permissions.allow:', *rules, f'Git runs without asking when written as {git_form}; with a backslash or a cd first it asks.']
+    if lacking and not write:
+        return [Finding('change', f'Claude Code allow rules: adds {counted(len(lacking), "allow rule")} for read, edit and git in {root}, in {user_file}', TOPIC_CLAUDE,
+                        lambda: claude_rules_step(write=True), label='Add rules',
+                        shown=f'It may not read, edit and use git in the project repos folder yet. Add rules writes {counted(len(lacking), "allow rule")} in {short(user_file)}.',
+                        details=[f'{user_file}, permissions.allow:', *(f'+ {r}' for r in lacking)])]
+    if lacking:
+        user['permissions']['allow'] = allow + lacking
+        try:
+            write_json(user_file, user, ascii_only=False)
+        except OSError as e:
+            return [Finding('missing', f'Claude Code allow rules: writing failed: {e}', TOPIC_CLAUDE)]
+    return [Finding('done' if lacking else 'ok', f'Claude Code allow rules for read, edit and git in {root}, in {user_file}. Git goes by {git_form}: with a backslash or a cd first it asks', TOPIC_CLAUDE,
+                    shown=f'It may read, edit and use git in the project repos folder: {counted(len(rules), "allow rule")}, in {short(user_file)}.', details=listed)]
 
 
 def tia_step():
@@ -648,18 +712,259 @@ def openness_step():
                     person_step=f"Join the Windows group '{OPENNESS_GROUP}' (an administrator or IT adds you), then log off and on.")]
 
 
-def claude_step():
-    """Claude Code itself: on the PATH or not. Without it setup prints no line, as it is no failure, and says so in the list for a person."""
-    claude = shutil.which('claude')
-    if claude:
-        return [Finding('ok', 'Claude Code', TOPIC_CLAUDE, shown='On the PATH.')]
-    return [Finding('warning', 'Claude Code: not on the PATH, so no MCP server tia and no plugin are registered. It is what this repo was tested with, '
-                    'not a requirement: install it (https://code.claude.com/docs) to work with agents here', TOPIC_CLAUDE,
-                    shown='Not found. To work with agents here, install it from https://code.claude.com/docs, then open Setup again.')]
+def app_data():
+    return Path(os.environ.get('APPDATA') or Path.home() / 'AppData' / 'Roaming')
+
+
+def vscode_file():
+    """VS Code's MCP servers of the user, the file its command MCP: Open User Configuration opens (of the default profile)."""
+    return app_data() / 'Code' / 'User' / 'mcp.json'
+
+
+def cursor_file():
+    return Path.home() / '.cursor' / 'mcp.json'
+
+
+def codex_file():
+    """Codex's settings, which its command line, its IDE extension and its desktop app share."""
+    return Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'config.toml'
+
+
+def server_entry(with_type):
+    """The server tia as a JSON settings file of a client holds it: the command that starts this clone's bridge."""
+    entry = {'type': 'stdio'} if with_type else {}
+    return {**entry, 'command': BRIDGE_COMMAND[0], 'args': list(BRIDGE_COMMAND[1:])}
+
+
+def snippet():
+    """The server tia in the shape most clients take in their MCP settings, on one line to paste."""
+    return json.dumps({'mcpServers': {'tia': server_entry(with_type=False)}}, ensure_ascii=False)
+
+
+# The clients that keep their servers in a JSON file: the file, the name of the servers in it, and what tells setup the
+# client is there. Both write "type": "stdio", which their docs list.
+JSON_CLIENTS = {
+    'vscode': (TOPIC_VSCODE, vscode_file, 'servers', lambda: bool(shutil.which('code')) or vscode_file().parent.is_dir()),
+    'cursor': (TOPIC_CURSOR, cursor_file, 'mcpServers', lambda: bool(shutil.which('cursor')) or cursor_file().parent.is_dir()),
+}
+# Codex ends a server's start after 10 s and a call after 60 s unless its table says more: a full export takes minutes.
+CODEX_STARTUP_SECONDS, CODEX_TOOL_SECONDS = 60, 3600
+
+
+def codex_found():
+    return bool(shutil.which('codex')) or codex_file().parent.is_dir()
+
+
+def without_comments(text):
+    """JSON with comments (// and /* */) and commas before a closing bracket, as VS Code writes its settings, as strict JSON:
+    each taken out where it stands outside a string."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith('//', i):
+            end = text.find('\n', i)
+            i = n if end < 0 else end
+        elif text.startswith('/*', i):
+            end = text.find('*/', i + 2)
+            i = n if end < 0 else end + 2
+        else:
+            if c in '}]':
+                while out and out[-1].isspace():
+                    out.pop()
+                if out and out[-1] == ',':
+                    out.pop()
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def read_settings(path):
+    """A client's JSON settings: (the object, whether the file is strict JSON, which setup writes back without loss). {}
+    for no file or an empty one. ValueError, naming the file, for one that cannot be read or holds no object."""
+    if not path.exists():
+        return {}, True
+    try:
+        text = path.read_bytes().decode('utf-8-sig')
+    except (OSError, ValueError) as e:
+        raise ValueError(f'{path} cannot be read ({e}); fix the file, then run this again') from e
+    if not text.strip():
+        return {}, True
+    strict = True
+    try:
+        data = json.loads(text)
+    except ValueError:
+        strict = False
+        try:
+            data = json.loads(without_comments(text))
+        except ValueError as e:
+            raise ValueError(f'{path} cannot be read ({e}); fix the file, then run this again') from e
+    if not isinstance(data, dict):
+        raise ValueError(f'{path} is not a JSON object; fix the file, then run this again')
+    return data, strict
+
+
+def entry_findings(topic, entry, where, readd):
+    """What a client's entry tia says: this clone's bridge, or something else, which stays. readd: what to do to make it
+    this clone's."""
+    if isinstance(entry, dict) and is_this_clone(entry):
+        return [Finding('ok', f'{topic}: the MCP server tia, in {where}', topic, shown=f'It starts the bridge of this clone, as tia in {short(where)}.')]
+    runs = script_of(entry) if isinstance(entry, dict) else ''
+    return [Finding('warning', f'{topic}: the MCP server tia in {where} starts {runs or "another command"}, and stays. {readd}, then run this again', topic,
+                    shown=f'Its server tia starts {holder_of(runs)}, and stays. {readd}, then press Refresh and Add.',
+                    details=[f'tia starts {runs or "another command"}.'])]
+
+
+def json_client_step(name, chosen, write=False):
+    """The server tia of VS Code or Cursor, in its JSON settings of the user. chosen: --client names it, or the window shows
+    a client found; else a client found gets an offer and one not found nothing. A file with comments is read, and not
+    written, as setup would lose them."""
+    topic, settings_file, key, found = JSON_CLIENTS[name]
+    path = settings_file()
+    try:
+        data, strict = read_settings(path)
+        servers = data.get(key, {})
+        if not isinstance(servers, dict):
+            raise ValueError(f'{path} holds no object at {key}; fix the file, then run this again')
+    except ValueError as e:
+        if not (chosen or found()):
+            return []
+        return [Finding('missing' if chosen else 'warning', f'{topic}: {e}', topic, shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[str(e)])]
+    if 'tia' in servers:
+        return entry_findings(topic, servers['tia'], path, f'To make it this clone\'s, take tia out of {key} in {short(path)}')
+    entry = {'tia': server_entry(with_type=True)}
+    if not chosen:
+        return [Finding('offer', f'{topic}: no MCP server tia. --client {name} adds it to {path}', topic)] if found() else []
+    if not strict:
+        by_hand = json.dumps(entry, ensure_ascii=False)
+        return [Finding('missing', f'{topic}: {path} holds comments, which setup would lose: add the server tia under {key} yourself: {by_hand}', topic,
+                        shown=f'{short(path)} holds comments, which setup would lose. Add this under {key} yourself, then press Refresh:',
+                        commands=[by_hand], person_step=f'Add the server tia under {key} in {path}: {by_hand}')]
+    if not write:
+        return [Finding('change', f'{topic}: adds the MCP server tia under {key} in {path}', topic, lambda: json_client_step(name, chosen, write=True),
+                        shown=f'No server tia. Add writes it under {key} in {short(path)}, to start:', commands=[subprocess.list2cmdline(BRIDGE_COMMAND)],
+                        details=[f'{path}, {key}:', json.dumps(entry, ensure_ascii=False)])]
+    data[key] = {**servers, **entry}
+    try:
+        write_json(path, data, ascii_only=False)
+    except OSError as e:
+        return [Finding('missing', f'{topic}: writing {path} failed: {e}', topic)]
+    return [Finding('done', f'{topic}: MCP server tia added to {path}', topic)]
+
+
+def toml_string(text):
+    """A TOML basic string: JSON's escapes, which TOML shares, with the characters outside ASCII as they are."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def codex_table():
+    args = ', '.join(toml_string(a) for a in BRIDGE_COMMAND[1:])
+    return (f'[mcp_servers.tia]\ncommand = {toml_string(BRIDGE_COMMAND[0])}\nargs = [{args}]\n'
+            f'startup_timeout_sec = {CODEX_STARTUP_SECONDS}\ntool_timeout_sec = {CODEX_TOOL_SECONDS}\n')
+
+
+def codex_step(chosen, write=False):
+    """Codex's server tia, as a table of its config.toml. A new table goes at the end of the file, which keeps the rest
+    as it is; the file is read back before it is written, so one where the table does not fit (an inline table of
+    mcp_servers) is left as it is, with the table for a person to put in."""
+    path = codex_file()
+    try:
+        text = path.read_bytes().decode('utf-8-sig') if path.exists() else ''
+        servers = tomllib.loads(text).get('mcp_servers', {})
+        if not isinstance(servers, dict):
+            raise ValueError('it holds no table at mcp_servers')
+    except (OSError, ValueError) as e:     # TOMLDecodeError and UnicodeDecodeError are ValueErrors
+        if not (chosen or codex_found()):
+            return []
+        return [Finding('missing' if chosen else 'warning', f'Codex: {path} cannot be read ({e}); fix the file, then run this again', TOPIC_CODEX,
+                        shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[str(e)])]
+    if 'tia' in servers:
+        entry = servers['tia']
+        found = entry_findings(TOPIC_CODEX, entry, path, f'To make it this clone\'s, take [mcp_servers.tia] out of {short(path)}')
+        seconds = entry.get('tool_timeout_sec') if isinstance(entry, dict) else None
+        if found[0].kind == 'ok' and not (isinstance(seconds, (int, float)) and seconds >= CODEX_TOOL_SECONDS):
+            ends = f'after {seconds} s' if isinstance(seconds, (int, float)) else 'after 60 s, its default'
+            found.append(Finding('warning', f'Codex: it ends a call of tia {ends}, and a full export takes minutes: set tool_timeout_sec = {CODEX_TOOL_SECONDS} under [mcp_servers.tia] in {path}', TOPIC_CODEX,
+                                 shown=f'It ends a call of tia {ends}, and a full export takes minutes. Set this under [mcp_servers.tia] in {short(path)}:',
+                                 commands=[f'tool_timeout_sec = {CODEX_TOOL_SECONDS}']))
+        return found
+    if not chosen:
+        return [Finding('offer', f'Codex: no MCP server tia. --client codex adds it to {path}', TOPIC_CODEX)] if codex_found() else []
+    table = codex_table()
+    if not write:
+        return [Finding('change', f'Codex: adds the MCP server tia as [mcp_servers.tia] at the end of {path}', TOPIC_CODEX, lambda: codex_step(chosen, write=True),
+                        shown=f'No server tia. Add writes it at the end of {short(path)}, to start:', commands=[subprocess.list2cmdline(BRIDGE_COMMAND)],
+                        details=[f'{path}, at the end:', *table.splitlines()])]
+    after = text + ('\n' if text and not text.endswith('\n') else '') + ('\n' if text.strip() else '') + table
+    try:
+        fits = is_this_clone(tomllib.loads(after)['mcp_servers']['tia'])
+    except (ValueError, KeyError, TypeError):
+        fits = False
+    if not fits:
+        return [Finding('missing', f'Codex: the table [mcp_servers.tia] does not fit at the end of {path}, which stays as it is. Put it in yourself:{output_lines(table)}', TOPIC_CODEX,
+                        shown=f'The server tia does not fit at the end of {short(path)}, which stays. Put this table in it yourself, then press Refresh:',
+                        commands=table.splitlines(), person_step=f'Put the table [mcp_servers.tia] shown above in {path}.')]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(path.name + '.setup')
+        temp.write_text(after, encoding='utf-8', newline='\n')
+        os.replace(temp, path)
+    except OSError as e:
+        return [Finding('missing', f'Codex: writing {path} failed: {e}', TOPIC_CODEX)]
+    return [Finding('done', f'Codex: MCP server tia added to {path}, calls up to {CODEX_TOOL_SECONDS} s', TOPIC_CODEX)]
+
+
+def claude_has_this_clone():
+    """Claude Code starts this clone's bridge as tia, for the user or in this folder. A state it cannot read: no."""
+    try:
+        state = read_json(claude_state_file())
+    except ValueError:
+        return False
+    here = next((p for key, p in (state.get('projects') or {}).items() if same_path(key, CLONE)), {})
+    return any(isinstance(s, dict) and is_this_clone(s) for s in ((state.get('mcpServers') or {}).get('tia'), (here.get('mcpServers') or {}).get('tia')))
+
+
+NO_CLAUDE = 'claude is not on the PATH. Install Claude Code (https://code.claude.com/docs), then run this again in a new terminal'
+
+
+def claude_steps(claude, chosen):
+    """Claude Code's server tia and its allow rules on the projects folder: the rules once its server starts this clone,
+    or once chosen. Without claude on the PATH, a line only when chosen."""
+    if not claude:
+        return [lambda: [Finding('missing', f'Claude Code: {NO_CLAUDE}', TOPIC_CLAUDE, shown='Not found. Install it from https://code.claude.com/docs, then open Setup again.')]] if chosen else []
+    return [lambda: server_step(claude, chosen=chosen), lambda: claude_rules_step() if chosen or claude_has_this_clone() else []]
+
+
+def client_found(name, claude):
+    if name == 'claude-code':
+        return bool(claude)
+    return codex_found() if name == 'codex' else JSON_CLIENTS[name][3]()
+
+
+def has_this_clone(name):
+    """The client starts this clone's bridge as tia, as its settings say now."""
+    if name == 'claude-code':
+        return claude_has_this_clone()
+    try:
+        if name == 'codex':
+            path = codex_file()
+            servers = tomllib.loads(path.read_bytes().decode('utf-8-sig')).get('mcp_servers', {}) if path.exists() else {}
+        else:
+            _, settings_file, key, _ = JSON_CLIENTS[name]
+            servers = read_settings(settings_file())[0].get(key, {})
+        entry = servers.get('tia') if isinstance(servers, dict) else None
+    except (OSError, ValueError):
+        return False
+    return isinstance(entry, dict) and is_this_clone(entry)
 
 
 def main_tree_if_worktree():
-    """The main working tree when this is a linked worktree of it, else None. Git absent or no repo: None, hook_step names those."""
+    """The main working tree when this is a linked worktree of it, else None. Git absent or no repo: None, git_step names those."""
     code, output = run('git', 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir')
     lines = output.split('\n')[:2]
     if code or len(lines) != 2 or same_path(lines[0], lines[1]):
@@ -671,41 +976,88 @@ def worktree_refusal(main_tree):
     return f'this is a worktree of {main_tree}. A worktree needs only uv sync; the server and the settings belong to the main tree, so run setup there.'
 
 
-def steps(claude, answer=None):
+def dev_no_claude():
+    return [Finding('warning', f'plugin {PLUGIN}: claude is not on the PATH, so --dev installs no plugin. Install Claude Code (https://code.claude.com/docs) for it, then run this again', TOPIC_PLUGIN)]
+
+
+def steps(claude, answer=None, chosen=None, dev=False):
     """Setup's steps in the order it runs them, each a call that looks when it is made, so a change made before it counts.
-    Without claude, its three steps are left out."""
-    with_claude = [claude_step, lambda: server_step(claude), lambda: plugin_step(claude)] if claude else []
-    return [git_step, hook_step, *with_claude, tracked_settings_step, status_line_step, lambda: projects_root_step(answer), tia_step, openness_step]
+    chosen: the clients --client names, whose server tia the command adds; None, as the window reads them, for each client
+    found, whose change waits for its button. dev: the steps of working on this repo too."""
+    def pick(name):
+        return client_found(name, claude) if chosen is None else name in chosen
+    core = [git_step, lambda: projects_root_step(answer), tia_step, openness_step]
+    clients = [lambda: json_client_step('vscode', pick('vscode')), lambda: json_client_step('cursor', pick('cursor')),
+               *claude_steps(claude, pick('claude-code')), lambda: codex_step(pick('codex'))]
+    work = [hook_step, (lambda: plugin_step(claude)) if claude else dev_no_claude, tracked_settings_step, status_line_step] if dev else []
+    return core + clients + work
 
 
-def last_steps(claude):
-    """What a person does once, after what the steps named for a person."""
-    agent_step = (f'If a session in {CLONE} ran this setup, end it and run claude --continue there: it comes back with that conversation and its task, now with the server, so tell it to go on. '
-                  f'Otherwise start a new session in {CLONE}. Accept its trust prompt and approve the plugin if it asks: a session started before this run has neither the server nor the plugin. There, tia_status shows that the bridge starts.' if claude else
-                  f'claude is not on the PATH, so this run did not register the MCP server tia or the plugin {PLUGIN}. To add them, install Claude Code (https://code.claude.com/docs), then run this again in a new terminal. '
-                  f'Tested with Claude Code only: no other agent has been tried. To try one, give it this command to start the bridge: {subprocess.list2cmdline(BRIDGE_COMMAND)}')
-    return [agent_step, FIRST_CONNECT]
+def words(names):
+    """'VS Code', 'VS Code and Codex', 'VS Code, Cursor and Codex'."""
+    return ' and '.join(names) if len(names) < 3 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
+def claude_session_step(dev):
+    plugin = ' and approve the plugin if it asks' if dev else ''
+    return (f'Claude Code: if a session in {CLONE} ran this setup, end it and run claude --continue there: it comes back with that conversation and its task, '
+            f'now with the server, so tell it to go on. Otherwise start a new session; one started before this run has no server tia. '
+            f'Accept its trust prompt{plugin}. There, tia_status shows that the bridge starts.')
+
+
+def restart_step(others):
+    return f'Restart {words(others)} if open: a client reads its MCP servers when it starts. Then ask an agent there to run tia_status, which shows that the bridge starts.'
+
+
+def other_client_step():
+    return f'For an AI client setup does not know, add the server tia to its MCP settings. Most take it in this shape: {snippet()}'
+
+
+def none_yet_step(found):
+    return (f'None of {words(list(CLIENTS.values()))} starts the bridge yet. To add the server tia to yours, run this again with --client '
+            f'and its name: {", ".join(list(CLIENTS)[:-1])} or {list(CLIENTS)[-1]}.' + (f' Found on this PC: {words(found)}.' if found else ''))
+
+
+def last_steps(registered, found, dev=False):
+    """What a person does once, after what the steps named for a person. registered: the clients, by topic, whose server tia
+    starts this clone's bridge now; found: the clients found."""
+    others = [t for t in registered if t != TOPIC_CLAUDE]
+    steps = [claude_session_step(dev)] if TOPIC_CLAUDE in registered else []
+    steps += [restart_step(others)] if others else []
+    steps += [] if registered else [none_yet_step(found)]
+    return steps + [other_client_step(), FIRST_CONNECT]
 
 
 FIRST_CONNECT = 'At the first connect, TIA asks whether to allow access: answer Yes.'
+WINDOW_OTHER = 'Another AI client'
 
 
-def window_last_steps(claude):
+def window_other_client():
+    """The row of a client setup does not know: the server tia to paste, in the shape most take."""
+    return Finding('note', other_client_step(), WINDOW_OTHER, commands=[snippet()],
+                   shown='For a client this window does not know, add the server tia to its MCP settings. Most take it in this shape:')
+
+
+def window_last_steps(registered):
     """last_steps() as the window shows them: a finding each, its topic the row's title."""
-    steps = last_steps(claude)
-    if claude:
-        session = Finding('note', steps[0], 'After setup', commands=['claude --continue'],
-                          shown='A Claude Code session in this folder that started before setup has neither the server nor the plugin. '
-                                'End it and run this there, or start a new one; accept its trust prompt, and approve the plugin if it asks.')
-    else:
-        session = Finding('note', steps[0], 'Another agent', commands=[subprocess.list2cmdline(BRIDGE_COMMAND)],
-                          shown='Only Claude Code has been tried. To try another agent, give it this command, which starts the bridge:')
-    return [session, Finding('note', FIRST_CONNECT, 'First connect', shown=FIRST_CONNECT)]
+    others = [t for t in registered if t != TOPIC_CLAUDE]
+    found = []
+    if TOPIC_CLAUDE in registered:
+        found.append(Finding('note', claude_session_step(False), 'After setup: Claude Code', commands=['claude --continue'],
+                             shown='A Claude Code session that started before setup has no server tia. End it and run this there, or start a new one, '
+                                   'and accept its trust prompt.'))
+    if others:
+        found.append(Finding('note', restart_step(others), 'After setup', shown=restart_step(others)))
+    return found + [Finding('note', FIRST_CONNECT, 'First connect', shown=FIRST_CONNECT)]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='First setup of a clone, also its check.')
     parser.add_argument('--projects-root', metavar='path', help='the folder of the project repos (TiaBridge\\settings.json projectsRoot)')
+    parser.add_argument('--client', action='append', choices=list(CLIENTS), metavar='name',
+                        help=f'add the MCP server tia to this AI client: {", ".join(CLIENTS)}; once each for more than one')
+    parser.add_argument('--dev', action='store_true', help='also set up what working on this repo takes: the commit checks, '
+                        'and for Claude Code the plugin, the tracked settings and the status line')
     args = parser.parse_args(argv)
     main_tree = main_tree_if_worktree()
     if main_tree:
@@ -713,11 +1065,13 @@ def main(argv=None):
         return 1
     report = Report()
     claude = shutil.which('claude')
-    for step in steps(claude, args.projects_root):
+    for step in steps(claude, args.projects_root, set(args.client or ()), args.dev):
         for finding in step():
             report.show(finding)
+    registered = [topic for name, topic in CLIENTS.items() if has_this_clone(name)]
+    found = [topic for name, topic in CLIENTS.items() if client_found(name, claude)]
     print('\nA person does these, once:')
-    for step in report.person_steps + last_steps(claude):
+    for step in report.person_steps + last_steps(registered, found, args.dev):
         print(f'- {step}')
     if report.question:
         print(f'\nQuestion: {report.question}')

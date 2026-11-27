@@ -31,7 +31,8 @@ class Rows(SetupCase):
 
 class Folder(Rows):
     """The folder: none stored, the same stored, another stored; the rules of the new folder none, some or all there; the
-    rules of an old folder none or some. The field holds the new folder, as the window plans for it."""
+    rules of an old folder none or some. The field holds the new folder, as the window plans for it. The row is the
+    bridge's: Claude Code's rules show in its own row (ClaudeRules), but for those of the old folder, which a new one moves."""
 
     def folder_row(self, setup, stored, new_rules, old_rules):
         bridge = {'tiaRoot': str(self.tia)}
@@ -45,18 +46,11 @@ class Folder(Rows):
         return model.topic_row(look, 'projectsRoot')
 
     def expected(self, stored, new_rules, old_rules):
-        user = str(self.user_settings)
-        if stored == 'same' and new_rules == 'all':
-            return 'ok', [f'Folder: {NEW}', 'The bridge makes its sessions folder there, _bridge\\sessions, each time it starts.',
-                          f'Claude Code may read, edit and use git there: 6 allow rules, in {user}.']
-        lines = ['Not saved. Save writes:']
-        lines += ([f'Folder: {NEW} (stays)'] if stored == 'same' else
-                  [f'Folder: {NEW}' + (f' (in place of {OLD})' if stored == 'other' else ''), 'Saved in: TiaBridge\\settings.json'])
-        lines.append({'none': f'Claude Code may read, edit and use git there: 6 allow rules to add, in {user}.',
-                      'some': f'Claude Code may read, edit and use git there: 3 allow rules to add, in {user}.',
-                      'all': f'Claude Code may read, edit and use git there already: its allow rules are in {user}.'}[new_rules])
+        if stored == 'same':
+            return 'ok', [f'Folder: {NEW}', 'The bridge makes its sessions folder there, _bridge\\sessions, each time a client starts it.']
+        lines = ['Not saved. Save writes:', f'Folder: {NEW}' + (f' (in place of {OLD})' if stored == 'other' else ''), 'Saved in: TiaBridge\\settings.json']
         if stored == 'other' and old_rules == 'some':
-            lines.append(f'Allow rules on the old folder, {OLD}: 3 to take away.')
+            lines.append(f"Claude Code's allow rules on the old folder move to this one, in {self.user_settings}.")
         return 'todo', lines
 
     def test_every_combination_reads_as_written(self):
@@ -67,16 +61,36 @@ class Folder(Rows):
                 self.assertEqual((row.state, row.text.split('\n')), self.expected(stored, new_rules, old_rules))
                 self.assertEqual([a.label for a in row.actions if a.kind == 'make'], [] if row.state == 'ok' else ['Save'])
 
-    def test_one_rule_is_one_rule(self):
-        setup = self.setup_module()
+
+class ClaudeRules(Rows):
+    """Claude Code's allow rules on the stored folder: none, some, one short or all there."""
+
+    def rules_row(self, setup, allow):
         self.bridge_settings.write_text(json.dumps({'tiaRoot': str(self.tia), 'projectsRoot': NEW}))
-        self.user_settings.write_text(json.dumps({'permissions': {'allow': setup.allow_rules(NEW)[1:]}}))
-        row = model.topic_row(model.with_folder(model.Look(clone=str(self.clone), claude='claude'), setup, NEW), 'projectsRoot')
-        self.assertIn('1 allow rule to add', row.text)
+        self.user_settings.write_text(json.dumps({'permissions': {'allow': allow + ['Bash(a rule of my own)']}}))
+        return model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={'Claude Code': setup.claude_rules_step()}), 'Claude Code')
+
+    def test_every_count_reads_as_written(self):
+        setup = self.setup_module()
+        rules = setup.allow_rules(NEW)
+        for allow, state, text in ((rules, 'ok', f'It may read, edit and use git in the project repos folder: 6 allow rules, in {self.user_settings}.'),
+                                   ([], 'todo', f'It may not read, edit and use git in the project repos folder yet. Add rules writes 6 allow rules in {self.user_settings}.'),
+                                   (rules[:3], 'todo', f'It may not read, edit and use git in the project repos folder yet. Add rules writes 3 allow rules in {self.user_settings}.'),
+                                   (rules[1:], 'todo', f'It may not read, edit and use git in the project repos folder yet. Add rules writes 1 allow rule in {self.user_settings}.')):
+            with self.subTest(len(allow)):
+                row = self.rules_row(setup, allow)
+                self.assertEqual((row.state, row.text), (state, text))
+                self.assertEqual([a.label for a in row.actions if a.kind == 'make'], [] if state == 'ok' else ['Add rules'])
+
+    def test_no_folder_stored_says_nothing_of_them(self):
+        setup = self.setup_module()
+        self.bridge_settings.write_text(json.dumps({'tiaRoot': str(self.tia)}))
+        self.assertEqual(setup.claude_rules_step(), [])
 
 
 class Server(Rows):
     """The server tia: of your Windows user none, this clone's, another clone's or another command; of this folder the same."""
+    flags = ('--client', 'claude-code')
 
     def server_row(self, setup, user, local):
         script = {'this': str(self.clone / 'TiaBridge' / 'TiaBridge.ps1'), 'clone': OTHER_CLONE, 'command': COMMAND}
@@ -86,8 +100,8 @@ class Server(Rows):
         if local != 'none':
             state['projects'] = {self.clone.as_posix(): {'mcpServers': {'tia': {'type': 'stdio', 'command': 'x', 'args': ['-File', script[local]]}}}}
         (self.config / '.claude.json').write_text(json.dumps(state))
-        return model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={'MCP server tia': setup.server_step('claude')}),
-                               'MCP server tia')
+        return model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={'Claude Code': setup.server_step('claude')}),
+                               'Claude Code')
 
     def expected(self, user, local):
         """(state, [(the start of each text, its commands' starts)])."""
@@ -134,7 +148,7 @@ class Server(Rows):
         """Both states the warning comes in: your Windows user's tia none, which setup then registers, and this clone's.
         A warning is no failure: setup's exit code is that of the same run without it."""
         setup = self.setup_module()
-        for user, line_before in (('none', 'done     MCP server tia registered, user scope'), ('this', 'ok       MCP server tia')):
+        for user, line_before in (('none', 'done     Claude Code: MCP server tia registered, user scope'), ('this', 'ok       Claude Code: MCP server tia')):
             with self.subTest(user=user):
                 self.server_row(setup, user, 'command')
                 code, out = self.answered()      # the command, in a process of its own with the fixture's environment
@@ -142,7 +156,7 @@ class Server(Rows):
                 lines = out.splitlines()
                 warnings = [i for i, line in enumerate(lines) if 'which a session here starts in place of the one of your Windows user' in line]
                 self.assertEqual(len(warnings), 1, out)
-                self.assertTrue(lines[warnings[0]].startswith('warning  MCP server tia: in this folder it is registered for '), out)
+                self.assertTrue(lines[warnings[0]].startswith('warning  Claude Code: MCP server tia: in this folder it is registered for '), out)
                 self.assertEqual(lines[warnings[0] - 1], line_before, out)
 
 

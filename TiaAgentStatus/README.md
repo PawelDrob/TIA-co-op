@@ -66,8 +66,9 @@ terminal, and Ctrl+C stops it.
 It needs `tools\dashboard\`, which the clone holds, and Chrome or Edge 123, Firefox 120,
 Safari 17.5 or later; an older browser shows it in its default colours.
 
-**Status line:** first setup adds it to your Claude Code settings (`~\.claude\settings.json`, or the folder in
-`CLAUDE_CONFIG_DIR`), with forward slashes, as Claude Code runs it through Git Bash on Windows:
+**Status line,** in Claude Code: add this to your Claude Code settings (`~\.claude\settings.json`, or the folder in
+`CLAUDE_CONFIG_DIR`). First setup with `--dev` adds it for you. Write it with forward slashes, as Claude Code runs it
+through Git Bash on Windows:
 
 ```json
 "statusLine": {

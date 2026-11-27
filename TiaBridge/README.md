@@ -101,8 +101,8 @@ The MCP server `tia`: an agent changes an offline TIA Portal V20 project through
 
 ## How to use
 
-1. Run [first setup](../docs/user/setup.md).
-2. Start a session in the clone's folder.
+1. Run [first setup](../docs/user/setup.md) with `--client` and your AI client.
+2. Start a chat with your client's agent.
 3. Ask for the change:
 
    > Open `C:\Projects\Line1\Line1.ap20` and add a 5 s start delay to the FB Pump.
@@ -126,7 +126,7 @@ one bridge per TIA. Why, and what is not explained yet:
 
 | Key | Default | What it does |
 |---|---|---|
-| `projectsRoot` | `%USERPROFILE%\TIA-Projects` | The folder of the project repos. Set and change it with [first setup](../docs/user/setup.md), which keeps the allow rules on it |
+| `projectsRoot` | `%USERPROFILE%\TIA-Projects` | The folder of the project repos. Set and change it with [first setup](../docs/user/setup.md), which moves Claude Code's allow rules with it |
 | `tiaRoot` | `C:\Program Files\Siemens\Automation\Portal V20` | Where TIA Portal V20 is installed |
 | `archivesKept` | `10` | Session archives kept per project; at least 1 stays |
 | `maxResponseChars` | `20000` | The longest result a tool returns; the full one is in the repo's `logs` |

@@ -16,53 +16,49 @@ from tools.setup.setup import same_path
 # The pages, in the order of the first run: (key, title, what the page is).
 PAGES = (
     ('installed', 'Installed', 'Tools used by this repository'),
-    ('repository', 'Repository settings', 'Settings of this clone'),
-    ('bridge', 'Bridge', 'What Claude Code needs to work on your TIA projects'),
+    ('bridge', 'Bridge', 'Where the bridge keeps your TIA projects'),
+    ('clients', 'AI clients', 'The programs whose agents start the bridge'),
     ('viewer', 'Block viewer', 'Exported blocks opened with a double-click or "Open with"'),
     ('dashboards', 'Dashboards', 'Local pages in your browser'),
     ('by-hand', 'By hand', 'What only you can do'),
 )
 MENU = ('Settings', 'This clone, by subject')
 
+CLIENT_TOPICS = ('VS Code', 'Cursor', 'Claude Code', 'Codex')
 PAGE_TOPICS = {
-    'installed': ('uv', 'git', 'Claude Code', 'TIA Portal', 'Openness group'),
-    'repository': ('commit hook', 'tracked settings'),
-    'bridge': ('projectsRoot', 'MCP server tia', 'plugin', 'status line'),
+    'installed': ('uv', 'git', 'TIA Portal', 'Openness group'),
+    'bridge': ('projectsRoot',),
+    'clients': CLIENT_TOPICS,
 }
 
 TITLES = {
-    'uv': 'uv', 'git': 'git', 'Claude Code': 'Claude Code', 'TIA Portal': 'TIA Portal V20', 'Openness group': 'Openness group',
-    'commit hook': 'Commit checks', 'tracked settings': 'Claude Code settings of this repository',
-    'projectsRoot': 'Project repos folder', 'MCP server tia': 'MCP server tia', 'plugin': 'Plugin', 'status line': 'Status line',
+    'uv': 'uv', 'git': 'git', 'TIA Portal': 'TIA Portal V20', 'Openness group': 'Openness group', 'projectsRoot': 'Project repos folder',
 }
 
 # What each thing is, in its own row: for a person deciding whether to set it up.
 ABOUT = {
     'uv': 'Makes the Python environment every tool here runs on, this window too.',
     'git': 'Keeps this repository and your project repos; the bridge commits each export.',
-    'Claude Code': 'Runs the agents that change your TIA projects through the bridge. This repository is tested with it only.',
     'TIA Portal': 'TIA Portal V20 with its TIA Openness option, which the bridge works through.',
     'Openness group': "The Windows group 'Siemens TIA Openness': TIA lets only its members use Openness.",
-    'commit hook': 'Runs the checks of this repository on each commit. For changing this repository.',
-    'tracked settings': 'The file .claude\\settings.json of this repository: it turns on the plugin and UTF-8 for a Claude Code session in this folder.',
-    'projectsRoot': 'Where your project repos live. The bridge keeps its sessions there; Claude Code may read, edit and use git there.',
-    'MCP server tia': 'Lets Claude Code start the bridge, TiaBridge, as its server tia.',
-    'plugin': 'The engineering skills the work on this repository uses: tickets, reviews, audits.',
-    'status line': "A row in Claude Code's status line: what the bridge and its TIA are doing.",
+    'projectsRoot': 'Where your project repos live. The bridge keeps its sessions there.',
+    'VS Code': 'Its chat agent, such as GitHub Copilot, starts the bridge as its MCP server tia.',
+    'Cursor': 'Its agent starts the bridge as its MCP server tia.',
+    'Claude Code': 'Its agent starts the bridge as its MCP server tia, and may read, edit and use git in your project repos.',
+    'Codex': 'Its agent, in the command line, the IDE extension or the desktop app, starts the bridge as its MCP server tia.',
+    'Another AI client': 'Any other program that starts MCP servers.',
     'viewer': 'A double-click on an exported block (.s7dcl) shows it as the change report draws it.',
     'viewer-xml': ("A right-click on a block's SimaticML export (.xml), Open with, Block viewer, shows it as the change report "
                    'draws it. What a double-click on an .xml file opens stays.'),
 }
-OPTIONAL = {'Claude Code', 'commit hook', 'plugin', 'status line', 'viewer', 'development', 'tia'}
+OPTIONAL = {*CLIENT_TOPICS, 'Another AI client', 'viewer', 'development', 'tia'}
 
 KINDS = {'ok': 'ok', 'done': 'ok', 'change': 'todo', 'question': 'todo', 'missing': 'missing', 'warning': 'warning'}
-CHANGE_LABELS = {'commit hook': 'Turn on', 'MCP server tia': 'Register', 'plugin': 'Install', 'status line': 'Add',
-                 'projectsRoot': 'Save'}
-# A topic setup prints nothing for while it is right.
-QUIET_OK = {'tracked settings': 'Both are on.'}
-RESTART = ('Claude Code reads its servers and plugins when a session starts. End a session that ran in this folder before '
-           'a change here, and run this there; it comes back with its conversation:')
-NO_CLAUDE = 'Needs Claude Code, which this PC does not have yet: the page Installed says how to get it.'
+CHANGE_LABELS = {'VS Code': 'Add', 'Cursor': 'Add', 'Claude Code': 'Register', 'Codex': 'Add', 'projectsRoot': 'Save'}
+RESTART = 'A client reads its MCP servers when it starts: restart one that was open before a change here.'
+RESTART_CLAUDE = (RESTART + ' In Claude Code, end a session that ran in this folder, and run this there; it comes back with '
+                  'its conversation:')
+NOT_FOUND = 'Not found on this PC. Once it is installed, press Refresh.'
 
 
 @dataclass
@@ -98,6 +94,7 @@ class Look:
     claude: str = ''
     findings: dict = field(default_factory=dict)      # topic: [Finding]
     last_steps: list = field(default_factory=list)    # setup.window_last_steps(): [Finding]
+    other_client: object = None                        # setup.window_other_client(): the server tia to paste
     bridge_settings: dict = field(default_factory=dict)
     bridge_settings_error: str = ''
     viewer: dict = field(default_factory=dict)        # viewer.state()
@@ -113,11 +110,11 @@ def read(setup, viewer_state, dashboards):
         look.worktree_of = worktree_of
         return look
     look.claude = setup.shutil.which('claude') or ''
-    claude_step = [] if look.claude else [setup.claude_step]       # with claude, setup's steps hold it
-    for step in [setup.uv_step, *claude_step, *setup.steps(look.claude)]:
+    for step in [setup.uv_step, *setup.steps(look.claude)]:
         for finding in step():
             look.findings.setdefault(finding.topic, []).append(finding)
-    look.last_steps = setup.window_last_steps(look.claude)
+    look.last_steps = setup.window_last_steps([topic for name, topic in setup.CLIENTS.items() if setup.has_this_clone(name)])
+    look.other_client = setup.window_other_client()
     try:
         look.bridge_settings = setup.read_bridge_settings()
     except ValueError as e:
@@ -150,12 +147,9 @@ def topic_row(look, topic):
     found = look.findings.get(topic, [])
     title, about, optional = TITLES.get(topic, topic), ABOUT.get(topic, ''), topic in OPTIONAL
     if not found:
-        if topic in ('MCP server tia', 'plugin') and not look.claude:
-            return Row('missing', title, NO_CLAUDE, [Action('Go to Installed', 'page', target='installed')], topic, about, optional)
-        if topic in QUIET_OK:
-            return Row('ok', title, QUIET_OK[topic], key=topic, about=about, optional=optional)
-        reason = 'git is missing.' if topic == 'commit hook' else 'its settings file cannot be read.'
-        return Row('info', title, 'Not checked: ' + reason, key=topic, about=about, optional=optional)
+        if topic in CLIENT_TOPICS:
+            return Row('info', title, NOT_FOUND, key=topic, about=about, optional=optional)
+        return Row('info', title, 'Not checked: its settings file cannot be read.', key=topic, about=about, optional=optional)
     states = [KINDS.get(f.kind, 'info') for f in found]
     state = next((s for s in ('missing', 'todo', 'warning', 'ok') if s in states), 'info')
     texts, actions, commands, details, blocks = [], [], [], [], []
@@ -165,7 +159,7 @@ def topic_row(look, topic):
         commands += f.commands
         details += f.details
         if f.kind == 'change':
-            actions.append(Action(CHANGE_LABELS.get(topic, 'Do it'), 'make', f))
+            actions.append(Action(f.label or CHANGE_LABELS.get(topic, 'Do it'), 'make', f))
     if topic == 'projectsRoot':
         actions = [Action('Change…', 'page', target='bridge')] + actions
     return Row(state, title, '\n'.join(texts), actions, topic, about, optional, commands, details, blocks=blocks)
@@ -230,8 +224,13 @@ def page_rows(look, page):
         rows = [topic_row(look, t) for t in PAGE_TOPICS[page]]
         if page == 'bridge':
             rows += bridge_settings_rows(look)
-            if look.claude:
-                rows.append(Row('info', 'After a change here', RESTART, key='restart', commands=['claude --continue']))
+        if page == 'clients':
+            other = look.other_client
+            if other:
+                rows.append(Row('info', other.topic, other.shown, key=other.topic, about=ABOUT[other.topic], optional=True,
+                                commands=other.commands))
+            rows.append(Row('info', 'After a change here', RESTART_CLAUDE if look.claude else RESTART, key='restart',
+                            commands=['claude --continue'] if look.claude else []))
         return rows
     if page == 'viewer':
         return [viewer_row(look), viewer_xml_row(look)]

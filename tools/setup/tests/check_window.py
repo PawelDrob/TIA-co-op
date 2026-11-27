@@ -156,23 +156,24 @@ def fresh_clone(temp):
 
 
 def environment(temp):
-    """A temp home, Claude config and local app data; fake claude, git and uv on the PATH; uv's cache of this user, so
+    """A temp home (Cursor's and Codex's settings), Claude config, app data (VS Code's) and local app data; fake claude, git
+    and uv on the PATH; uv's cache of this user, so
     that uv sync downloads nothing again."""
     fakes = temp / 'fakes'
     fakes.mkdir()
     shutil.copy(HERE / 'fake_claude.py', fakes)
     (fakes / 'claude.cmd').write_text(f'@"{sys.executable}" "%~dp0fake_claude.py" %*\n')
-    for folder in ('home', 'home/.claude', 'local'):
+    for folder in ('home', 'home/.claude', 'local', 'appdata'):
         (temp / folder).mkdir()
     uv = shutil.which('uv')
     cache = subprocess.run([uv, 'cache', 'dir'], capture_output=True, text=True, creationflags=NO_WINDOW).stdout.strip()
     path = [str(fakes), str(Path(shutil.which('git')).parent), str(Path(uv).parent), os.path.join(os.environ['SystemRoot'], 'System32'),
             os.environ['SystemRoot']]
-    keep = ('SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'APPDATA', 'ProgramData', 'ProgramFiles',
+    keep = ('SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'ProgramData', 'ProgramFiles',
             'ProgramFiles(x86)', 'windir', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME')
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env.update(PATH=os.pathsep.join(path), USERPROFILE=str(temp / 'home'), HOME=str(temp / 'home'), CLAUDE_CONFIG_DIR=str(temp / 'home' / '.claude'),
-               LOCALAPPDATA=str(temp / 'local'), UV_CACHE_DIR=cache)
+               LOCALAPPDATA=str(temp / 'local'), APPDATA=str(temp / 'appdata'), UV_CACHE_DIR=cache)
     return env
 
 
