@@ -15,7 +15,7 @@
 // dropped, TIA Agents shows no line and no badge, the status bar says "TIA: not read", Change Reports and each TIA
 // Status tab say the agents could not be read, and no notification is said. The next answer shows again.
 //
-// One ask at a time: the worker answers one request at a time, and an ask while one is out is made when it is
+// One ask at a time: the worker answers one snapshot at a time, and an ask while one is out is made when it is
 // answered, with the workspace's folders as they are then; when that ask failed, it waits as any ask after an error.
 // An error is logged and shown by the views, not in a message: no person asked for this. After the nth error in a row
 // the next ask waits POLL.unfocused * 2^(n-1) ms, at most ERROR_MS, so that a worker that cannot start is not started
