@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T21:23:51-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T21:47:05-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -60,10 +60,14 @@ to have setup read it.
   (`names_the_bridge`): it says so, with the form of this clone, and leaves it. It says how to have setup read it: put it
   in that form, or take it out and run setup with `--client` again. An entry that names it nowhere starts another command.
   - An entry is there (`there`) where its key holds a value of any type, an empty one too (`{}`, `""`, `0`, `false`,
-    `[]`): it is this clone's or anything else. A missing key or `null` is none. Claude Code reads `""`, `0` and `false`
-    as `null` (`claude_entry`): claude 2.1.332 writes over them with `mcp add`, finds no server in them with
-    `mcp remove`, and starts the user's in place of one of them in this folder. Codex loads none of `config.toml` for any
-    empty one, and its step says how to take it out.
+    `[]`). A missing key or `null` is none. Setup reads an entry as a server (`is_server`) only where it is an object
+    with a `command` that is a text and not empty; for Codex, a table Codex loads. Only of such an entry do its lines say
+    what it runs or starts. Of any other value there they say only that setup cannot read it as a server, with the step
+    that stands: take it out, or put it in the form. They say nothing of what a client does with it.
+  - Claude Code's entries of its state, the user's and each folder's, go through `claude_entry` first, which takes `""`,
+    `0` and `false` as `null`: claude 2.1.332 was seen to write over them with `mcp add` and to find no server in them
+    with `mcp remove`, and with `mcp get` to start the user's in place of one of them in a folder. Codex loads none of
+    `config.toml` for any empty one, and its step says how to take it out.
   - Claude Code keeps a folder's entries under `projects`, keyed by the path a session was started in, with forward
     slashes and the drive in capitals. A session reads that key only (`claude mcp get`). This folder's entry is under
     the key of setup's spelling of the clone, where `claude mcp add` writes it. Each other key that is this folder as
@@ -73,9 +77,11 @@ to have setup read it.
   - A session here starts this folder's `tia` before the user's. So where this folder's is not this clone's, setup adds
     nothing and says how to take it out; where the user's is not this clone's, setup adds this clone's for this folder,
     and the user's stays for other folders.
-  - `tia` in `disabledMcpServers` of the folder is said as turned off, and nothing of Claude Code is ok then. A `tia` of
-    the clone's `.mcp.json` that is not this clone's is named where a session would start it in place of the user's
-    once approved: Claude Code takes this folder's, then the project's, then the user's.
+  - `tia` in `disabledMcpServers` of the folder is said as turned off, and nothing of Claude Code is ok then. A server
+    entry `tia` of the clone's `.mcp.json` that is not this clone's is named where a session here would start it once a
+    person approves it there, in place of the user's where there is one: Claude Code takes this folder's, then the
+    project's, then the user's. Any other value of `tia` there is named as one setup cannot read as a server, which
+    taking it out clears.
   - A client counts as starting this clone's bridge (`registered()`, which the person's list and the allow rules go by)
     only where its entry is this clone's and not turned off. For Claude Code that is the entry a session in this folder
     starts: the folder's before the user's.
@@ -119,11 +125,16 @@ to have setup read it.
   them (for Claude Code, each of the user's against each of this folder's), with `--client` and without, from a terminal
   on a `subst` drive. 1. `ok`, the allow rules and the list's step for a client only where a session here starts this
   clone's bridge by the form setup writes. Setup cannot hold this in one state: with the user's `tia` this clone's and
-  another in the clone's `.mcp.json`, it says `ok`, adds the rules and warns, as no file shows whether a person has
-  approved that entry; once approved, a session here starts it. The test leaves `.mcp.json` out of rule 1 for that.
+  another server entry in the clone's `.mcp.json`, it says `ok`, adds the rules and warns, as no file shows whether a
+  person has approved that entry; once approved, a session here starts it. The test leaves `.mcp.json` out of rule 1
+  for that.
   2. There, no line gives a step that is needed, and a choice followed takes out an entry of another only where its
   words say so. 3. Elsewhere, every step given, in the lines and in the list, done as written, ends in `ok` within three
   runs, with one way in each output. 4. The list says to name a client only where no line of a client warns.
+  Beside the rules, no line says that an empty entry runs or starts something. Two tests in the same class hold the
+  words for an entry that is no server and follow their steps: `test_a_tia_of_this_clones_mcp_json_is_named_as_setup_reads_it`
+  for the clone's `.mcp.json`, with the user's `tia` this clone's and with none, and
+  `test_a_json_clients_tia_that_is_no_server_is_said_so_and_followed_word_for_word` for VS Code and Cursor.
 
 The tests give every client's folder to a temp home (`USERPROFILE`, `APPDATA`, `CLAUDE_CONFIG_DIR`; `CODEX_HOME` goes), and
 `NothingOfThisPc` in `tools\setup\tests\test_setup.py` holds that this PC's own files of each client are as they were

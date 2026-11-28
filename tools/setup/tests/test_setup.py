@@ -804,6 +804,8 @@ class FollowedWordForWord(SetupCase):
     # an entry there of each JSON type, empty: Codex refuses each; claude 2.1.332 refuses mcp add over {} and [] and writes
     # over the rest, as over null, on a temp CLAUDE_CONFIG_DIR
     EMPTY = {'{}': {}, '""': '', '0': 0, 'false': False, '[]': []}
+    # entries there that are no server setup reads, an object with no command that is a text and not empty among them
+    NO_SERVER = (*EMPTY.values(), {'args': ['a']}, {'command': ''}, {'type': 'stdio'})
     # of an entry: none, this clone's, another clone's, another command, cannot tell, and each empty one
     STATES = ('none', 'this', 'clone', 'command', 'unsure', *EMPTY)
     LIMITS = {'startup_timeout_sec': 60, 'tool_timeout_sec': 3600}
@@ -880,7 +882,7 @@ class FollowedWordForWord(SetupCase):
             return lambda: edit(self.path_said(m.group(2)), without_tia(m.group(1))), flags
         if m := re.search(r'take \[mcp_servers\.tia\] out of (.+?), then run this again', line):
             return lambda: edit(self.path_said(m.group(1)), lambda text: re.sub(r'(?ms)^\[mcp_servers\.tia\]\n.*?(?=^\[|\Z)|^tia = [^\n]*\n', '', text)), flags
-        if m := re.search(r'To start this clone here: take tia out of (.+\.mcp\.json)$', line):
+        if m := re.search(r': take tia out of (.+\.mcp\.json)$', line):
             return lambda: edit(Path(m.group(1)), without_tia('mcpServers')), flags
         if m := re.search(r'(--client \S+) adds it', line):
             return lambda: None, tuple(m.group(1).split())
@@ -950,6 +952,12 @@ class FollowedWordForWord(SetupCase):
         """The lines of the client that give a person a step, and of those the warnings and the missing."""
         lines = [line for line in self.lines_of(out, client) if not line.startswith(('ok ', 'done '))]
         return lines, [line for line in lines if line.startswith(('warning ', 'missing '))]
+
+    def assert_no_word_of_what_it_runs(self, line):
+        """A line of an entry that is no server setup reads: it says so, and nothing of what the entry runs or starts, or
+        of a person's approval."""
+        self.assertIn('which setup cannot read as a server', line)
+        self.assertNotRegex(line, r'\b(runs|starts|approves?)\b')
 
     def assert_the_rules_of_one_output(self, out, client):
         """Rule 1, and the person's list against the lines (rules 3 and 4)."""
@@ -1048,6 +1056,8 @@ class FollowedWordForWord(SetupCase):
                     self.put_cell(client, state, local)
                     out = self.setup_here(*flags)
                     self.assert_the_rules_of_one_output(out, client)
+                    for empty in {state, local} & set(self.EMPTY):     # no line says that an empty entry runs or starts something
+                        self.assertNotRegex(out, rf'\b(runs|starts) {re.escape(empty)}\W')
                     if not self.starts_here(client):
                         self.put_cell(client, state, local)
                         self.follow(client, flags)
@@ -1065,20 +1075,14 @@ class FollowedWordForWord(SetupCase):
                             self.assertIn('in place of that one', line)
 
     def test_the_rest_ends_in_ok_when_followed_word_for_word(self):
-        """The states beside the grid: Codex's time limits, this clone's .mcp.json, a cannot tell put in the form its line
-        shows, the other spellings of this folder, and --dev."""
+        """The states beside the grid: Codex's time limits, a cannot tell put in the form its line shows, the other
+        spellings of this folder, and --dev."""
         here, tool = self.clone.as_posix(), self.form(r'C:\Tools\tool.ps1')
         for limits in ({'startup_timeout_sec': 5}, {}):
             with self.subTest('codex', limits=limits):
                 self.clean()
                 self.put('codex', {**self.form(), **limits})
                 self.follow('codex', ())
-        for project in (tool, self.entry('unsure')):
-            for flags in ((), ('--client', 'claude-code')):
-                with self.subTest('.mcp.json', project=project, flags=flags):
-                    self.clean()
-                    (self.clone / '.mcp.json').write_text(json.dumps({'mcpServers': {'tia': project}}), encoding='utf-8')
-                    self.follow('claude', flags)
         for client in ('vscode', 'cursor', 'codex'):
             with self.subTest('in the form', client=client):
                 self.clean()
@@ -1107,6 +1111,36 @@ class FollowedWordForWord(SetupCase):
             out = self.setup_here('--dev')
             self.assertNotIn('missing  .claude', out)
             self.assertIn('ok       commit hook', out)
+
+    def test_a_tia_of_this_clones_mcp_json_is_named_as_setup_reads_it(self):
+        """A server entry there that is not this clone's: what a session here starts once a person approves it, in place
+        of yours only where you have one. Any other value there: that setup cannot read it as a server, and how to clear
+        the line. With yours this clone's and with none of yours, then followed word for word."""
+        for project in (self.form(r'C:\Tools\tool.ps1'), self.entry('unsure'), *self.NO_SERVER):
+            for user, flags in itertools.product(('none', 'this'), ((), ('--client', 'claude-code'))):
+                with self.subTest(project=project, user=user, flags=flags):
+                    def put():
+                        self.put_cell('claude', user, 'none')
+                        (self.clone / '.mcp.json').write_text(json.dumps({'mcpServers': {'tia': project}}), encoding='utf-8')
+                    put()
+                    line = next(line for line in self.lines_of(self.setup_here(*flags), 'claude') if '.mcp.json has' in line)
+                    if project in self.NO_SERVER:
+                        self.assert_no_word_of_what_it_runs(line)
+                    else:
+                        self.assertIn('Once a person approves it there, a session here starts it', line)
+                        self.assertEqual('in place of the one of your Windows user' in line, user != 'none', line)
+                    put()
+                    self.follow('claude', flags)
+
+    def test_a_json_clients_tia_that_is_no_server_is_said_so_and_followed_word_for_word(self):
+        for client, entry in itertools.product(('vscode', 'cursor'), self.NO_SERVER):
+            for flags in ((), ('--client', client)):
+                with self.subTest(client=client, entry=entry, flags=flags):
+                    self.clean()
+                    self.put(client, entry)
+                    self.assert_no_word_of_what_it_runs(self.lines_of(self.setup_here(*flags), client)[0])
+                    self.put(client, entry)
+                    self.follow(client, flags)
 
     def test_the_way_to_the_clone_works_from_another_drive_in_cmd_powershell_and_git_bash(self):
         """pushd "<clone>", as setup's steps give it, reaches the clone from a terminal on another drive in each shell."""
