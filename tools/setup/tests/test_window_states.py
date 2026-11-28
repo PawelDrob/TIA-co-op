@@ -15,7 +15,8 @@ from tools.setup.window import model, viewer
 NEW, OLD = r'C:\Work\Repos', r'C:\Work\Old'
 OTHER_CLONE = r'C:\Work\other\TiaBridge\TiaBridge.ps1'
 COMMAND = r'C:\Tools\tool.ps1'
-REMOVE_LOCAL = ['cd "', 'claude mcp remove --scope local tia']    # cd to the clone first: from a terminal opened anywhere
+REMOVE_LOCAL = ['pushd "', 'claude mcp remove --scope local tia']    # to the clone first: from a terminal opened anywhere, on any drive
+FORM = 'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File '
 
 
 class Rows(SetupCase):
@@ -108,24 +109,21 @@ class Server(Rows):
 
     def expected(self, user, local):
         """(state, [(the start of each text, its commands' starts)])."""
-        holder = {'clone': 'another clone', 'command': 'another command'}
-        before_yours = (f'In this folder, though, {holder.get(local)} is registered, and a session here starts that one.', REMOVE_LOCAL)
+        if local in ('clone', 'command'):       # a session here starts that one, whatever your Windows user's is
+            too = ' too' if user == 'this' else ''
+            return 'missing', [("In this folder a server tia is registered that is not this clone's, and a session here starts it; it stays as it is. "
+                                f'To start this clone here{too}, run these in a terminal, then press Refresh and Register:', REMOVE_LOCAL)]
         if user == 'none' and local == 'this':      # a session here starts this clone already
             return 'todo', [('Registered for this folder only, so a session here starts this clone. Register adds it for your Windows '
                              'user too, for sessions in other folders,', ['claude mcp add --scope user tia'])]
         if user == 'none':
-            blocks = [('Not registered. Register adds it for your Windows user,', ['claude mcp add --scope user tia'])]
-            return 'todo', blocks + ([before_yours] if local in holder else [])
+            return 'todo', [('Not registered. Register adds it for your Windows user,', ['claude mcp add --scope user tia'])]
         if user == 'this':
-            ok = ('Registered for your Windows user: it starts the bridge of this clone.', [])
-            return ('warning', [ok, before_yours]) if local in holder else ('ok', [ok])
+            return 'ok', [('Registered for your Windows user: it starts the bridge of this clone.', [])]
         if local == 'none':
-            return 'todo', [(f'Not registered. Register adds it for this folder only, as {holder[user]} has it for your Windows user,',
+            return 'todo', [("Not registered. Register adds it for this folder only, beside the one of your Windows user, which is not this clone's,",
                              ['claude mcp add --scope local tia'])]
-        if local == 'this':
-            return 'ok', [(f'Registered for this folder; {holder[user]} has it for your Windows user.', ['claude mcp remove --scope user tia'])]
-        return 'missing', [(f'Registered in this folder for {holder[local]}, which a session here starts; it stays as it is. To start '
-                            'this clone here, run these in a terminal, then press Refresh and Register:', REMOVE_LOCAL)]
+        return 'ok', [("Registered for this folder; the one of your Windows user is not this clone's.", ['claude mcp remove --scope user tia'])]
 
     def test_every_combination_reads_as_written_each_text_before_its_commands(self):
         setup = self.setup_module()
@@ -143,24 +141,24 @@ class Server(Rows):
 
     def test_what_another_one_runs_is_in_the_detail(self):
         setup = self.setup_module()
-        self.assertEqual(self.server_row(setup, 'clone', 'none').details, [f'For your Windows user, in other folders, tia starts {OTHER_CLONE}.'])
-        self.assertEqual(self.server_row(setup, 'this', 'command').details, [f'In this folder tia starts {COMMAND}.'])
-        self.assertEqual(self.server_row(setup, 'command', 'clone').details, [f'In this folder tia starts {OTHER_CLONE}.'])
+        self.assertEqual(self.server_row(setup, 'clone', 'none').details, [f'For your Windows user, in other folders, tia runs {FORM}{OTHER_CLONE}.'])
+        self.assertEqual(self.server_row(setup, 'this', 'command').details, [f'In this folder tia runs {FORM}{COMMAND}.'])
+        self.assertEqual(self.server_row(setup, 'command', 'clone').details, [f'In this folder tia runs {FORM}{OTHER_CLONE}.'])
 
-    def test_the_command_says_once_that_this_folder_starts_another_and_its_exit_code_stays(self):
-        """Both states the warning comes in: your Windows user's tia none, which setup then registers, and this clone's.
-        A warning is no failure: setup's exit code is that of the same run without it."""
+    def test_the_command_says_once_that_this_folder_starts_another_and_adds_nothing_beside_it(self):
+        """Your Windows user's tia none or this clone's: a session here starts this folder's, so --client claude-code adds
+        nothing, and the run fails until this folder's is taken out."""
         setup = self.setup_module()
-        for user, line_before in (('none', 'done     Claude Code: MCP server tia registered, user scope'), ('this', 'ok       Claude Code: MCP server tia')):
+        for user in ('none', 'this'):
             with self.subTest(user=user):
                 self.server_row(setup, user, 'command')
                 code, out = self.answered()      # the command, in a process of its own with the fixture's environment
-                self.assertEqual(code, 0, out)
-                lines = out.splitlines()
-                warnings = [i for i, line in enumerate(lines) if 'which a session here starts in place of the one of your Windows user' in line]
-                self.assertEqual(len(warnings), 1, out)
-                self.assertTrue(lines[warnings[0]].startswith('warning  Claude Code: MCP server tia: in this folder it is registered for '), out)
-                self.assertEqual(lines[warnings[0] - 1], line_before, out)
+                self.assertEqual(code, 1, out)
+                lines = [line for line in out.splitlines() if 'in this folder it runs' in line]
+                self.assertEqual(len(lines), 1, out)
+                self.assertTrue(lines[0].startswith(f'missing  Claude Code: MCP server tia: in this folder it runs {FORM}{COMMAND}, which a session here starts'
+                                                    + (' in place of the one of your Windows user' if user == 'this' else '') + '; left as it is.'), out)
+                self.assertNotIn('registered, user scope', out)
 
 
 class Viewer(Rows):

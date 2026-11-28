@@ -156,21 +156,20 @@ class TheWindowsChanges(SetupCase):
         self.assertIn(f'Add rules writes 1 allow rule in {self.user_settings}.', claude.text)
         self.assertEqual([a.label for a in claude.actions if a.kind == 'make'], ['Add rules'])
 
-    def server_of(self, script):
+    def server_of(self, setup, script):
         """Claude Code's row, with the user's tia running script and none in this folder."""
         (self.config / '.claude.json').write_text(json.dumps({'mcpServers': {'tia': {'type': 'stdio', 'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, script]}}}))
-        return next(r for r in self.page(self.setup_module(), 'clients') if r.key == 'Claude Code')
+        return next(r for r in self.page(setup, 'clients') if r.key == 'Claude Code')
 
-    def test_a_server_of_another_clone_is_named_so_with_what_it_runs(self):
-        other = str(self.temp / 'other' / 'TiaBridge' / 'TiaBridge.ps1')
-        server = self.server_of(other)
-        self.assertIn('as another clone has it for your Windows user', server.text)
-        self.assertEqual(server.details, [f'For your Windows user, in other folders, tia starts {other}.'])
-
-    def test_a_server_that_runs_another_command_is_not_called_a_clone(self):
-        server = self.server_of(str(self.temp / 'tool.ps1'))
-        self.assertIn('as another command has it for your Windows user', server.text)
-        self.assertNotIn('clone', server.text)
+    def test_a_server_of_another_is_named_with_what_it_runs(self):
+        # another clone's or another command: setup reads the path as text, so it tells neither from a link of this clone
+        setup = self.setup_module()
+        for script in (str(self.temp / 'other' / 'TiaBridge' / 'TiaBridge.ps1'), str(self.temp / 'tool.ps1')):
+            with self.subTest(script):
+                server = self.server_of(setup, script)
+                self.assertIn("Register adds it for this folder only, beside the one of your Windows user, which is not this clone's,", server.text)
+                self.assertNotIn('another clone', server.text)
+                self.assertEqual(server.details, [f'For your Windows user, in other folders, tia runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File {script}.'])
 
     def test_after_the_buttons_the_command_finds_nothing_to_do(self):
         setup = self.setup_module()

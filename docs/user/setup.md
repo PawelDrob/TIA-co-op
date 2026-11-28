@@ -4,7 +4,7 @@ title: Setup
 description: How to set up this repository on a Windows PC for the AI client you use, with the setup window a person double-clicks or one command for agents, and what the window shows after the first run.
 tags: [setup, tia-portal]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T20:20:29-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T21:00:17-05:00 }
 sources:
   - id: setup
     resource: ../../tools/setup/
@@ -37,10 +37,11 @@ Setup adds the MCP server `tia` to each one named, in your own settings of that 
 | Codex | `%USERPROFILE%\.codex\config.toml`, with time for the bridge's start and for long calls |
 
 A server `tia` that a client already has stays as it is. Setup says whether it starts this clone's bridge, and how to
-change it when it does not. Setup reads only the form it writes, the one below. In another form, it says it cannot
-tell, and adds nothing for it: put it in that form, or take it out and run setup again with `--client`. It warns when
-Codex's server gives less time than setup would, or a server is turned off. Where Claude Code's `tia` for your Windows
-user starts something else, setup adds this clone's for this folder only.
+change it when it does not. Setup reads only the form it writes, the one below, with this clone's path as written. For
+any other `tia` that names the bridge, a link to this clone too, it says it cannot tell: put it in that form, or take it
+out and run setup again with `--client`. It warns when Codex's server gives less time than setup would, or a server is
+turned off. Where Claude Code's `tia` for your Windows user is not this clone's, setup adds this clone's for this folder
+only.
 
 Without `--client`, setup adds the server to no client: it names the clients it found, and how to add it. It does add
 Claude Code's missing allow rules, where Claude Code already starts this clone's bridge.

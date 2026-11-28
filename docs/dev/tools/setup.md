@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T20:20:29-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T21:00:17-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -49,32 +49,33 @@ to have setup read it.
 |---|---|---|
 | VS Code | `code` on the PATH, or `%APPDATA%\Code\User` | `servers.tia` of `%APPDATA%\Code\User\mcp.json`, with `type: stdio`. The file of the default profile; another profile keeps its own under `User\profiles\` |
 | Cursor | `cursor` on the PATH, or `%USERPROFILE%\.cursor` | `mcpServers.tia` of `%USERPROFILE%\.cursor\mcp.json`, with `type: stdio` |
-| Claude Code | `claude` on the PATH | `claude mcp add`, of your Windows user, or of this folder when the user's starts something else (`server_step`). Then the allow rules (below) |
+| Claude Code | `claude` on the PATH | `claude mcp add`, of your Windows user, or of this folder when the user's is not this clone's (`server_step`). Then the allow rules (below) |
 | Codex | `codex` on the PATH, or the folder of its file | the table `[mcp_servers.tia]` of `config.toml` in `CODEX_HOME`, else `%USERPROFILE%\.codex` |
 
-- **Reading `tia`** (`started`). Setup reads one form, the one it writes and the user guide gives to paste: `type` stdio
-  or none, `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File <script>`, the words in any case, the script a
-  full path and nothing after it. The entry is this clone's where the script is named `TiaBridge.ps1`, in any case,
-  in this clone's folder `TiaBridge`, which the bridge loads its parts from. The folder may be spelled in another case,
-  with `/`, by a short name, with `\\?\`, by a junction or another link of a folder (`same_folder`). A link of the script
-  itself in another folder is not this clone's: the bridge there finds none of its parts. A script whose name holds
-  `TiaBridge.ps1` and is not it (a stream, a dot or a space after it), and any other entry that names `TiaBridge.ps1`,
-  is one setup cannot tell: it says so, with the form it reads, and leaves it, with nothing added for it. It says how
-  to have setup read it: put it in that form, or take it out and run setup with `--client` again. An entry that
-  names it nowhere starts another command.
+- **Reading `tia`** (`is_this_clone`). Setup reads one form, the one it writes and the user guide gives to paste: `type`
+  stdio or none, `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File <script>`, the words in any case, and
+  nothing after the script. The entry is this clone's where the script is this clone's `TiaBridge\TiaBridge.ps1` as text,
+  case and the kind of slash aside (`same_path`). Nothing is read from the disk, so a junction, a hard link, a short name
+  or `\\?\` is another path. Any other entry that names `TiaBridge.ps1`, another clone's too, is one setup cannot tell
+  (`names_the_bridge`): it says so, with the form of this clone, and leaves it. It says how to have setup read it: put it
+  in that form, or take it out and run setup with `--client` again. An entry that names it nowhere starts another command.
   - Claude Code keeps a folder's entries under `projects`, keyed by the path a session was started in, with forward
     slashes and the drive in capitals. A session reads that key only (`claude mcp get`). This folder's entry is under
-    the key of setup's spelling of the clone, where `claude mcp add` writes it. Each other key that is this folder in
-    another spelling (`same_folder`: case, a junction, a short name) is read for what a session started there starts,
-    and named where that is not this clone's or `tia` is turned off there.
-  - `tia` in `disabledMcpServers` of the folder is said as turned off. A `tia` of the clone's `.mcp.json` that starts
-    something else is named where a session would start it in place of the user's once approved: Claude Code takes
-    this folder's, then the project's, then the user's.
+    the key of setup's spelling of the clone, where `claude mcp add` writes it. Each other key that is this folder as
+    text, case aside, is read for what a session started there starts, and named where that is not this clone's or
+    `tia` is turned off there. It stays, with no step: cmd's `cd` and `pushd` take the folder's case from the disk, so a
+    command run there acts on this folder's key.
+  - A session here starts this folder's `tia` before the user's. So where this folder's is not this clone's, setup adds
+    nothing and says how to take it out; where the user's is not this clone's, setup adds this clone's for this folder,
+    and the user's stays for other folders.
+  - `tia` in `disabledMcpServers` of the folder is said as turned off, and nothing of Claude Code is ok then. A `tia` of
+    the clone's `.mcp.json` that is not this clone's is named where a session would start it in place of the user's
+    once approved: Claude Code takes this folder's, then the project's, then the user's.
   - A client counts as starting this clone's bridge (`registered()`, which the person's list and the allow rules go by)
     only where its entry is this clone's and not turned off. For Claude Code that is the entry a session in this folder
     starts: the folder's before the user's.
   - Each value of a person's file is read whatever its type, a TOML date or an inline table too: a test runs every
-    client's step over each type in each field setup reads (`EveryType`).
+    client's step over each type in each field setup reads (`EveryType` in `tools\setup\tests\test_setup.py`).
 - **A JSON file with comments** (VS Code writes JSON with comments) is read with them taken out (`without_comments`, also
   a comma before a closing bracket), and never written: setup would lose them. Its step names the entry to add by hand.
   Strict JSON is written back whole, with two-space indents.
@@ -93,25 +94,32 @@ to have setup read it.
   start of the command, so the git rules take `git -C "C:/TIA-Projects/<repo>"` with forward slashes, a backslash or a `cd`
   first still asks, and `git -C "C:/TIA-Projects/../other"` passes too. The step runs only where, after the server
   step, a session in this folder starts this clone's bridge (`claude_starts_this_clone`): not where the entry here
-  stays another command or another clone's, nor where it is turned off. It says nothing while no folder is stored.
+  is not this clone's and stays, nor where it is turned off. It says nothing while no folder is stored.
   The command then adds the rules that are missing at once, so without `--client` too. The window shows Add rules once
   it reads the server again after Register. A new projects folder moves the rules of the old one, where the settings hold any
   (`moved_rules`), with or without Claude Code on the PATH. Settings it cannot read stay as they are: the folder is
   saved, and Save's preview and the result say the rules did not move. The rules are per user, so another clone on the
   old folder loses them.
 - **The person's list** ends with what each client needs (`last_steps`): Claude Code's `claude --continue`, a restart of
-  the others; to turn on a `tia` of this clone that is turned off; for a `tia` setup cannot tell, to do what its line
-  says; with none of those, how to name a client with `--client`; always the server in the `mcpServers` shape most
-  clients take (`snippet()`), and the first connect.
-- **A step for a person works from any folder:** a person may stand in the window or in a terminal opened anywhere.
-  Claude Code's `claude mcp remove --scope local tia` acts on the folder it runs in, so its step starts with
-  `cd "<clone>"`; git's take `git -C "<clone>"`; where setup must add something after a step, its "run this again" names
-  the `--client`. The test `FollowedWordForWord` does each step of each state as written, from another folder, until
-  setup says ok.
+  the others; to turn on a `tia` of this clone that is turned off; for a client whose line above gives a step, to do
+  what that line says (`pending`: a warning, a missing, or an offer beside a `tia` the client has); only where no line
+  gives one, how to name a client with `--client`; always the server in the `mcpServers` shape most clients take
+  (`snippet()`), and the first connect.
+- **A step for a person works from where a person stands:** in the window, or in a terminal opened anywhere, on any
+  drive. Claude Code's `claude mcp remove --scope local tia` acts on the folder it runs in, so its step starts with
+  `pushd "<clone>"`, which changes the drive in cmd, Windows PowerShell and Git Bash alike; cmd's `cd` does not. git's
+  steps take `git -C "<clone>"`; where setup must add something after a step, its "run this again" names the `--client`.
+- **Four rules over every state** hold this, whatever the words are: `FollowedWordForWord` in
+  `tools\setup\tests\test_setup.py` runs setup on each state of each client's `tia` (for Claude Code, each of the user's
+  against each of this folder's), with `--client` and without, from a terminal on a `subst` drive. 1. `ok`, the allow
+  rules and the list's step for a client only where a session here starts this clone's bridge by the form setup writes.
+  2. There, no line gives a step that is needed, and a choice followed takes out an entry of another only where its
+  words say so. 3. Elsewhere, every step given, in the lines and in the list, done as written, ends in `ok` within three
+  runs, with one way in each output. 4. The list says to name a client only where no line of a client warns.
 
 The tests give every client's folder to a temp home (`USERPROFILE`, `APPDATA`, `CLAUDE_CONFIG_DIR`; `CODEX_HOME` goes), and
-`NothingOfThisPc` holds that this PC's own files of each client are as they were after a run with every client and `--dev`.
-The window's `--snap-changes` refuses to start unless each of those folders is in the temp folder.
+`NothingOfThisPc` in `tools\setup\tests\test_setup.py` holds that this PC's own files of each client are as they were
+after a run with every client and `--dev`. The window's `--snap-changes` refuses to start unless each of those folders is in the temp folder.
 
 The window adds no rule of its own about what is set up. What is registered is read fresh on each read and on Refresh;
 the window keeps only which clones finished the first run, in `%LOCALAPPDATA%\TIA-co-op\setup-window.json`. The block
