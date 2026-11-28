@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the version-control jobs on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T02:31:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T03:03:00-05:00 }
 ---
 
 # TiaAgentStatus internals
@@ -67,7 +67,7 @@ A failing herdr call goes to the pane and the round goes on.
 
 `dashboard.py` serves a local page on `127.0.0.1`. It reads the state files through the watcher, with a herdr that renames and notifies nothing, or none at all. It also reads tool logs and change reports from the project repos, and commit subjects from git. A request from another host is refused ([why](../decisions.md#the-other-tools)).
 
-Each round, `Dashboard.read` gives the page's model, without its html: the projects with their bridges and runs, what needs a person first (`needs_of`), the bridges with no project and the TIAs no bridge holds. Each state that needs a person names which need it is (`NEEDS`). The worker of the VS Code extension shows the same model (`TiaVsCode\worker\status.py`, `status_snapshot`). It reads each file through a reader that keeps what it read while the file is the same, given as the `load` of `state.read_states`, `reportrun.records` and `previews`. It also puts its own in place of two methods: its watcher's `read_states`, and `Logs.names` in a subclass of `Logs`. The words the page and the extension's views both show are constants of `dashboard.py` (`FREE_WHERE`, `FREE_TITLE`, `LOOSE_TITLE`, `LOOSE_NOTE`, `NO_PROJECT_YET`, `NO_PROJECT_HOW`, `loose_text`).
+Each round, `Dashboard.read` gives the page's model, without its html: the projects with their bridges and runs, what needs a person first (`needs_of`), the bridges with no project and the TIAs no bridge holds. Each state that needs a person names which need it is (`need`: `orphan`, `closed`, `asks`, `quiet` or `failed`). The worker of the VS Code extension shows the same model (`TiaVsCode\worker\status.py`, `status_snapshot`). It reads each file through a reader that keeps what it read while the file is the same, given as the `load` of `state.read_states`, `reportrun.records` and `previews`. Its subclass of `Dashboard` puts its own in place of `read`, `run_records`, `running_previews` and `reports`, and of its watcher's `read_states`; its subclass of `Logs` of `names`, `calls` and `call`, and of `ReportLists` of `of`. The words the page and the extension's views both show are constants of `dashboard.py` (`FREE_WHERE`, `FREE_TITLE`, `LOOSE_TITLE`, `LOOSE_NOTE`, `NO_PROJECT_YET`, `NO_PROJECT_HOW`, `PART_TITLES`) and two functions of it (`no_project_how`, `loose_text`).
 
 `tools\dashboard\` is the core it shares with the [development dashboard](../../user/development-dashboard.md): `live.py` for the server, the live updates and the page's head, `tray.py` for serving with the notification area icon, and `tray_icon.py` for the icon itself. It knows nothing of what a page shows.
 

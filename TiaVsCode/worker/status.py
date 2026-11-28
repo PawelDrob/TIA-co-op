@@ -54,7 +54,8 @@ the dashboard lists them: [{title, made, compared, size, path}]. found False (an
 project has.
 
 What a round touches. A stat is a file's time, size and file id; a file is read again when they changed, or when it
-was read under RACY_NS after its time (kept). A file that did not read is kept as its error's text until it changes.
+was read under RACY_NS after its time (kept). A file that did not read is kept as its error's type and text until it
+changes.
 
   what                                  each round                       read or asked again when
   the bridge's settings file, when no   a stat                           it changed (Status.projects_root); none
@@ -72,22 +73,33 @@ was read under RACY_NS after its time (kept). A file that did not read is kept a
   the process table                     one snapshot of Windows' table,  -
                                           the memory and times of the
                                           processes the files name
-  each preview's address                asked only while its record's    its record changed: at once; it answered:
-                                          process runs, on a thread of     not again; it gave no answer: PREVIEW_RETRY
-                                          its own: the round waits         later, then each time twice as long, at
-                                          PREVIEW_WAIT at most (Ask)       most PREVIEW_RETRY_MAX
+  each preview's address                asked only while its record's    its record changed, or its process is
+                                          process runs, on a thread of     another (its start): at once; it answered:
+                                          its own: the round waits         not again; it gave no answer: PREVIEW_RETRY
+                                          PREVIEW_WAIT at most (Ask)       later, then each time twice as long, at
+                                                                           most PREVIEW_RETRY_MAX
   git                                   never                            -
 
-So a round with nothing changed opens no file, asks no address and starts no process. status_project takes the model
-and the previews of the last round and opens no file either; it asks git for the commit subject of each change report
-once, and for one git did not give again after a minute (the dashboard's Subjects), the only process the worker starts.
+So a round with nothing changed opens no file, asks no address, starts no process, and lists the projects root, the
+sessions folder and the folders of the records, each once, and no other. status_project takes the model and the
+previews of the last round and opens no file either; it asks git for the commit subject of each change report once,
+and for one git did not give again after a minute (the dashboard's Subjects), the only process the worker starts.
 
-What is kept, and when it is let go: what a file read as, for its round and the next (Files: a file gone is
-forgotten); a logs folder's names, and a tool log's line while it is among the newest CALLS_SHOWN or a change_report
-call (Logs.forget, when the folder is listed again); a reports folder's list while it is there (ReportLists); a
-commit's subject, for good (Subjects, one per report); a preview's answer or wait while its record is the same and its
-process runs; the watcher's row of a bridge while it runs, and its CPU over the last minute; a board per projects root
-asked for.
+What is kept, and when it is let go. Windows gives a process's number again, to another process: what is kept of a
+process is let go once the process with its number is another.
+  - what a file read as, for its round and the next (Files: a file gone is forgotten)
+  - a logs folder's names, and a tool log's line while it is among the newest CALLS_SHOWN or a change_report call
+    (Logs.forget, when the folder is listed again); all of a folder a round finds no more, its repo moved or removed
+    (Logs.let_go)
+  - a reports folder's list while a round reads its repo (ReportLists)
+  - a commit's subject while its report is listed (Subjects, one per report)
+  - a preview's answer or wait while its record is the same and the process that answered runs (its start time)
+  - the watcher's row of a bridge while it runs (state.is_live: its process did not start after its state file), its
+    TIA's CPU over the last minute and a quiet spell while that is the same TIA process (its start time), a TIA left
+    running while it runs (its start time), a state file left behind while it is there
+  - of a run's or job's record nothing but what it read as (Files): whether it runs is told each round, by its process
+    or its bridge and their start (reportrun.is_running)
+  - a TIA dashboard per projects root asked for
 
 NEED_KEYS: what makes a need the same thing still, in the snapshots that follow, and a new thing:
   orphan  a TIA without a window left running: its process (pid and start time)
@@ -166,16 +178,19 @@ class Files:
 class Logs(dashboard.Logs):
     """The dashboard's tool logs, a folder listed again only when it changed, and a log that does not read (still being
     written) read again only when it changed (kept). A folder listed again lets go of the logs a round reads no more:
-    all but its newest CALLS_SHOWN and its change_report calls (forget)."""
+    all but its newest CALLS_SHOWN and its change_report calls (forget); a round lets go of all of a folder it finds
+    no more (let_go)."""
 
     def __init__(self):
         super().__init__()
         self.listed = {}        # folder -> (its stamp, read at, its names)
         self.unread = {}        # path -> (its stamp, read at, the line of history)
         self.shown = {}         # repo -> (the names its calls are of, its calls)
+        self.asked = set()      # the folders there in the round (TiaDashboard.read)
 
     def names(self, folder):
         at = stamp(folder)
+        self.asked.add(folder)
         hit = self.listed.get(folder)
         if not kept(hit, at):
             read_at = time.time_ns()
@@ -189,6 +204,17 @@ class Logs(dashboard.Logs):
         for known in (self.read, self.unread):
             for path in [p for p in known if os.path.dirname(p) == folder and p not in keep]:
                 del known[path]
+
+    def let_go(self):
+        """Let go of all that is kept of a folder not there in the round: its repo moved or removed, or no project's
+        any more."""
+        gone = {f for f in self.listed if f not in self.asked}
+        if gone:
+            for known in (self.listed, self.read, self.unread):
+                for path in [p for p in known if p in gone or os.path.dirname(p) in gone]:
+                    del known[path]
+            for repo in [r for r in self.shown if os.path.join(r, 'logs') in gone]:
+                del self.shown[repo]
 
     def calls(self, repo):
         """The dashboard's, kept while the folder's names are the same and each of its calls read."""
@@ -227,27 +253,66 @@ class Logs(dashboard.Logs):
         return got
 
 
-class Board(dashboard.Dashboard):
-    """The dashboard of one projects root, kept between calls: the watcher's rounds tell a quiet TIA, the CPU over the
-    last minute and the TIAs left by bridges that ended. The state files and records read through Files, the tool logs
-    through Logs; the change reports listed in a round with a key each (reports), in full with their subjects for
-    status_project (full_reports). A preview's server asked on a thread of its own (running_previews, Ask)."""
+class ReportLists(dashboard.ReportLists):
+    """The dashboard's, letting go of the list of a repo the round did not ask for: moved or removed, or no project's
+    any more (let_go)."""
+
+    def __init__(self):
+        super().__init__()
+        self.asked = set()      # the repos asked for in the round (TiaDashboard.read)
+
+    def of(self, repo):
+        self.asked.add(repo)
+        return super().of(repo)
+
+    def let_go(self):
+        for repo in [r for r in self.seen if r not in self.asked]:
+            del self.seen[repo]
+
+
+class TiaDashboard(dashboard.Dashboard):
+    """The TIA dashboard of one projects root, kept between calls: the watcher's rounds tell a quiet TIA, the CPU over
+    the last minute and the TIAs left by bridges that ended. The state files read through Files (read_states), and the
+    records too (run_records, running_previews); the tool logs through Logs, the change reports listed through
+    ReportLists, with a key each in a round (reports) and in full with their subjects for status_project
+    (full_reports). A preview's server asked on a thread of its own (running_previews, Ask). A round lets go of what is
+    kept of a repo it did not read (let_go)."""
 
     def __init__(self, procs, root, now=None, clock=time.monotonic):
         super().__init__(procs, dashboard.NoHerdr(), root, now=now, start_run=_no_run)
         self.files = Files()
         self.logs = Logs()
-        self.watcher.read_states = lambda folder: state.read_states(folder, self.files.reader(state.load_json))
+        self.report_lists = ReportLists()
+        self.watcher.read_states = self.read_states
         self.clock = clock      # of the waits of a preview's server that gave no answer
-        self.asked = {}         # ((record path, its stamp), url) -> what its server said, while its process runs
+        self.asked = {}         # ((record path, its stamp), its process's start, url) -> what its server said
         self.missed = {}        # the same -> (when to ask again, the wait before it) of a server that gave no answer
         self.asking = {}        # the same -> an Ask not answered by the end of the round that made it
         self.model = None
 
     def read(self):
         self.files.round()
+        self.logs.asked, self.report_lists.asked = set(), set()
         self.model = super().read()
+        self.let_go()
         return self.model
+
+    def read_states(self, folder):
+        """The watcher's state files, read through Files; it lets go of a file it saw left behind once that is gone."""
+        got = state.read_states(folder, self.files.reader(state.load_json))
+        self.watcher.orphans &= {(path, s.get('started')) for path, s in got}
+        return got
+
+    def let_go(self):
+        """Let go of what is kept of a repo the round did not read, moved or removed (Logs, ReportLists), and of a
+        commit's subject whose report is listed no more (Subjects)."""
+        self.logs.let_go()
+        self.report_lists.let_go()
+        if self.subjects.known:
+            listed = {(repo, m.group(3)) for repo, (_, files) in self.report_lists.seen.items() for f in files
+                      for m in [dashboard.REPORT_NAME.match(f)] if m}
+            for k in [k for k in self.subjects.known if k not in listed]:
+                del self.subjects.known[k]
 
     def run_records(self):
         return reportrun.records(self.root, self.files.reader(state.load_json))
@@ -255,19 +320,21 @@ class Board(dashboard.Dashboard):
     def running_previews(self):
         """The previews that run (dashboard.previews), a server that answered asked again only when its record
         changed, one that gave no answer PREVIEW_RETRY later, then each time twice as long, at most PREVIEW_RETRY_MAX:
-        previews asks a record's server right after it read the record, while its process runs. A record that changed
-        is asked at once. A round waits PREVIEW_WAIT at most for the answer of an ask it makes (Ask), and not for one a
-        round before made: an answer that comes later is a later round's."""
+        previews asks a record's server right after it read the record, while its process runs. A record that changed,
+        or whose process is another (its start), is asked at once. A round waits PREVIEW_WAIT at most for the answer of
+        an ask it makes (Ask), and not for one a round before made: an answer that comes later is a later round's."""
         read = self.files.reader(dashboard.preview_record)
         record, asked, missed, asking = [], {}, {}, {}
 
         def load(path):
             got = read(path)
-            record[:] = [(path, self.files.now[path][0])]
+            hit = self.files.now.get(path)      # none when its stat failed and its read did not
+            record[:] = [(path, hit[0] if hit else None), got.get('pid') if isinstance(got, dict) else None]
             return got
 
         def ask(url):
-            key = (record[0], url)
+            # by the start of the record's process: Windows gives a number again, to another process
+            key = (record[0], (self.procs.info(record[1]) or {}).get('created'), url)
             got, miss, job = self.asked.get(key), self.missed.get(key), self.asking.get(key)
             if got:
                 asked[key] = got
@@ -356,11 +423,11 @@ def _no_run(repo):
 
 
 class Status:
-    """The boards of the worker, one per projects root asked for. procs: the process table (None: this machine's); now:
-    the clock of the rounds (tests)."""
+    """The TIA dashboards of the worker, one per projects root asked for. procs: the process table (None: this
+    machine's); now: the clock of the rounds (tests)."""
 
     def __init__(self, procs=None, now=None):
-        self._procs, self.now, self.boards = procs, now, {}
+        self._procs, self.now, self.dashboards = procs, now, {}
         self.settings = None        # (its stamp or None, read at, projectsRoot, why it does not read)
 
     def procs(self):
@@ -389,15 +456,15 @@ class Status:
             raise state.SettingsUnreadable(hit[3])
         return hit[2]
 
-    def board(self, projects_root):
+    def dashboard_of(self, projects_root):
         root = projects_root or self.projects_root()
-        if root not in self.boards:
-            self.boards[root] = Board(self.procs(), root, self.now)
-        return self.boards[root]
+        if root not in self.dashboards:
+            self.dashboards[root] = TiaDashboard(self.procs(), root, self.now)
+        return self.dashboards[root]
 
     def snapshot(self, projects_root=None, workspace=None):
         try:
-            b = self.board(projects_root)
+            b = self.dashboard_of(projects_root)
         except state.SettingsUnreadable as ex:
             return {'projectsRoot': None, 'sessionsDir': None, 'bridges': [], 'error': str(ex)}
         m = b.read()
@@ -425,7 +492,7 @@ class Status:
                 'opened': opened, 'words': dict(WORDS, noneHow=dashboard.no_project_how(b.root))}
 
     def project(self, name, projects_root=None):
-        b = self.board(projects_root)
+        b = self.dashboard_of(projects_root)
         m = b.model or b.read()
         p = next((p for p in m['found'] if p['name'] == name), None)
         if p is None:

@@ -7,6 +7,7 @@ import gc
 import html
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -219,7 +220,7 @@ class Reads(unittest.TestCase):
         self.addCleanup(self.preview.close)
         self.s = self.g.status()
         self.s.snapshot()
-        self.board = self.s.boards[self.root]
+        self.dashboard = self.s.dashboards[self.root]
 
     def write_settings(self, **more):
         with open(self.settings, 'w', encoding='utf-8') as f:
@@ -228,8 +229,9 @@ class Reads(unittest.TestCase):
 
     def opened(self, ask=None):
         """The files the next snapshot opens, and the addresses it asks; ask: what an address answers (None: what it
-        does)."""
+        does). The folders it lists go to self.listed, by their path in the projects root."""
         seen, real_open, real_about = [], builtins.open, dashboard.about
+        self.listed = []
 
         def counting(path, *a, **k):
             seen.append(os.path.basename(str(path)))
@@ -238,7 +240,15 @@ class Reads(unittest.TestCase):
         def asking(url):
             seen.append(url)
             return (ask or real_about)(url)
+
+        def listing(real):
+            def list_folder(path='.'):
+                self.listed.append(os.path.relpath(path, self.root))
+                return real(path)
+            return list_folder
         with mock.patch.object(builtins, 'open', counting), mock.patch.object(dashboard, 'about', asking), \
+                mock.patch.object(os, 'listdir', listing(os.listdir)), \
+                mock.patch.object(os, 'scandir', listing(os.scandir)), \
                 mock.patch.object(subprocess, 'Popen', side_effect=AssertionError('a process started')):
             self.s.snapshot()
         return seen
@@ -248,6 +258,10 @@ class Reads(unittest.TestCase):
 
     def test_nothing_changed_nothing_read(self):
         self.assertEqual([], self.opened())
+        self.assertEqual(sorted(['.', os.path.join('_bridge', 'sessions'), os.path.join('_bridge', 'report-runs'),
+                                 '_previews']), sorted(self.listed),
+                         "the projects root, the sessions folder, the runs' and the previews' folders, each once; no "
+                         "logs or reports folder")
 
     def test_the_settings_file_is_read_again_only_when_it_changed(self):
         self.write_settings(other=1)
@@ -284,7 +298,7 @@ class Reads(unittest.TestCase):
         url = 'http://127.0.0.1:9/'
         _, path = self.preview_record(url)
         clock = [100.0]
-        self.board.clock = lambda: clock[0]
+        self.dashboard.clock = lambda: clock[0]
         asked = []
         for t in (0, 1, 2, 5, 6, 13, 14, 29, 30, 59, 60, 89, 90):
             clock[0] = 100.0 + t
@@ -318,18 +332,40 @@ class Reads(unittest.TestCase):
             self.assertEqual(1, self.project('Preview')['previews'], 'not answered yet')
         self.assertEqual([0], waits, 'the ask of a round before is not waited for')
         late.set()
-        self.board.asking[next(iter(self.board.asking))].answered(5)
+        self.dashboard.asking[next(iter(self.dashboard.asking))].answered(5)
         self.assertEqual(2, self.project('Preview')['previews'], 'a later round takes the answer')
 
     def test_a_server_still_starting_shows_once_it_answers(self):
         pid, _ = self.preview_record('http://127.0.0.1:9/')
         clock = [100.0]
-        self.board.clock = lambda: clock[0]
+        self.dashboard.clock = lambda: clock[0]
         about = {'app': 'hmipreview', 'pid': pid, 'repo': self.g.repos['Preview'], 'devices': ['HMI_2']}
         self.opened(lambda u: None)
         clock[0] += status.PREVIEW_RETRY
         self.opened(lambda u: about if u.endswith(':9/') else dashboard.about(u))
         self.assertEqual(2, self.project('Preview')['previews'])
+
+    def test_a_previews_number_given_to_another_process(self):
+        """The preview ended (Stop-Process leaves its record) and Windows gave its number to another process before the
+        next round: what its server said is not kept for that one."""
+        self.assertEqual(1, self.project('Preview')['previews'])
+        self.preview.close()
+        self.g.procs.add(self.preview.pid, created=NOW)
+        self.assertNotIn('Preview', [p['name'] for p in self.s.snapshot()['projects']])
+        self.assertFalse(self.s.project('Preview')['found'], 'no link to it in a tab')
+
+    def test_a_record_whose_stat_fails_and_whose_read_succeeds(self):
+        """The reader keeps nothing of it (Files), and the round goes on with what it read."""
+        path = os.path.join(os.environ[dashboard.PREVIEW_FOLDER_ENV], f'{self.preview.pid}.json')
+        real = status.stamp
+
+        def failing(p, *more):
+            if p == path:
+                raise OSError('being replaced')
+            return real(p, *more)
+        with mock.patch.object(status, 'stamp', failing):
+            snap = self.s.snapshot()
+        self.assertEqual(1, next(p for p in snap['projects'] if p['name'] == 'Preview')['previews'])
 
     def test_a_report_written_again_in_place_and_a_subject_git_gives_later_reach_the_view(self):
         page = os.path.join(self.g.repos['NoBridge'], 'changes', 'reports', '2026-10-30_b764f2c.html')
@@ -346,8 +382,8 @@ class Reads(unittest.TestCase):
         self.assertNotEqual(key, again)
         self.assertEqual('2 KB', self.s.project('NoBridge')['reports'][0]['size'])
         self.assertEqual(again, self.project('NoBridge')['reportsKey'])
-        asked_at, subject = self.board.subjects.known[(self.g.repos['NoBridge'], 'b764f2c')]
-        self.board.subjects.known[(self.g.repos['NoBridge'], 'b764f2c')] = (
+        asked_at, subject = self.dashboard.subjects.known[(self.g.repos['NoBridge'], 'b764f2c')]
+        self.dashboard.subjects.known[(self.g.repos['NoBridge'], 'b764f2c')] = (
             asked_at - dashboard.SUBJECT_RETRY_SECONDS, subject)
         due = self.project('NoBridge')['reportsKey']
         self.assertNotEqual(again, due, 'git is to be asked again')
@@ -384,7 +420,9 @@ class Reads(unittest.TestCase):
         grid.age(self.g.repos['NoBridge'])
         name = grid.log_name(NOW - datetime.timedelta(minutes=1), 'save')
         self.assertEqual([name], self.opened())
+        self.assertIn(os.path.join('NoBridge', 'logs'), self.listed)
         self.assertEqual([], self.opened())
+        self.assertNotIn(os.path.join('NoBridge', 'logs'), self.listed)
 
     def test_a_log_still_being_written_is_read_again_when_it_changes(self):
         name = grid.log_name(NOW - datetime.timedelta(minutes=1), 'save')
@@ -469,7 +507,7 @@ class Kept(unittest.TestCase):
         self.assertLess(grown, 30_000, f'{grown} bytes more after 300 rounds')
 
     def test_the_logs_a_round_reads_no_more_are_let_go(self):
-        board = self.s.boards[self.root]
+        root_dashboard = self.s.dashboards[self.root]
         logs = os.path.join(self.g.repos['NoBridge'], 'logs')
         for k in range(dashboard.CALLS_SHOWN + 5):
             self.g.log('NoBridge', 'save', 100 + k, ok=True)
@@ -477,7 +515,7 @@ class Kept(unittest.TestCase):
         grid.age(logs)
 
         def kept():
-            return sorted(os.path.basename(p) for p in board.logs.read if os.path.dirname(p) == logs)
+            return sorted(os.path.basename(p) for p in root_dashboard.logs.read if os.path.dirname(p) == logs)
         self.s.snapshot(self.root)
         names = sorted(n for n in os.listdir(logs) if dashboard.log_time(n))
         first = kept()
@@ -488,6 +526,86 @@ class Kept(unittest.TestCase):
         self.assertEqual(dashboard.CALLS_SHOWN + 1, len(kept()))
         self.assertEqual([sorted(n for n in names if '_save' in n)[6]], sorted(set(first) - set(kept())), 'the oldest let go')
         self.assertIn([n for n in names if '_change_report' in n][0], kept())
+
+
+    def test_what_is_kept_of_a_repo_moved_or_removed_is_let_go(self):
+        d = self.s.dashboards[self.root]
+        repo = self.g.repos['NoBridge']
+        self.s.project('NoBridge', self.root)          # git asked for the subject of its report
+
+        def kept(path):
+            logs = os.path.join(path, 'logs')
+            return {'logs': [k for k in [*d.logs.listed, *d.logs.read, *d.logs.unread] if logs in (k, os.path.dirname(k))]
+                    + [k for k in d.logs.shown if k == path],
+                    'reports': [k for k in d.report_lists.seen if k == path],
+                    'subjects': [k for k in d.subjects.known if k[0] == path]}
+        self.assertTrue(all(kept(repo).values()), kept(repo))
+        moved = repo + 'Moved'
+        os.rename(repo, moved)
+        self.s.snapshot(self.root)
+        self.assertEqual({'logs': [], 'reports': [], 'subjects': []}, kept(repo), 'moved')
+        self.assertTrue(kept(moved)['logs'] and kept(moved)['reports'], 'listed where it is now')
+        shutil.rmtree(moved)
+        self.s.snapshot(self.root)
+        self.assertEqual({'logs': [], 'reports': [], 'subjects': []}, kept(moved), 'removed')
+
+    def test_a_state_file_left_behind_is_let_go_once_gone(self):
+        root_dashboard = self.s.dashboards[self.root]
+        [path] = [p for p, s in state.read_states(self.g.sessions) if s['project'] == 'LeftRunning']
+        self.assertIn(path, {p for p, _ in root_dashboard.watcher.orphans})
+        os.remove(path)         # the next bridge to start removes it
+        self.s.snapshot(self.root)
+        self.assertNotIn(path, {p for p, _ in root_dashboard.watcher.orphans})
+
+
+class NumbersGivenAgain(unittest.TestCase):
+    """What the worker keeps of a process holds for that process only, as Windows gives a number again to another
+    process: a bridge while its process did not start after its state file (state.is_live); a TIA's CPU, its quiet
+    spell and a TIA left running by the TIA's start time; a run's or job's record by its process or its bridge
+    (reportrun.is_running); a preview's answer by its start time (Reads)."""
+
+    def setUp(self):
+        self.root = tempdir(self)
+        self.g = grid.make(self.root)
+        self.s = self.g.status()
+
+    def again(self, pid, **more):
+        """A round a second later, pid now another process's, started then."""
+        self.g.clock[0] += datetime.timedelta(seconds=1)
+        self.g.procs.add(pid, created=self.g.clock[0], **more)
+        return self.s.snapshot(self.root)
+
+    def state_file(self, project):
+        return next(s for _, s in state.read_states(self.g.sessions) if s['project'] == project)
+
+    def project(self, snap, name):
+        return next(p for p in snap['projects'] if p['name'] == name)
+
+    def test_a_bridge(self):
+        pid = self.state_file('IdleNoTia')['pid']
+        self.assertIn(pid, [b['pid'] for b in self.s.snapshot(self.root)['bridges']])
+        self.assertNotIn(pid, [b['pid'] for b in self.again(pid)['bridges']])
+
+    def test_the_tia_of_a_bridge(self):
+        """Its CPU over the last minute and a quiet spell start again with the other process."""
+        def seen(p):
+            return p['state']['need'], 'CPU' in ' '.join(p['agents'][0]['tiaTexts'])
+        self.assertEqual(('quiet', True), seen(self.project(self.s.snapshot(self.root), 'Quiet')))
+        tia = self.state_file('Quiet')['tia']['pid']
+        snap = self.again(tia, name=dashboard.TIA_EXE, memory=3 * grid.GIB, cpu=1.0)
+        self.assertEqual(('', False), seen(self.project(snap, 'Quiet')))
+
+    def test_a_tia_left_running(self):
+        def needs(snap):
+            return [n['need'] for n in snap['needs'] if n['project'] == 'LeftRunning']
+        self.assertEqual(['orphan'], needs(self.s.snapshot(self.root)))
+        self.assertEqual([], needs(self.again(self.state_file('LeftRunning')['tia']['pid'])))
+
+    def test_a_jobs_record(self):
+        with open(os.path.join(self.root, '_bridge', 'report-runs', 'Job.json'), encoding='utf-8') as f:
+            pid = json.load(f)['pid']
+        self.assertIsNotNone(self.project(self.s.snapshot(self.root), 'Job')['job'])
+        self.assertIsNone(self.project(self.again(pid), 'Job')['job'])
 
 
 class Needs(unittest.TestCase):

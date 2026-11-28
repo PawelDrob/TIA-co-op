@@ -2,8 +2,9 @@
 // as the TIA dashboard lists them (status_project's reports): the commit's subject; when the report was made, what
 // it compares, its size. A click opens the report in the browser (OPEN_REPORT, vscode.env.openExternal of the file).
 //
-// The project is the one chosen with "Choose a Project" in the view's title bar (CHOOSE, from the snapshot's
-// projects), else the one the window has open (the snapshot's opened), else none; the view's description names it.
+// The project is the one chosen with "Choose the Project of Change Reports" in the view's title bar (CHOOSE, from the
+// snapshot's projects), else the one the window has open (the snapshot's opened), else none; the view's description
+// names it.
 // Its reports are asked for again when the project shown changes, or its reports do (a snapshot's reportsKey).
 // Only the answer of the last ask is shown. With no snapshot (agents.ts) it lists nothing and says why. Its message
 // and description are set only when they changed, as VS Code sends each one set to the window.

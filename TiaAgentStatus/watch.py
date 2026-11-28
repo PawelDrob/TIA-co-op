@@ -254,9 +254,10 @@ class Watcher:
         if new['prompt'] and new['prompt'] != k['prompt']:
             text = ': '.join(x for x in (prompt.get('caption'), prompt.get('text')) if x)
             self._notify(title, f"TIA asked ({prompt.get('kind')}): {text} -> {prompt.get('answer')}", 'request')
-        # CPU: the reference moves on while the TIA works; a call running quiet minutes without it is reported once
+        # CPU: the reference moves on while the TIA works; a call running quiet minutes without it is reported once.
+        # The same call on the same TIA process: Windows gives a TIA's number again, to another process
         if op and info:
-            same = k['since'] == new['since'] and k['cpu'] is not None
+            same = k['since'] == new['since'] and k['cpu'] is not None and k.get('tiaCreated') == new['tiaCreated']
             if same and info['cpu'] - k['cpu'] < QUIET_CPU_SECONDS:
                 new['cpu'], new['cpuAt'], new['quiet'] = k['cpu'], k['cpuAt'], k['quiet']
                 if not k['quiet'] and now - k['cpuAt'] >= self.quiet:

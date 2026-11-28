@@ -48,7 +48,7 @@
       },
       {
         "command": "tiaCoop.chooseReportsProject",
-        "title": "Choose a Project",
+        "title": "Choose the Project of Change Reports",
         "category": "TIA",
         "icon": "$(folder-library)"
       },

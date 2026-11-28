@@ -60,9 +60,6 @@ PART_TITLES = {'now': 'Agent is calling', 'tia': 'TIA', 'reports': 'Change repor
 # the marks of dashboard.css's status standard, and the order of what comes first on the list
 MARKS = {'need': '●', 'fail': '!', 'run': '▸', 'quiet': '○', 'past': '!'}
 RANK = {'need': 0, 'fail': 1, 'run': 2, 'quiet': 3, 'past': 3}
-# what needs a person, as Dashboard.state tells it: a TIA without a window left running, TIA closed while its bridge runs,
-# TIA asks a question, TIA does nothing during a call, the last call failed
-NEEDS = ('orphan', 'closed', 'asks', 'quiet', 'failed')
 CALLS_SHOWN = 100         # per project; the page says how many there are
 FAILURE_CHARS = 300
 # what Write-ToolLog names a log; the date as a month and day can be
@@ -713,7 +710,7 @@ class Dashboard:
 
 def status(kind, short, what='', do='', need=''):
     """short: the words on the list; what and do: a need in full and what to do about it, in the headline; need: which
-    of NEEDS it is, '' for a state that needs no one."""
+    need it is (Dashboard.state: orphan, closed, asks, quiet, failed), '' for a state that needs no one."""
     return {'kind': kind, 'mark': MARKS[kind], 'short': short, 'what': what, 'do': do, 'need': need}
 
 

@@ -517,7 +517,7 @@ export interface AgentState {
     need: NeedName;
 }
 
-// Which need a state is (TiaAgentStatus\dashboard.py, NEEDS); '' for one that needs no one
+// Which need a state is (TiaAgentStatus\dashboard.py, Dashboard.state); '' for one that needs no one
 export type NeedName = 'orphan' | 'closed' | 'asks' | 'quiet' | 'failed' | '';
 
 export interface Need {
