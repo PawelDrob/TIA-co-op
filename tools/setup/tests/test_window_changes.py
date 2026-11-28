@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from tools.setup.tests.test_setup import GIT_ENV, SetupCase, git
+from tools.setup.tests.test_setup import GIT_ENV, SCRIPT_ARGS, SetupCase, git
 from tools.setup.window import model
 from tools.setup.window.dashboards import Status, dashboards
 
@@ -156,7 +156,7 @@ class TheWindowsChanges(SetupCase):
 
     def server_of(self, script):
         """Claude Code's row, with the user's tia running script and none in this folder."""
-        (self.config / '.claude.json').write_text(json.dumps({'mcpServers': {'tia': {'type': 'stdio', 'command': 'x', 'args': ['-File', script]}}}))
+        (self.config / '.claude.json').write_text(json.dumps({'mcpServers': {'tia': {'type': 'stdio', 'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, script]}}}))
         return next(r for r in self.page(self.setup_module(), 'clients') if r.key == 'Claude Code')
 
     def test_a_server_of_another_clone_is_named_so_with_what_it_runs(self):

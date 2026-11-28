@@ -228,7 +228,7 @@ def another_folder_stored(temp, clone):
     state = json.loads((config / '.claude.json').read_text(encoding='utf-8'))
     this = {'type': 'stdio', 'command': first_setup.BRIDGE_COMMAND[0], 'args': [*first_setup.BRIDGE_COMMAND[1:-1], str(clone / 'TiaBridge' / 'TiaBridge.ps1')]}
     state['mcpServers'] = {'tia': this}
-    state['projects'] = {clone.as_posix(): {'mcpServers': {'tia': {'type': 'stdio', 'command': 'powershell.exe', 'args': ['-File', r'C:\Tools\tool.ps1']}}}}
+    state['projects'] = {clone.as_posix(): {'mcpServers': {'tia': {'type': 'stdio', 'command': 'powershell.exe', 'args': [*first_setup.BRIDGE_COMMAND[1:-1], r'C:\Tools\tool.ps1']}}}}
     (config / '.claude.json').write_text(json.dumps(state), encoding='utf-8')
     return str(temp / 'home' / 'TIA-Projects')
 
@@ -240,7 +240,7 @@ def servers(clone, user, here):
               'command': r'C:\Tools\tool.ps1'}
 
     def tia(of):
-        return {'type': 'stdio', 'command': 'powershell.exe', 'args': ['-NoProfile', '-File', script[of]]}
+        return {'type': 'stdio', 'command': 'powershell.exe', 'args': [*first_setup.BRIDGE_COMMAND[1:-1], script[of]]}
     return {'mcpServers': {'tia': tia(user)}, 'projects': {clone.as_posix(): {'mcpServers': {'tia': tia(here)}}}}
 
 

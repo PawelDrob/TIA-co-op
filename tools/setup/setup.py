@@ -14,16 +14,16 @@ Each step looks first and returns its findings; a change it would make is a find
 called: here at once, in the setup window (tools\\setup\\window, Setup.wsf) when its button is pressed.
 """
 import argparse
+import datetime
 import json
 import math
-import ntpath
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable, NamedTuple
 
 CLONE = Path(__file__).resolve().parents[2]
@@ -302,97 +302,42 @@ def hook_step(write=False):
     return [Finding('done', f'commit hook: core.hooksPath set to {HOOKS}', TOPIC_HOOK)]
 
 
-class CannotTell(ValueError):
-    """A variable in a client's entry whose value setup does not know as the client makes it."""
+def value_text(value):
+    """A value of a person's file as setup names it: TOML's dates and times as TOML writes them, any other as JSON."""
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    return json.dumps(value, ensure_ascii=False, default=str)
 
 
-def editor_variables(text):
-    """The variables of VS Code and Cursor in an entry, as their docs name them: ${userHome}, ${env:NAME}, ${pathSeparator}
-    and ${/}. CannotTell for another, such as ${workspaceFolder} or ${input:...}, which depends on what is open, and for
-    ${env:NAME} of a variable that is not set."""
-    def value(m):
-        name = m[1]
-        if name == 'userHome':
-            return str(Path.home())
-        if name in ('pathSeparator', '/'):
-            return '\\'
-        if name.startswith('env:') and name[4:] in os.environ:
-            return os.environ[name[4:]]
-        raise CannotTell(f'it holds {m[0]}, whose value setup does not know')
-    return re.sub(r'\$\{([^}]*)\}', value, text)
+def dict_or_empty(value):
+    """An object of a person's file, {} for a value of another type, where setup reads its names."""
+    return value if isinstance(value, dict) else {}
 
 
-def claude_variables(text):
-    """${NAME} and ${NAME:-default} as Claude Code makes them in an entry: one that is not set and has no default stays as
-    written. A set variable wins, an empty one too."""
-    return re.sub(r'\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}', lambda m: os.environ[m[1]] if m[1] in os.environ else m[0] if m[2] is None else m[2], text)
-
-
-class Reader(NamedTuple):
-    """How a client reads its entry tia: what it makes of a text's variables, and the name of the entry's working folder,
-    None for a client that has none. Codex makes nothing of them: %NAME%, $NAME and ~ reach powershell.exe as written,
-    which takes them as they are too."""
-    expand: Callable[[str], str]
-    cwd: str | None
-
-
-VSCODE_READS, CURSOR_READS = Reader(editor_variables, 'cwd'), Reader(editor_variables, None)
-CLAUDE_READS, CODEX_READS = Reader(claude_variables, None), Reader(str, 'cwd')
-
-
-def powershell_parameter(token, name, shortest=1):
-    """Whether Windows PowerShell 5.1 takes token for its parameter name: - or / and the first letters of it, at least
-    shortest of them, in any case."""
-    word = token[1:].lower()
-    return token[:1] in ('-', '/') and len(word) >= shortest and name.startswith(word)
-
-
-def powershell_script(args):
-    """The script powershell.exe runs with these arguments: the value of -File, which Windows PowerShell 5.1 also takes
-    as -f, -fi or -fil, in any case and with / for -. '' for none, or for a -Command or -EncodedCommand before it, as
-    then the script stands in a command."""
-    for i, token in enumerate(args):
-        if powershell_parameter(token, 'command') or powershell_parameter(token, 'encodedcommand', 2) or token.lower() in ('-ec', '/ec'):
-            return ''
-        if powershell_parameter(token, 'file'):
-            return args[i + 1] if i + 1 < len(args) else ''
-    return ''
+# The one form of an entry tia that setup reads, the one it writes (BRIDGE_COMMAND) and its texts give a person to paste.
+FORM = subprocess.list2cmdline([*BRIDGE_COMMAND[:-1], '<the full path of TiaBridge.ps1>'])
+NOT_THE_FORM = f'it names TiaBridge.ps1, and not in the form setup reads: {FORM}'
 
 
 class Start(NamedTuple):
-    """What an entry tia starts, as its client reads it: the script powershell.exe runs, '' for none, and why setup
-    cannot tell, '' when it can. Setup cannot tell only of an entry that names the bridge's script somewhere."""
+    """What an entry tia starts: the script, '' for none setup knows of, and why setup cannot tell, '' when it can."""
     script: str
     unsure: str
 
 
-def started(entry, reader):
+def started(entry):
+    """What an entry tia starts. Setup reads the one form it writes, FORM: a type stdio or none, powershell.exe and its
+    parameters in any case, then the script by its full path. In that form, the script, which may be spelled in another
+    case, with / or by a link (same_file). Any other entry that names TiaBridge.ps1 is one setup cannot tell: a client
+    or PowerShell may read it otherwise. One that names it nowhere starts another command."""
     if not isinstance(entry, dict):
         return Start('', '')
-    names_bridge = BRIDGE_SCRIPT.name.lower() in json.dumps(entry, ensure_ascii=False, default=str).lower()   # TOML has dates too
-
-    def unsure(why):
-        return Start('', why if names_bridge else '')
-    command, args, cwd = entry.get('command'), entry.get('args', []), entry.get(reader.cwd) if reader.cwd else None
-    if not isinstance(command, str):
-        return Start('', '')       # a server by url, say
-    if not (isinstance(args, list) and all(isinstance(a, str) for a in args)) or not isinstance(cwd, (str, type(None))):
-        return unsure('its args are no list of texts, or its cwd is no text')
-    try:
-        command, args, cwd = reader.expand(command), [reader.expand(a) for a in args], cwd and reader.expand(cwd)
-    except CannotTell as e:
-        return unsure(str(e))
-    if ntpath.basename(command).lower() in ('powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'):
-        script = powershell_script(args)
-    else:   # a program that starts PowerShell in its turn, as cmd /c does: its own options may look like PowerShell's
-        script = next((args[i + 1] for i, a in enumerate(args[:-1]) if a.lower() == '-file'), '')
-    if not script:
-        return unsure('it gives the script in another way than -File')
-    if '"' not in script and not ntpath.isabs(script):
-        if not (cwd and ntpath.isabs(cwd)):
-            return unsure(f'the script {script} is a relative path, found from the folder the client starts it in')
-        script = ntpath.join(cwd, script)
-    return Start(script, '')
+    command, args = entry.get('command'), entry.get('args')
+    if (entry.get('type', 'stdio') == 'stdio' and 'url' not in entry and isinstance(command, str) and command.lower() == BRIDGE_COMMAND[0]
+            and isinstance(args, list) and len(args) == len(BRIDGE_COMMAND) - 1 and all(isinstance(a, str) for a in args)
+            and [a.lower() for a in args[:-1]] == [a.lower() for a in BRIDGE_COMMAND[1:-1]] and PureWindowsPath(args[-1]).is_absolute()):
+        return Start(args[-1], '')
+    return Start('', NOT_THE_FORM if BRIDGE_SCRIPT.name.lower() in value_text(entry).lower() else '')
 
 
 def same_file(a, b):
@@ -405,8 +350,8 @@ def same_file(a, b):
         return False
 
 
-def is_this_clone(entry, reader):
-    script = started(entry, reader).script
+def is_this_clone(entry):
+    script = started(entry).script
     return bool(script) and same_file(script, BRIDGE_SCRIPT)
 
 
@@ -436,15 +381,64 @@ def holder_of(script):
     return 'another clone' if script and Path(script).name.lower() == BRIDGE_SCRIPT.name.lower() else 'another command'
 
 
+class ClaudeTia(NamedTuple):
+    """Claude Code's entries tia, as its state holds them: your Windows user's and this folder's, None for none; whether
+    this folder has it turned off; and [(key, its tia or None, turned off)] for each other spelling of this folder."""
+    user: object
+    local: object
+    off: bool
+    spellings: list
+
+
+def folder_tia(folder):
+    """(the tia of a folder of Claude Code's state, None for none; whether the folder has it turned off)."""
+    folder = dict_or_empty(folder)
+    disabled = folder.get('disabledMcpServers')
+    return dict_or_empty(folder.get('mcpServers')).get('tia'), isinstance(disabled, list) and 'tia' in disabled
+
+
 def claude_tia(state):
-    """Claude Code's entries tia in its state, as a session in this clone reads them: (your Windows user's, this folder's,
-    whether this folder has it turned off), None where there is none. This folder's are under the key Claude Code writes
-    for a session started here, the path with forward slashes in the same case: it reads no other, one with backslashes
-    or in another case neither."""
-    projects = state.get('projects')
-    here = (projects.get(CLONE.as_posix()) if isinstance(projects, dict) else None) or {}
-    off = 'tia' in (here.get('disabledMcpServers') or [])
-    return (state.get('mcpServers') or {}).get('tia'), (here.get('mcpServers') or {}).get('tia'), off
+    """Claude Code's entries tia in its state. Claude Code keeps a folder's under the path a session was started in, with
+    forward slashes and the drive in capitals, and a session reads that key only: one in another case, by a link or a
+    short name is read by a session started in that spelling. This folder's are under the key of setup's spelling of the
+    clone, which claude mcp add writes, as setup runs it in the clone; the other spellings are each such key."""
+    projects = dict_or_empty(state.get('projects'))
+    here = CLONE.as_posix()
+    local, off = folder_tia(projects.get(here))
+    spellings = [(key, *folder_tia(folder)) for key, folder in projects.items()
+                 if key != here and '\\' not in key and not key.endswith('/') and not key[:1].islower() and PureWindowsPath(key).is_absolute()
+                 and same_file(key, CLONE)]
+    return ClaudeTia(dict_or_empty(state.get('mcpServers')).get('tia'), local, off, spellings)
+
+
+def spelling_findings(tia):
+    """What sessions started in another spelling of this folder start, where that is not this clone's bridge."""
+    found = []
+    for key, entry, off in tia.spellings:
+        start = started(entry)
+        if entry is not None and not is_this_clone(entry):
+            runs = f'something setup cannot tell: {start.unsure}' if start.unsure else start.script or 'another command'
+            fix = (f'. To start this clone there: in a terminal, cd "{PureWindowsPath(key)}", then claude mcp remove --scope local tia'
+                   if not start.unsure and is_this_clone(tia.user) else '. It stays as it is')
+            found.append(Finding('warning', f'Claude Code: MCP server tia: a session started in {key}, this folder in another spelling, starts {runs}{fix}', TOPIC_CLAUDE,
+                                 shown=f'A session started in {key}, this folder in another spelling, starts '
+                                       f'{"something setup cannot tell" if start.unsure else holder_of(start.script)}{fix}.',
+                                 details=[f'In {key} tia starts {runs}.']))
+        if off:
+            found.append(Finding('warning', f'Claude Code: MCP server tia: turned off for a session started in {key}, this folder in another spelling. '
+                                            'To turn it on: /mcp in a session started there', TOPIC_CLAUDE,
+                                 shown=f'It is turned off for a session started in {key}, this folder in another spelling. Turn it on in /mcp of a session started there.'))
+    return found
+
+
+def claude_here():
+    """(the entry tia a Claude Code session started in this clone starts, this folder's before your Windows user's, None
+    for none; whether this folder has tia turned off). None for a state it cannot read."""
+    try:
+        tia = claude_tia(read_json(claude_state_file()))
+    except ValueError:
+        return None
+    return (tia.local if tia.local is not None else tia.user), tia.off
 
 
 def claude_project_tia():
@@ -466,8 +460,9 @@ def server_step(claude, write=False, chosen=True):
     except ValueError as e:
         return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: {e}', TOPIC_CLAUDE, shown=f'{short(claude_state_file())} cannot be read: fix it, then press Refresh.',
                         details=[str(e)])]
-    user, local, off = claude_tia(state)
-    unsure = [f'{where}, {why}' for where, entry in (('for your Windows user', user), ('in this folder', local)) if entry and (why := started(entry, CLAUDE_READS).unsure)]
+    tia = claude_tia(state)
+    user, local, off = tia.user, tia.local, tia.off
+    unsure = [f'{where}, {why}' for where, entry in (('for your Windows user', user), ('in this folder', local)) if entry and (why := started(entry).unsure)]
     if unsure:
         return [Finding('warning', f'Claude Code: MCP server tia: setup cannot tell what it starts: {"; ".join(unsure)}. It stays as it is', TOPIC_CLAUDE,
                         shown='Setup cannot tell what its server tia starts. It stays as it is.', details=unsure)]
@@ -477,9 +472,10 @@ def server_step(claude, write=False, chosen=True):
     if off:
         found.append(Finding('warning', 'Claude Code: MCP server tia: turned off in this folder, so a session here does not start it. To turn it on: /mcp in a session here', TOPIC_CLAUDE,
                              shown='It is turned off in this folder, so a session here does not start it. Turn it on in /mcp of a session here.'))
+    found += spelling_findings(tia)
     project = claude_project_tia()
-    if project is not None and not local and not (user and not is_this_clone(user, CLAUDE_READS)) and not is_this_clone(project, CLAUDE_READS):
-        start = started(project, CLAUDE_READS)
+    if project is not None and not local and not (user and not is_this_clone(user)) and not is_this_clone(project):
+        start = started(project)
         runs = start.script or (f'something setup cannot tell: {start.unsure}' if start.unsure else 'another command')
         found.append(Finding('warning', f'Claude Code: MCP server tia: {CLONE / ".mcp.json"} has one too, which starts {runs}. Once a person approves it there, a session here starts it in place '
                                         'of the one of your Windows user. To start this clone here: take tia out of .mcp.json', TOPIC_CLAUDE,
@@ -492,23 +488,23 @@ def server_step(claude, write=False, chosen=True):
 def registration(claude, user, local, write, chosen):
     """Claude Code's server tia of your Windows user and of this folder. User scope for the first clone. A second clone takes the name for its own folder: the first keeps its server, and no question stops the setup.
     With a stand-in server, `claude mcp list` started only the local definition in that folder and only the user one elsewhere; a real session has not been tried."""
-    local_runs = started(local, CLAUDE_READS).script if local else ''
+    local_runs = started(local).script if local else ''
     # an entry of this folder comes first in a session here: with one of something else, the user's of this clone does not start here
     before_yours = [Finding('warning', f'Claude Code: MCP server tia: in this folder it is registered for {local_runs or "another command"}, which a session here starts in place of '
                                        'the one of your Windows user. To start this clone here too: claude mcp remove --scope local tia, then run this again', TOPIC_CLAUDE,
                             shown=f'In this folder, though, {holder_of(local_runs)} is registered, and a session here starts that one. To start this clone '
                                   'here too, run this, then press Refresh:',
                             commands=['claude mcp remove --scope local tia'], details=[f'In this folder tia starts {local_runs or "another command"}.'])
-                    ] if local and not is_this_clone(local, CLAUDE_READS) and not (user and not is_this_clone(user, CLAUDE_READS)) else []
+                    ] if local and not is_this_clone(local) and not (user and not is_this_clone(user)) else []
     if not user:
         # with this clone's entry in this folder a session here starts it already; the user's is for other folders
         now, plan = (('Registered for this folder only, so a session here starts this clone.', 'for your Windows user too, for sessions in other folders')
-                     if local and is_this_clone(local, CLAUDE_READS) else ('Not registered.', 'for your Windows user'))
+                     if local and is_this_clone(local) else ('Not registered.', 'for your Windows user'))
         made = server_change(claude, 'user', plan, write, 'Claude Code: MCP server tia registered, user scope', now=now, chosen=chosen)
         return made if write else made + before_yours
-    if is_this_clone(user, CLAUDE_READS):
+    if is_this_clone(user):
         return [Finding('ok', 'Claude Code: MCP server tia', TOPIC_CLAUDE, shown='Registered for your Windows user: it starts the bridge of this clone.')] + before_yours
-    user_runs = started(user, CLAUDE_READS).script
+    user_runs = started(user).script
     other = user_runs or 'another command'
     elsewhere = f'in other folders tia stays {other}. To make this clone the one for all: claude mcp remove --scope user tia, then run this again'
     holder = holder_of(user_runs)
@@ -516,7 +512,7 @@ def registration(claude, user, local, write, chosen):
     if not local:
         return server_change(claude, 'local', f'for this folder only, as {holder} has it for your Windows user', write,
                              f'Claude Code: MCP server tia registered for this folder; {elsewhere}', starts, chosen=chosen)
-    if is_this_clone(local, CLAUDE_READS):
+    if is_this_clone(local):
         return [Finding('ok', f'Claude Code: MCP server tia, for this folder; {elsewhere}', TOPIC_CLAUDE, commands=['claude mcp remove --scope user tia'],
                         details=starts, shown=f'Registered for this folder; {holder} has it for your Windows user. To make this clone the one '
                                               'for all folders, run this, then press Refresh and Register:')]
@@ -563,10 +559,10 @@ def tracked_settings_step():
         return [Finding('missing', f'.claude/settings.json: {e}', TOPIC_TRACKED, shown='It cannot be read. This brings it back:',
                         commands=[RESTORE_TRACKED], details=[str(e)])]
     found = []
-    if not (settings.get('enabledPlugins') or {}).get(PLUGIN):
+    if not dict_or_empty(settings.get('enabledPlugins')).get(PLUGIN):
         found.append(Finding('missing', f'.claude/settings.json does not enable {PLUGIN}, so a Claude Code session here goes without it. To bring it back: {RESTORE_TRACKED}', TOPIC_TRACKED,
                              shown='It no longer turns the plugin on, so a session here goes without it. This brings it back:', commands=[RESTORE_TRACKED]))
-    if not str((settings.get('env') or {}).get('LANG', '')).upper().replace('-', '').endswith('UTF8'):
+    if not str(dict_or_empty(settings.get('env')).get('LANG', '')).upper().replace('-', '').endswith('UTF8'):
         found.append(Finding('missing', '.claude/settings.json sets no LANG of UTF-8 for a Claude Code session here, and without one the grep of Git Bash aborts '
                              f'on -i with fixed strings. To bring it back: {RESTORE_TRACKED}', TOPIC_TRACKED,
                              shown='It no longer sets UTF-8 for a session here, without which some searches in Git Bash fail. This brings it back:',
@@ -920,10 +916,10 @@ def codex_refusal(entry):
     for key, ms_key, *_ in CODEX_LIMITS:
         value = entry.get(key, 0)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 2 ** 64:     # NaN is not
-            return f'{key} = {json.dumps(entry[key])} is no number of seconds from 0'
+            return f'{key} = {value_text(entry[key])} is no number of seconds from 0'
         value = entry.get(ms_key, 0) if ms_key else 0
         if type(value) is not int or value < 0:
-            return f'{ms_key} = {json.dumps(entry[ms_key])} is no whole number of milliseconds from 0'
+            return f'{ms_key} = {value_text(entry[ms_key])} is no whole number of milliseconds from 0'
     return ''
 
 
@@ -942,13 +938,12 @@ def seconds_text(seconds):
 
 class JsonSettings(NamedTuple):
     """A client that keeps its servers in a JSON file of the user: its topic, the file, the name of its servers there, and
-    its command, which on the PATH tells setup the client is there, as the file's folder does, and how it reads an entry.
-    Both write "type": "stdio", which their docs list."""
+    its command, which on the PATH tells setup the client is there, as the file's folder does. Both write "type": "stdio",
+    which their docs list."""
     topic: str
     file: Callable[[], Path]
     key: str
     command: str
-    reads: Reader
 
     def found(self):
         return bool(shutil.which(self.command)) or self.file().parent.is_dir()
@@ -963,8 +958,8 @@ class JsonSettings(NamedTuple):
         return data, servers, strict
 
 
-JSON_CLIENTS = {'vscode': JsonSettings(TOPIC_VSCODE, vscode_file, 'servers', 'code', VSCODE_READS),
-                'cursor': JsonSettings(TOPIC_CURSOR, cursor_file, 'mcpServers', 'cursor', CURSOR_READS)}
+JSON_CLIENTS = {'vscode': JsonSettings(TOPIC_VSCODE, vscode_file, 'servers', 'code'),
+                'cursor': JsonSettings(TOPIC_CURSOR, cursor_file, 'mcpServers', 'cursor')}
 
 
 def codex_found():
@@ -1044,11 +1039,11 @@ def unreadable(topic, path, text, chosen):
     return [Finding('missing' if chosen else 'warning', f'{topic}: {text}', topic, shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[text])]
 
 
-def entry_findings(topic, entry, where, readd, reader):
-    """What a client's entry tia says, as the client reads it: this clone's bridge; something setup cannot tell, which
-    stays; or something else, which stays. readd: what to do to make it this clone's."""
-    start = started(entry, reader)
-    if start.script and same_file(start.script, BRIDGE_SCRIPT):
+def entry_findings(topic, entry, where, readd):
+    """What a client's entry tia says (started): this clone's bridge; something setup cannot tell, which stays; or
+    something else, which stays. readd: what to do to make it this clone's."""
+    start = started(entry)
+    if is_this_clone(entry):
         return [Finding('ok', f'{topic}: the MCP server tia, in {where}', topic, shown=f'It starts the bridge of this clone, as tia in {short(where)}.')]
     if start.unsure:
         return [Finding('warning', f'{topic}: setup cannot tell what the MCP server tia in {where} starts: {start.unsure}. It stays as it is', topic,
@@ -1070,7 +1065,7 @@ def json_client_step(name, chosen, write=False):
     except ValueError as e:
         return unreadable(topic, path, str(e), chosen) if chosen or client.found() else []
     if 'tia' in servers:
-        return entry_findings(topic, servers['tia'], path, f'To make it this clone\'s, take tia out of {key} in {short(path)}', client.reads)
+        return entry_findings(topic, servers['tia'], path, f'To make it this clone\'s, take tia out of {key} in {short(path)}')
     entry = {'tia': server_entry(with_type=True)}
     if not chosen:
         return [Finding('offer', f'{topic}: no MCP server tia. --client {name} adds it to {path}', topic)] if client.found() else []
@@ -1119,7 +1114,7 @@ def codex_step(chosen, write=False):
         refused = codex_refusal(entry)
         if refused:
             return unreadable(TOPIC_CODEX, path, f'Codex cannot load {path}: {refused}; fix the file, then run this again', chosen)
-        found = entry_findings(TOPIC_CODEX, entry, path, f'To make it this clone\'s, take [mcp_servers.tia] out of {short(path)}', CODEX_READS)
+        found = entry_findings(TOPIC_CODEX, entry, path, f'To make it this clone\'s, take [mcp_servers.tia] out of {short(path)}')
         if found[0].kind != 'ok':
             return found
         if entry.get('enabled') is False:
@@ -1145,7 +1140,7 @@ def codex_step(chosen, write=False):
                         details=[f'{path}, at the end:', *table.splitlines()])]
     after = text + ('\n' if text and not text.endswith('\n') else '') + ('\n' if text.strip() else '') + table
     try:
-        fits = is_this_clone(tomllib.loads(after)['mcp_servers']['tia'], CODEX_READS)
+        fits = is_this_clone(tomllib.loads(after)['mcp_servers']['tia'])
     except (ValueError, KeyError, TypeError):
         fits = False
     if not fits:
@@ -1162,48 +1157,74 @@ def codex_step(chosen, write=False):
     return [Finding('done', f'Codex: MCP server tia added to {path}, calls up to {CODEX_TOOL_SECONDS} s', TOPIC_CODEX)]
 
 
-def claude_has_this_clone():
-    """Claude Code starts this clone's bridge as tia, for the user or in this folder. A state it cannot read: no."""
-    try:
-        user, local, _ = claude_tia(read_json(claude_state_file()))
-    except ValueError:
-        return False
-    return any(is_this_clone(s, CLAUDE_READS) for s in (user, local))
+def claude_starts_this_clone():
+    """A Claude Code session started in this clone starts this clone's bridge as tia: the entry it starts (claude_here) is
+    this clone's, and not turned off here."""
+    here = claude_here()
+    return bool(here) and not here[1] and is_this_clone(here[0])
+
+
+def claude_turned_off():
+    """The entry tia a Claude Code session here starts is this clone's, and turned off in this folder."""
+    here = claude_here()
+    return bool(here) and here[1] and is_this_clone(here[0])
 
 
 NO_CLAUDE = 'claude is not on the PATH. Install Claude Code (https://code.claude.com/docs), then run this again in a new terminal'
 
 
+def claude_unsure():
+    """Claude Code's tia of your Windows user or of this folder is one setup cannot tell (started), which server_step leaves."""
+    try:
+        tia = claude_tia(read_json(claude_state_file()))
+    except ValueError:
+        return False
+    return any(started(entry).unsure for entry in (tia.user, tia.local))
+
+
 def claude_steps(claude, chosen):
-    """Claude Code's server tia and its allow rules on the projects folder: the rules once its server starts this clone,
-    or once chosen. Without claude on the PATH, a line only when chosen."""
+    """Claude Code's server tia and its allow rules on the projects folder: the rules once a session here starts this
+    clone's bridge, or once chosen, but not for a tia setup cannot tell. Without claude on the PATH, a line only when chosen."""
     if not claude:
         return [lambda: [Finding('missing', f'Claude Code: {NO_CLAUDE}', TOPIC_CLAUDE, shown='Not found. Install it from https://code.claude.com/docs, then open Setup again.')]] if chosen else []
-    return [lambda: server_step(claude, chosen=chosen), lambda: claude_rules_step() if chosen or claude_has_this_clone() else []]
+    return [lambda: server_step(claude, chosen=chosen), lambda: claude_rules_step() if claude_starts_this_clone() or chosen and not claude_unsure() else []]
 
 
 def json_starts_this_clone(name):
     try:
-        return is_this_clone(JSON_CLIENTS[name].servers()[1].get('tia'), JSON_CLIENTS[name].reads)
+        return is_this_clone(JSON_CLIENTS[name].servers()[1].get('tia'))
     except ValueError:
         return False
 
 
-def codex_starts_this_clone():
+def codex_tia():
+    """Codex's table tia, None for none, a file it cannot read or a table Codex refuses."""
     try:
         entry = codex_servers()[1].get('tia')
     except ValueError:
-        return False
-    return not codex_refusal(entry) and entry.get('enabled') is not False and is_this_clone(entry, CODEX_READS)
+        return None
+    return None if entry is None or codex_refusal(entry) else entry
+
+
+def codex_starts_this_clone():
+    entry = codex_tia()
+    return entry is not None and entry.get('enabled') is not False and is_this_clone(entry)
+
+
+def codex_turned_off():
+    entry = codex_tia()
+    return entry is not None and entry.get('enabled') is False and is_this_clone(entry)
 
 
 class Client(NamedTuple):
     """An AI client setup adds the server tia to: its topic; whether it is on this PC; its steps, given the claude command
-    and whether it is chosen (steps() says when); and whether its tia starts this clone's bridge now, as its settings say."""
+    and whether it is chosen (steps() says when); whether its tia starts this clone's bridge now, as its settings say; and
+    whether its tia is this clone's and turned off, which starts no bridge."""
     topic: str
     found: Callable[[], bool]
     steps: Callable[[str, bool], list]
     starts_this_clone: Callable[[], bool]
+    turned_off: Callable[[], bool] = lambda: False
 
 
 # The clients, by the word --client takes, in setup's order.
@@ -1212,14 +1233,19 @@ CLIENTS = {
                      lambda: json_starts_this_clone('vscode')),
     'cursor': Client(TOPIC_CURSOR, JSON_CLIENTS['cursor'].found, lambda claude, chosen: [lambda: json_client_step('cursor', chosen)],
                      lambda: json_starts_this_clone('cursor')),
-    'claude-code': Client(TOPIC_CLAUDE, lambda: bool(shutil.which('claude')), claude_steps, claude_has_this_clone),
-    'codex': Client(TOPIC_CODEX, codex_found, lambda claude, chosen: [lambda: codex_step(chosen)], codex_starts_this_clone),
+    'claude-code': Client(TOPIC_CLAUDE, lambda: bool(shutil.which('claude')), claude_steps, claude_starts_this_clone, claude_turned_off),
+    'codex': Client(TOPIC_CODEX, codex_found, lambda claude, chosen: [lambda: codex_step(chosen)], codex_starts_this_clone, codex_turned_off),
 }
 
 
 def registered():
     """The clients, by topic, whose server tia starts this clone's bridge now."""
     return [c.topic for c in CLIENTS.values() if c.starts_this_clone()]
+
+
+def turned_off():
+    """The clients, by topic, whose server tia is this clone's and turned off."""
+    return [c.topic for c in CLIENTS.values() if c.turned_off()]
 
 
 def clients_found():
@@ -1278,13 +1304,18 @@ def none_yet_step(found):
             f'and its name: {", ".join(list(CLIENTS)[:-1])} or {list(CLIENTS)[-1]}.' + (f' Found on this PC: {words(found)}.' if found else ''))
 
 
-def last_steps(registered, found, dev=False):
+def turn_on_step(off):
+    return f"Turn on tia in {words(off)}, as its line above says: it starts the bridge of this clone once it is on."
+
+
+def last_steps(registered, found, dev=False, off=()):
     """What a person does once, after what the steps named for a person. registered: the clients, by topic, whose server tia
-    starts this clone's bridge now; found: the clients found."""
+    starts this clone's bridge now; found: the clients found; off: those whose tia is this clone's and turned off."""
     others = [t for t in registered if t != TOPIC_CLAUDE]
     todo = [claude_session_step(dev)] if TOPIC_CLAUDE in registered else []
     todo += [restart_step(others)] if others else []
-    todo += [] if registered else [none_yet_step(found)]
+    todo += [turn_on_step(off)] if off else []
+    todo += [] if registered or off else [none_yet_step(found)]
     return todo + [other_client_step(), FIRST_CONNECT]
 
 
@@ -1332,7 +1363,7 @@ def main(argv=None):
         for finding in step():
             report.show(finding)
     print('\nA person does these, once:')
-    for step in report.person_steps + last_steps(registered(), clients_found(), args.dev):
+    for step in report.person_steps + last_steps(registered(), clients_found(), args.dev, turned_off()):
         print(f'- {step}')
     if report.question:
         print(f'\nQuestion: {report.question}')

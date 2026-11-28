@@ -9,7 +9,7 @@ from unittest import mock
 
 from TiaChangeReports.tests import registry_guard
 from TiaChangeReports.viewer import register
-from tools.setup.tests.test_setup import SetupCase
+from tools.setup.tests.test_setup import SCRIPT_ARGS, SetupCase
 from tools.setup.window import model, viewer
 
 NEW, OLD = r'C:\Work\Repos', r'C:\Work\Old'
@@ -99,9 +99,9 @@ class Server(Rows):
         script = {'this': str(self.clone / 'TiaBridge' / 'TiaBridge.ps1'), 'clone': OTHER_CLONE, 'command': COMMAND}
         state = {}
         if user != 'none':
-            state['mcpServers'] = {'tia': {'type': 'stdio', 'command': 'x', 'args': ['-File', script[user]]}}
+            state['mcpServers'] = {'tia': {'type': 'stdio', 'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, script[user]]}}
         if local != 'none':
-            state['projects'] = {self.clone.as_posix(): {'mcpServers': {'tia': {'type': 'stdio', 'command': 'x', 'args': ['-File', script[local]]}}}}
+            state['projects'] = {self.clone.as_posix(): {'mcpServers': {'tia': {'type': 'stdio', 'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, script[local]]}}}}
         (self.config / '.claude.json').write_text(json.dumps(state))
         return model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={'Claude Code': setup.server_step('claude')}),
                                'Claude Code')
