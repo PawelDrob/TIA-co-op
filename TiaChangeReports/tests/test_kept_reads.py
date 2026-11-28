@@ -44,13 +44,13 @@ class KeptCommits(unittest.TestCase):
 
     def asked(self, rev, repo=None, keep=True):
         """The git commands a snapshot of rev runs, listing and grepping it, under the repo's state as it is now
-        (keep False: none), and the paths it found (self.found)."""
+        (keep False: none), the exports it found (self.found) and every file it lists (self.listed)."""
         repo = repo or self.repo
         state = source.repo_state(repo) if keep else None
         with mock.patch.object(source, '_run_git', wraps=source._run_git) as git:
             snap = source.GitSnapshot(repo, rev, kept=state)
             found = snap.paths()
-            snap.found()
+            self.listed = snap.found()
         self.found = found
         return [list(c.args[1:]) for c in git.call_args_list]
 
@@ -119,7 +119,7 @@ class KeptCommits(unittest.TestCase):
         git(self.repo, 'replace', '-d', blob)
         git(self.repo, 'replace', new, old)
         self.asked(new)
-        self.assertNotIn('plc/blocks/X.xml', self.found)
+        self.assertNotIn('plc/blocks/X.xml', self.listed)
 
     def test_two_repos_in_one_process_read_their_own(self):
         """A clone with a replacement of its own: the same ids, other bytes."""
