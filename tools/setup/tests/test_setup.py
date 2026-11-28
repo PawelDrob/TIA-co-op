@@ -628,7 +628,7 @@ class Codex(SetupCase):
                     code, out = self.answered(*named)
 
                     self.assertEqual(code, code_wanted, out)
-                    self.assertIn(f'{kind:9}Codex: Codex cannot load {self.codex()}: {why}. Fix it, or take [mcp_servers.tia] out of', out)
+                    self.assertIn(f'{kind:9}Codex: Codex cannot load {self.codex()}: {why}. Fix it, then run this again; or take [mcp_servers.tia] out of', out)
                     self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
 
     def test_a_table_turned_off_says_so_and_starts_no_bridge(self):
@@ -695,7 +695,7 @@ class WhatAnEntryStarts(SetupCase):
         topic = self.TOPICS[client]
         self.assertEqual(len(lines), 2, lines)
         self.assertTrue(lines[0].startswith(f"warning  {topic}: MCP server tia stays as it is. For setup to tell it is this clone's, put it in the form setup writes, "
-                                            f'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File {subprocess.list2cmdline([self.script()])}, or '), lines)
+                                            f'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File {subprocess.list2cmdline([self.script()])}, then run this again; or '), lines)
         self.assertRegex(lines[1], rf'^         {topic}: in .+, tia runs ')
         self.assertIn(f'- For {self.TOPICS[client]}, do what its line above says.', steps)
         self.assertNotIn('starts the bridge yet', steps)
@@ -878,10 +878,14 @@ class FollowedWordForWord(SetupCase):
         return Path(str(self.home) + said[1:]) if said.startswith('~') else Path(said)
 
     def step(self, line):
-        """The step a line of setup gives: (doing it as its words say, the options its words say to run setup again with).
-        None for a line with no step this knows, which leads nowhere. Nothing is done yet."""
-        again = re.search(r'then run this again(?: with (--client \S+))?', line)
-        flags = tuple(again.group(1).split()) if again and again.group(1) else ()
+        """The step a line of setup gives: (doing it as its words say, the options its words say to run setup again with:
+        of the alternative done, where a line gives two). None for a line with no step this knows, which leads nowhere.
+        Nothing is done yet."""
+        def again(m):
+            """The options of the "then run this again" right after the step's words."""
+            named = re.match(r', then run this again(?: with (--client \S+|--dev))?', line[m.end():])
+            return tuple(named.group(1).split()) if named and named.group(1) else ()
+        flags = ()      # of a step with no "run this again" of its own
 
         def edit(path, change):
             path.write_text(change(path.read_text(encoding='utf-8')), encoding='utf-8')
@@ -899,12 +903,16 @@ class FollowedWordForWord(SetupCase):
             state['projects'][Path(folder).as_posix()]['disabledMcpServers'].remove('tia')
             self.claude_state(state)
 
-        if m := re.search(r'in a terminal, (.+?)(?:, then run this again|$)', line):
-            return lambda: self.in_a_terminal(m.group(1).split(', then ')), flags
-        if m := re.search(r'take tia out of (\w+) in (.+?), then run this again', line):
-            return lambda: edit(self.path_said(m.group(2)), without_tia(m.group(1))), flags
-        if m := re.search(r'take \[mcp_servers\.tia\] out of (.+?), then run this again', line):
-            return lambda: edit(self.path_said(m.group(1)), lambda text: re.sub(r'(?ms)^\[mcp_servers\.tia\]\n.*?(?=^\[|\Z)|^tia = [^\n]*\n', '', text)), flags
+        if m := re.search(r'in a terminal, (.+?)(?=, then run this again|$)', line):
+            return lambda: self.in_a_terminal(m.group(1).split(', then ')), again(m)
+        if m := re.search(r'take tia out of (\w+) in (.+?)(?=, then run this again)', line):
+            return lambda: edit(self.path_said(m.group(2)), without_tia(m.group(1))), again(m)
+        if m := re.search(r'take \[mcp_servers\.tia\] out of (.+?)(?=, then run this again)', line):
+            return lambda: edit(self.path_said(m.group(1)), lambda text: re.sub(r'(?ms)^\[mcp_servers\.tia\]\n.*?(?=^\[|\Z)|^tia = [^\n]*\n', '', text)), again(m)
+        if m := re.search(r'remove statusLine from (.+?)(?=, then run this again)', line):
+            return lambda: edit(Path(m.group(1)), lambda text: json.dumps({k: v for k, v in json.loads(text).items() if k != 'statusLine'})), again(m)
+        if m := re.search(r'Install Claude Code \(\S+\) for it(?=, then run this again)', line):
+            return self.put_claude_on_the_path, again(m)
         if m := re.search(r'(--client \S+) adds it', line):
             return lambda: None, tuple(m.group(1).split())
         if m := re.search(r'to turn it on in this folder: /mcp in a session started in (.+)$', line):
@@ -1042,8 +1050,10 @@ class FollowedWordForWord(SetupCase):
     def follow(self, client, flags, rounds=3):
         """Runs setup with flags, does every step it gives of the client, in its lines and in the person's list, and runs it
         again as they say, until a session here starts this clone's bridge, setup says so and gives no step that is needed:
-        at most rounds runs; there, what each step's words name is there (end). The lines it followed."""
-        seen, ends = [], []
+        at most rounds runs; there, what each step's words name is there (end). Both ways: where the steps of a run name an
+        option, the run without it does not say ok; where they name none, the plain run after them ends in ok. The lines it
+        followed."""
+        seen, ends, plain = [], [], False      # plain: the steps done named no option
         for _ in range(rounds):
             out = self.setup_here(*flags)
             self.assert_the_rules_of_one_output(out, client)
@@ -1052,6 +1062,7 @@ class FollowedWordForWord(SetupCase):
             if self.starts_here(client) and self.claims_ok(out, client) and not needed:
                 self.assert_ends(ends)
                 return out, seen
+            self.assertFalse(plain, f'steps that name no option, and the plain run after them does not end in ok: {seen}\n{out}')
             steps = out[out.index('A person does these'):]
             ways = set()
             for line in todo:
@@ -1065,6 +1076,9 @@ class FollowedWordForWord(SetupCase):
             self.assertLessEqual(len(ways), 1, f'two ways in one output: {ways}\n{out}')
             self.assertTrue(todo or ways, f'not ok, and no step:\n{out}')
             flags = next(iter(ways), ())
+            if flags:
+                self.assertFalse(self.starts_here(client) and self.claims_ok(self.setup_here(), client), f'{flags} named, and the run without it says ok: {todo}')
+            plain = not flags
             seen += todo
         self.fail(f'no ok after {rounds} runs: {seen}')
 
@@ -1155,7 +1169,10 @@ class FollowedWordForWord(SetupCase):
                         given = self.do(line)
                         if given is None:
                             continue
-                        self.follow(client, given, rounds=2)
+                        if given and end:      # an option named: the run without it does not reach what the words name
+                            self.setup_here()
+                            self.assertFalse(end(), f'{given} named, and the run without it reaches it: {line}')
+                        self.follow(client, given, rounds=2 if given else 1)
                         self.assert_ends([(line, end)])
                         if self.others(client) < before:
                             self.assertIn('in place of the tia of your Windows user', line)
@@ -1200,6 +1217,21 @@ class FollowedWordForWord(SetupCase):
             out = self.setup_here('--dev')
             self.assertNotIn('missing  .claude', out)
             self.assertIn('ok       commit hook', out)
+        theirs = '"D:/Other clone/.venv/Scripts/python.exe" -X utf8 "D:/Other clone/TiaAgentStatus" statusline'
+        for what, put, start, done in (
+                ('the status line of another clone', lambda: self.user_settings.write_text(json.dumps({'statusLine': {'type': 'command', 'command': theirs}})),
+                 'ok       status line: the TIA row of', lambda: self.clone.as_posix() in self.user().get('statusLine', {}).get('command', '')),
+                ('no claude', lambda: ((self.fakes / 'claude.cmd').unlink(), (self.config / 'claude-calls.log').unlink(missing_ok=True), (self.config / 'fake-plugins.json').unlink(missing_ok=True)), 'warning  plugin ',
+                 lambda: any(call[:2] == ['plugin', 'install'] for call in self.calls()))):
+            with self.subTest('--dev', step=what):      # both ways: the step names --dev, the plain run after it does not do it, a run with it does
+                self.clean()
+                put()
+                line = next(line for line in self.setup_here('--dev').splitlines() if line.startswith(start))
+                self.assertEqual(self.do(line), ('--dev',), line)
+                self.setup_here()
+                self.assertFalse(done(), f'--dev named, and the run without it does it: {line}')
+                self.setup_here('--dev')
+                self.assertTrue(done(), f'followed, and not done: {line}')
 
     def test_a_tia_of_this_clones_mcp_json_is_named_as_setup_reads_it(self):
         """A fact line of what it is, with yours this clone's and with none of yours, then followed word for word: at ok,
@@ -1265,11 +1297,50 @@ class FollowedWordForWord(SetupCase):
                     if not shown:
                         break
                     self.in_a_terminal(shown[0].commands)
+                    refreshed = setup.server_step(claude)      # the row has Register after Refresh where the words name it, and only there
+                    self.assertEqual(any(f.kind == 'change' for f in refreshed), shown[0].shown.endswith('then press Refresh and Register:'), shown[0].shown)
                 for finding in setup.server_step(claude):
                     if finding.kind == 'change':      # Register, as the window's button does
                         finding.make()
                 self.assertEqual([f.kind for f in setup.server_step(claude) if f.kind != 'note'], ['ok'])
                 self.assertTrue(setup.claude_starts_this_clone())
+                for finding in setup.server_step(claude):
+                    if finding.kind == 'ok' and finding.commands:      # a choice: its words name no button, and none is needed after Refresh
+                        self.assertTrue(finding.shown.endswith('then press Refresh:'), finding.shown)
+                        self.in_a_terminal(finding.commands)
+                        self.assertEqual([f.kind for f in setup.server_step(claude) if f.kind != 'note'], ['ok'])
+
+    def test_the_window_names_the_button_a_row_has_after_refresh(self):
+        """VS Code's, Cursor's and Codex's entry that is not this clone's, each alternative of the window's words done as
+        they say, then Refresh: the row has Add where the words name it, and is ok where they name none."""
+        patch = mock.patch.dict(os.environ, {**self.env(), 'SystemRoot': str(self.system_root)}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        spec = importlib.util.spec_from_file_location('first_setup_buttons', self.clone / 'tools' / 'setup' / 'setup.py')
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+        row = {'vscode': lambda: setup.json_client_step('vscode', True), 'cursor': lambda: setup.json_client_step('cursor', True), 'codex': lambda: setup.codex_step(True)}
+        for client, state in itertools.product(row, ('clone', 'command', 'unsure', 'none')):
+            state = {'none': 'no command' if client == 'codex' else '{}'}.get(state, state)
+            self.put_cell(client, state, None)
+            alternatives = row[client]()[0].shown.split('; or ')
+            self.assertEqual(len(alternatives), 1 if state == 'command' else 2, alternatives)     # another clone's names TiaBridge.ps1: cannot tell
+            for words in alternatives:
+                with self.subTest(client=client, state=state, words=words):
+                    self.put_cell(client, state, None)
+                    if 'put it in the form below' in words:
+                        self.put(client, {**self.form(), **(self.LIMITS if client == 'codex' else {})})
+                    elif client == 'codex':
+                        self.assertIn('take [mcp_servers.tia] out of', words)
+                        self.codex().write_text('', encoding='utf-8')
+                    else:
+                        self.assertRegex(words, r'take tia out of \w+ in ')
+                        path = self.vscode() if client == 'vscode' else self.cursor()
+                        path.write_text(json.dumps({'servers' if client == 'vscode' else 'mcpServers': {}}), encoding='utf-8')
+                    refreshed = row[client]()
+                    adds = words.endswith('then press Refresh and Add.')
+                    self.assertTrue(adds or words.endswith('then press Refresh'), words)
+                    self.assertEqual([f.kind for f in refreshed if f.kind != 'note'], ['change'] if adds else ['ok'], words)
 
 
 class EveryType(SetupCase):
@@ -1959,7 +2030,7 @@ class StatusLine(SetupCase):
         self.assertEqual(self.user()['statusLine'], theirs)
         line = next(line for line in out.splitlines() if 'status line' in line)
         self.assertIn(r'D:\Other clone', line)
-        self.assertIn('then run this again', line)
+        self.assertIn('then run this again with --dev', line)
 
     def test_a_status_line_of_the_users_own_stays_and_one_line_says_how_to_add_the_row(self):
         own = {'type': 'command', 'command': '~/bin/my-line.sh', 'padding': 0}

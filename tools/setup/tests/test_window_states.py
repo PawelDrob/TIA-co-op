@@ -112,8 +112,8 @@ class Server(Rows):
         said = {'this': "this clone's bridge.", 'clone': "a server setup cannot tell is this clone's.", 'command': "a server that is not this clone's."}
         facts = ([(f'For your Windows user, tia is {said[user]}', [])] if user != 'none' else []) + ([(f'In this folder, tia is {said[local]}', [])] if local != 'none' else [])
         if local in ('clone', 'command'):       # this folder's comes before your Windows user's
-            too = ' too' if user == 'this' else ''
-            return 'missing', [(f"This folder's MCP server tia stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:", REMOVE_LOCAL), *facts]
+            too, refresh = (' too', 'then press Refresh') if user == 'this' else ('', 'then press Refresh and Register')
+            return 'missing', [(f"This folder's MCP server tia stays as it is. To start this clone here{too}, run these in a terminal, {refresh}:", REMOVE_LOCAL), *facts]
         if user == 'none' and local == 'this':
             return 'ok', [("Set up for this clone. To have this clone's for your Windows user too, for sessions in other folders, run this in a terminal, then press Refresh:",
                            ['claude mcp add --scope user tia']), *facts]
@@ -215,7 +215,7 @@ class NoServer(Rows):
                 path.write_text(text, encoding='utf-8')
                 row = model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={topic: step()}), topic)
                 verdict, said = row.text.split('\n')
-                self.assertTrue(verdict.startswith('MCP server tia stays as it is. To have setup read it, put it in the form below, or take '), verdict)
+                self.assertTrue(verdict.startswith('MCP server tia stays as it is. To have setup read it, put it in the form below, then press Refresh; or take '), verdict)
                 where = setup.short(path)
                 self.assert_row(row, f'In {where}, tia is {written}, which setup cannot read as a server.', f'In {where}, tia is {written}.')
                 path.unlink()

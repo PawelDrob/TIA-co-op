@@ -2,6 +2,7 @@
 with a stand-in server; no real dashboard starts, and nothing opens a window."""
 import _winapi
 import os
+import re
 import shutil
 import signal
 import socket
@@ -13,7 +14,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from tools.setup.window import dashboards as dash
+from tools.setup.window import dashboards as dash, model
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -55,6 +56,19 @@ class Probe(unittest.TestCase):
         self.assertEqual(status.state, 'other')
         self.assertIn(f'Port {self.port} is taken by ', status.text)
         self.assertRegex(status.text, r'by python(w)?\.exe \(process \d+\)')     # the venv's python.exe is a launcher: its child listens
+
+    def test_once_that_program_is_closed_refresh_gives_the_row_its_start(self):
+        """Its words: close that program, then press Refresh and Start. Closed by the Windows process number they name."""
+        self.serve('')
+        status = dash.probe(self.board)
+        self.assertTrue(status.text.endswith('Close that program, then press Refresh and Start.'), status.text)
+        os.kill(int(re.search(r'\(process (\d+)\)', status.text)[1]), signal.SIGTERM)
+        for _ in range(100):
+            if not dash.listening(self.port):
+                break
+            time.sleep(0.1)
+        row = model.dashboard_row(self.board, dash.probe(self.board), str(REPO))
+        self.assertEqual([a.label for a in row.actions], ['Start'], row)
 
     def test_the_other_dashboard_on_the_port_is_not_this_one(self):
         self.serve('tia-dashboard')

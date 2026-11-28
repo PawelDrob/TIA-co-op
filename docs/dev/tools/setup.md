@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T23:38:46-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T00:09:33-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -36,7 +36,7 @@ step changes nothing until `make()` is called.
 
 `steps()` gives the steps in setup's order: git, the projects folder, TIA, the Openness group, then one step per AI client
 (`CLIENTS`: VS Code, Cursor, Claude Code, Codex), then with `--dev` the steps of working on this repo (the commit hook, the
-plugin, `.claude\settings.json`, the status line). The window shows no `--dev` step.
+plugin, `.claude\settings.json`, the status line). The window shows no `--dev` step, and they carry no words for it.
 
 A client step gets `chosen`. The command passes the clients `--client` names; the window passes each client found
 (`found` of its entry in `CLIENTS`), whose change then waits for its button. A client not chosen but found gets an
@@ -113,8 +113,11 @@ this clone's stays as it is.
 - **A step for a person works from where a person stands:** in the window, or in a terminal opened anywhere, on any
   drive. Claude Code's `claude mcp remove --scope local tia` acts on the folder it runs in, so its step starts with
   `pushd "<clone>"`, which changes the drive in cmd, Windows PowerShell and Git Bash alike; cmd's `cd` does not. git's
-  steps take `git -C "<clone>"`; where setup must add something after a step, its "run this again" names the `--client`;
-  where the step's commands add it, "run this again" names none.
+  steps take `git -C "<clone>"`; where a step says what it is for and setup must add that after it, its "run this
+  again" names the option that adds it, `--client` or `--dev`; where nothing is left to add once the step is done, it
+  names none. A step that only says to fix a file or install a program names none: the run after reads what is there
+  and gives its own step. Of a step with two ways, each way has its own. In the window, a button a step names is on the
+  row after Refresh.
 - **Four rules over every state** hold this, whatever the words are: `FollowedWordForWord` in
   `tools\setup\tests\test_setup.py` runs setup on each state of each client's `tia`, an empty one of each JSON type among
   them (for Claude Code, each of the user's against each of this folder's, this folder's turned off too, and some of
@@ -124,7 +127,8 @@ this clone's stays as it is.
   exception, which the test leaves out of rule 1.
   2. There, no line gives a step that is needed, and a choice followed takes out an entry of another only where its
   words say so. 3. Elsewhere, every step given, in the lines and in the list, done as written, ends in `ok` within three
-  runs, with one way in each output. In 2 and 3, what a step's words name is there afterwards (`end`): your Windows
+  runs, with one way in each output. In 2 and 3, a step that names an option is not done by the run without it, and
+  after one that names none the plain run ends in `ok`; what a step's words name is there afterwards (`end`): your Windows
   user's `tia` this clone's, this folder's this clone's with yours as it was, or Codex's setting at its value. 4. The
   list says to name a client only where no line of a client warns.
   Over every output it runs, no line but a verdict says what starts or what comes in place of what: no fact line, no
@@ -134,7 +138,10 @@ this clone's stays as it is.
   `test_a_json_clients_tia_that_is_no_server_is_said_so_and_followed_word_for_word` for VS Code and Cursor, and
   `test_the_rest_ends_in_ok_when_followed_word_for_word` for another spelling of this folder. The window's words for
   each are held by `NoServer` in `tools\setup\tests\test_window_states.py`, and `said_of` over each type of value by
-  `EveryType`.
+  `EveryType`. The `--dev` steps that name `--dev` are followed both ways in
+  `test_the_rest_ends_in_ok_when_followed_word_for_word`; the window's buttons after Refresh by
+  `test_the_window_gives_each_command_a_person_runs_with_the_folder_it_needs` for Claude Code and
+  `test_the_window_names_the_button_a_row_has_after_refresh` for VS Code, Cursor and Codex.
 
 The tests give every client's folder to a temp home (`USERPROFILE`, `APPDATA`, `CLAUDE_CONFIG_DIR`; `CODEX_HOME` goes), and
 `NothingOfThisPc` in `tools\setup\tests\test_setup.py` holds that this PC's own files of each client are as they were

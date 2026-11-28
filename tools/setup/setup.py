@@ -300,13 +300,12 @@ def hook_step(write=False):
     code, value = run('git', 'config', '--local', '--get', 'core.hooksPath')
     value = value.strip()
     if value == HOOKS:
-        return [Finding('ok', f'commit hook: core.hooksPath is {HOOKS}', TOPIC_HOOK, shown=f'On: a commit runs the checks in {HOOKS}.')]
+        return [Finding('ok', f'commit hook: core.hooksPath is {HOOKS}', TOPIC_HOOK)]
     if code == 0:
-        return [Finding('missing', f'commit hook: core.hooksPath is {value}, so the checks in {HOOKS} do not run on a commit; left as it is. They run after: {HOOK_COMMAND}', TOPIC_HOOK,
-                        shown=f'Off: git runs the hooks in {value}, which stays as it is. This turns the checks on:', commands=[HOOK_COMMAND])]
+        return [Finding('missing', f'commit hook: core.hooksPath is {value}, so the checks in {HOOKS} do not run on a commit; left as it is. They run after: {HOOK_COMMAND}', TOPIC_HOOK)]
     if not write:
         return [Finding('change', f'commit hook: sets core.hooksPath to {HOOKS} in the git settings of {CLONE} ({HOOK_COMMAND}), so a commit runs the checks in {HOOKS}',
-                        TOPIC_HOOK, lambda: hook_step(write=True), shown='Not on. Turn on runs, in this clone:', commands=[HOOK_COMMAND])]
+                        TOPIC_HOOK, lambda: hook_step(write=True))]
     code, output = run('git', 'config', '--local', 'core.hooksPath', HOOKS)
     if code:
         return [Finding('missing', f'commit hook: without core.hooksPath a commit skips the checks, and setting it failed:{output_lines(output)}', TOPIC_HOOK)]
@@ -542,10 +541,11 @@ def registration(claude, user, local, write, chosen, project=None):
     user's stays, and no question stops the setup. With a stand-in server, `claude mcp list` started only the local definition in that folder and only the user
     one elsewhere; a real session has not been tried."""
     if there(local) and not is_this_clone(local):
-        too = ' too' if is_this_clone(user) else ''
+        too = ' too' if is_this_clone(user) else ''     # with too, yours is this clone's: once this folder's is out, nothing is left to add
+        again, refresh = ('then run this again', 'then press Refresh') if too else (AGAIN_CLAUDE, 'then press Refresh and Register')
         return [Finding('missing' if chosen else 'warning', f"Claude Code: MCP server tia of this folder stays as it is. To start this clone here{too}: "
-                        f'{in_a_terminal(PUSHD_CLONE, REMOVE_LOCAL)}, {AGAIN_CLAUDE}', TOPIC_CLAUDE,
-                        shown=f"This folder's MCP server tia stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:",
+                        f'{in_a_terminal(PUSHD_CLONE, REMOVE_LOCAL)}, {again}', TOPIC_CLAUDE,
+                        shown=f"This folder's MCP server tia stays as it is. To start this clone here{too}, run these in a terminal, {refresh}:",
                         commands=[PUSHD_CLONE, REMOVE_LOCAL])]
     add = subprocess.list2cmdline(['claude', 'mcp', 'add', '--scope', 'user', 'tia', '--', *BRIDGE_COMMAND])
     if not there(user) and there(local):
@@ -584,10 +584,10 @@ def plugin_step(claude, write=False):
     """Looking asks claude plugin list; the change does not ask again, and installing an installed plugin is no harm."""
     if not write:
         if plugin_installed(claude):
-            return [Finding('ok', f'plugin {PLUGIN}', TOPIC_PLUGIN, shown=f'Installed for your Windows user: {PLUGIN}.')]
+            return [Finding('ok', f'plugin {PLUGIN}', TOPIC_PLUGIN)]
         commands = [subprocess.list2cmdline(['claude', *command]) for _, command in PLUGIN_COMMANDS]
         return [Finding('change', f'plugin {PLUGIN}: installs it for your Windows user: {" and ".join(commands)}', TOPIC_PLUGIN,
-                        lambda: plugin_step(claude, write=True), shown='Not installed. Install adds it for your Windows user, with:', commands=commands)]
+                        lambda: plugin_step(claude, write=True))]
     for what, command in PLUGIN_COMMANDS:
         code, output = run(claude, *command)
         if code:
@@ -600,17 +600,13 @@ def tracked_settings_step():
     try:
         settings = read_json(TRACKED_SETTINGS)
     except ValueError as e:
-        return [Finding('missing', f'.claude/settings.json: {e}', TOPIC_TRACKED, shown='It cannot be read. This brings it back:',
-                        commands=[RESTORE_TRACKED], details=[str(e)])]
+        return [Finding('missing', f'.claude/settings.json: {e}', TOPIC_TRACKED)]
     found = []
     if not dict_or_empty(settings.get('enabledPlugins')).get(PLUGIN):
-        found.append(Finding('missing', f'.claude/settings.json does not enable {PLUGIN}, so a Claude Code session here goes without it. To bring it back: {RESTORE_TRACKED}', TOPIC_TRACKED,
-                             shown='It no longer turns the plugin on, so a session here goes without it. This brings it back:', commands=[RESTORE_TRACKED]))
+        found.append(Finding('missing', f'.claude/settings.json does not enable {PLUGIN}, so a Claude Code session here goes without it. To bring it back: {RESTORE_TRACKED}', TOPIC_TRACKED))
     if not str(dict_or_empty(settings.get('env')).get('LANG', '')).upper().replace('-', '').endswith('UTF8'):
         found.append(Finding('missing', '.claude/settings.json sets no LANG of UTF-8 for a Claude Code session here, and without one the grep of Git Bash aborts '
-                             f'on -i with fixed strings. To bring it back: {RESTORE_TRACKED}', TOPIC_TRACKED,
-                             shown='It no longer sets UTF-8 for a session here, without which some searches in Git Bash fail. This brings it back:',
-                             commands=[RESTORE_TRACKED]))
+                             f'on -i with fixed strings. To bring it back: {RESTORE_TRACKED}', TOPIC_TRACKED))
     return found
 
 
@@ -707,23 +703,18 @@ def status_line_step(write=False):
     try:
         user = read_json(user_file)
     except ValueError as e:
-        return [Finding('missing', f'status line: {e}', TOPIC_STATUS, shown=f'{short(user_file)} cannot be read: fix it, then press Refresh.', details=[str(e)])]
+        return [Finding('missing', f'status line: {e}', TOPIC_STATUS)]
     clone = clone_of(user.get('statusLine'))
     if clone and same_path(clone, CLONE):
-        return [Finding('ok', f'status line: the TIA row, in {user_file}', TOPIC_STATUS, shown=f'The TIA row of this clone, in {short(user_file)}.')]
+        return [Finding('ok', f'status line: the TIA row, in {user_file}', TOPIC_STATUS)]
     if clone:
-        return [Finding('ok', f"status line: the TIA row of {clone}, left as it is. To make it this clone's: remove statusLine from {user_file}, then run this again", TOPIC_STATUS,
-                        shown=f"The TIA row of another clone, which stays. To make it this clone's, take statusLine out of {short(user_file)}, then press Refresh and Add.",
-                        details=[f'The other clone: {clone}'])]
+        return [Finding('ok', f"status line: the TIA row of {clone}, left as it is. To make it this clone's: remove statusLine from {user_file}, then run this again with --dev", TOPIC_STATUS)]
     if 'statusLine' in user:
         return [Finding('ok', f'status line: your own, left as it is. For the TIA row in it too, it can run {status_command(CLONE)}, '
-                        f'which prints the row or nothing: "Status line" in {CLONE / "TiaAgentStatus" / "README.md"}', TOPIC_STATUS,
-                        shown='Your own, which stays. To show the TIA row in it too, it can run this, which prints the row or nothing:',
-                        commands=[status_command(CLONE)])]
+                        f'which prints the row or nothing: "Status line" in {CLONE / "TiaAgentStatus" / "README.md"}', TOPIC_STATUS)]
     if not write:
         return [Finding('change', f'status line: adds the TIA row to Claude Code, as statusLine in {user_file}: {status_command(CLONE)}', TOPIC_STATUS,
-                        lambda: status_line_step(write=True), shown=f'Not added. Add writes statusLine in {short(user_file)}, to run:',
-                        commands=[status_command(CLONE)])]
+                        lambda: status_line_step(write=True))]
     user['statusLine'] = {'type': 'command', 'command': status_command(CLONE), 'refreshInterval': 5}
     try:
         write_json(user_file, user, ascii_only=False)
@@ -1094,8 +1085,8 @@ def entry_findings(topic, entry, where, take_out, name, off=False):
         verdict = Finding('ok', f'{topic}: MCP server tia', topic, shown=SET_UP)
     elif said.kind in ('none', 'unsure'):
         so = 'To have setup read it' if said.kind == 'none' else "For setup to tell it is this clone's"
-        verdict = Finding('warning', f'{topic}: MCP server tia stays as it is. {so}, put it in the form setup writes, {THIS_CLONES}, or {take_out}, {again}', topic,
-                          shown=f'MCP server tia stays as it is. {so}, put it in the form below, or {take_out}, then press Refresh and Add.', commands=[THIS_CLONES])
+        verdict = Finding('warning', f'{topic}: MCP server tia stays as it is. {so}, put it in the form setup writes, {THIS_CLONES}, then run this again; or {take_out}, {again}', topic,
+                          shown=f'MCP server tia stays as it is. {so}, put it in the form below, then press Refresh; or {take_out}, then press Refresh and Add.', commands=[THIS_CLONES])
     else:
         verdict = Finding('warning', f"{topic}: MCP server tia stays as it is. To make it this clone's, {take_out}, {again}", topic,
                           shown=f"MCP server tia stays as it is. To make it this clone's, {take_out}, then press Refresh and Add.")
@@ -1161,8 +1152,8 @@ def codex_step(chosen, write=False):
         entry = servers['tia']
         refused = codex_refusal(entry)
         if refused:
-            return unreadable(TOPIC_CODEX, path, f'Codex cannot load {path}: {refused}. Fix it, or take [mcp_servers.tia] out of {short(path)}, '
-                                                 'then run this again with --client codex', chosen)
+            return unreadable(TOPIC_CODEX, path, f'Codex cannot load {path}: {refused}. Fix it, then run this again; or take [mcp_servers.tia] out of '
+                                                 f'{short(path)}, then run this again with --client codex', chosen)
         off = entry.get('enabled') is False
         verdict, said = entry_findings(TOPIC_CODEX, entry, path, f'take [mcp_servers.tia] out of {short(path)}', 'codex', off)
         if verdict.kind != 'ok':
@@ -1320,7 +1311,7 @@ def worktree_refusal(main_tree):
 
 
 def dev_no_claude():
-    return [Finding('warning', f'plugin {PLUGIN}: claude is not on the PATH, so --dev installs no plugin. Install Claude Code (https://code.claude.com/docs) for it, then run this again', TOPIC_PLUGIN)]
+    return [Finding('warning', f'plugin {PLUGIN}: claude is not on the PATH, so --dev installs no plugin. Install Claude Code (https://code.claude.com/docs) for it, then run this again with --dev', TOPIC_PLUGIN)]
 
 
 def steps(claude, answer=None, named=None, dev=False):
