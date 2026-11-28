@@ -260,8 +260,8 @@ class Changes:
                 self._keep(m)
                 return {'manifest': m.id, **m.answer}
         # by commit: a name may name another one when a block is drawn
-        before, after = git_snapshots(top, c1, c2, work, labels, kept=state)
-        pair = (hmi.sides_of(top, c1, c2, work=work, labels=labels, kept=state)
+        before, after = git_snapshots(top, c1, c2, work, labels, state=state)
+        pair = (hmi.sides_of(top, c1, c2, work=work, labels=labels, state=state)
                 if hmi.has_files(before.found(), after.found()) else None)
         blocks = pair_blocks(before, after)
         tables = plctags.compare(before, after)

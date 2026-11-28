@@ -342,7 +342,9 @@ class _Doc:
     and its text for the page (strip). compare asks only some parts of a kind (_ASKED): a part may refuse a document
     of another kind, a tag table with no element with an ID or in another encoding. The parts of its kind are read
     while its first tree is at hand, each kept with what it raised, which is raised where compare asks that part;
-    another part is read when asked."""
+    another part is read when asked. Of an error its type and arguments are kept, and a new one is raised each
+    time: the error itself would hold in its traceback the frames, sides and trees of each comparison it was raised
+    in."""
 
     def __init__(self, raw, kind, tree):
         self.raw, self._parts = raw, {}
@@ -353,7 +355,7 @@ class _Doc:
         try:
             self._parts[name] = _PARTS[name](self.raw, tree), None
         except Exception as ex:                          # raised where it is asked, as without what is kept
-            self._parts[name] = None, ex
+            self._parts[name] = None, (type(ex), ex.args)
 
     def part(self, name, tree):
         """Part name (_PARTS) of the document, from tree(), its parsed tree, where it needs one."""
@@ -361,7 +363,8 @@ class _Doc:
             self._read(name, tree)
         value, error = self._parts[name]
         if error is not None:
-            raise error
+            cls, args = error
+            raise cls(*args)
         return value
 
 

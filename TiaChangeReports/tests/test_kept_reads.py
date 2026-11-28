@@ -48,7 +48,7 @@ class KeptCommits(unittest.TestCase):
         repo = repo or self.repo
         state = source.repo_state(repo) if keep else None
         with mock.patch.object(source, '_run_git', wraps=source._run_git) as git:
-            snap = source.GitSnapshot(repo, rev, kept=state)
+            snap = source.GitSnapshot(repo, rev, state=state)
             found = snap.paths()
             self.listed = snap.found()
         self.found = found
@@ -108,13 +108,13 @@ class KeptCommits(unittest.TestCase):
         old = git(self.repo, 'rev-parse', 'HEAD').strip()
         self.put('xml', {'X.xml': FC % 'X'})
         new = git(self.repo, 'rev-parse', 'HEAD').strip()
-        snap = source.GitSnapshot(self.repo, new, kept=source.repo_state(self.repo))
+        snap = source.GitSnapshot(self.repo, new, state=source.repo_state(self.repo))
         self.assertIn('plc/blocks/X.xml', snap.paths())
         self.assertEqual(FC % 'X', snap.read('plc/blocks/X.xml'))
         blob = git(self.repo, 'rev-parse', '%s:plc/blocks/X.xml' % new).strip()
         other = git(self.repo, 'hash-object', '-w', '--stdin', input=(FC % 'Other').encode()).strip()
         git(self.repo, 'replace', blob, other)
-        snap = source.GitSnapshot(self.repo, new, kept=source.repo_state(self.repo))
+        snap = source.GitSnapshot(self.repo, new, state=source.repo_state(self.repo))
         self.assertEqual(FC % 'Other', snap.read('plc/blocks/X.xml'))
         git(self.repo, 'replace', '-d', blob)
         git(self.repo, 'replace', new, old)
@@ -130,11 +130,11 @@ class KeptCommits(unittest.TestCase):
         git(clone, 'replace', blob, git(clone, 'hash-object', '-w', '--stdin', input=b'<Document />').strip())
         self.asked(commit)
         self.assertIn('plc/blocks/X.xml', self.found)
-        snap = source.GitSnapshot(self.repo, commit, kept=source.repo_state(self.repo))
+        snap = source.GitSnapshot(self.repo, commit, state=source.repo_state(self.repo))
         snap.read('plc/blocks/X.xml')
         self.asked(commit, repo=clone)
         self.assertNotIn('plc/blocks/X.xml', self.found)            # its grep of the replacement finds no export
-        snap = source.GitSnapshot(clone, commit, kept=source.repo_state(clone))
+        snap = source.GitSnapshot(clone, commit, state=source.repo_state(clone))
         self.assertEqual('<Document />', snap.read('plc/blocks/X.xml'))
 
     def test_a_name_keeps_no_grep(self):

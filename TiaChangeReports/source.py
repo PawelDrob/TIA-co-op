@@ -396,20 +396,20 @@ _blob_bytes = _Kept(KEPT_BYTES, lambda k, data: len(data))  # (state, blob id) -
 _blob_greps = _Kept(KEPT_GREPS)                             # (state, grep's arguments, path, blob id) -> what it prints
 
 
-def _of_commit(root, rev, kept, *args):
-    """git args in root, which read nothing but commit rev: kept under the repo's state kept when rev is a full id."""
-    if kept is None or not _FULL_ID.fullmatch(rev):
+def _of_commit(root, rev, state, *args):
+    """git args in root, which read nothing but commit rev: kept under the repo's state when rev is a full id."""
+    if state is None or not _FULL_ID.fullmatch(rev):
         return _git(root, *args)
-    out = _of_commits.get((kept, root, args))
-    return out if out is not None else _of_commits.put((kept, root, args), _git(root, *args))
+    out = _of_commits.get((state, root, args))
+    return out if out is not None else _of_commits.put((state, root, args), _git(root, *args))
 
 
-def commit_tree(root, rev, kept=None):
-    """{path: blob id} of the files of revision rev, the paths from root; kept: the repo's state (repo_state) to keep
+def commit_tree(root, rev, state=None):
+    """{path: blob id} of the files of revision rev, the paths from root; state: the repo's state (repo_state) to keep
     it under. It and _blob_contents are the twins of hmipreview.sides._files_of and _blobs, as this module does not
     import that package."""
     out = {}
-    for rec in _names(_of_commit(root, rev, kept, 'ls-tree', '-r', '-z', rev)):
+    for rec in _names(_of_commit(root, rev, state, 'ls-tree', '-r', '-z', rev)):
         meta, path = rec.split('\t', 1)                         # <mode> <type> <id>\t<path>
         _, kind, oid = meta.split(' ')
         if kind == 'blob':
@@ -417,10 +417,10 @@ def commit_tree(root, rev, kept=None):
     return out
 
 
-def _blob_contents(root, oids, kept=None):
-    """{blob id: bytes} of those of oids root's repo holds: those kept under the repo's state kept from memory, the
+def _blob_contents(root, oids, state=None):
+    """{blob id: bytes} of those of oids root's repo holds: those kept under the repo's state (state) from memory, the
     others in one git cat-file --batch."""
-    out = {} if kept is None else {o: b for o in oids for b in (_blob_bytes.get((kept, o)),) if b is not None}
+    out = {} if state is None else {o: b for o in oids for b in (_blob_bytes.get((state, o)),) if b is not None}
     missing = [o for o in oids if o not in out]
     if missing:
         data, at = _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in missing).encode()), 0
@@ -429,23 +429,23 @@ def _blob_contents(root, oids, kept=None):
             head, at = data[at:eol].split(b' '), eol + 1
             if len(head) == 3:
                 got, at = data[at:at + int(head[2])], at + int(head[2]) + 1
-                out[o] = got if kept is None else _blob_bytes.put((kept, o), got)
+                out[o] = got if state is None else _blob_bytes.put((state, o), got)
     return out
 
 
 class _Blobs:
     """The files of a revision: its tree listed once, the contents read in one git cat-file --batch for many files
     (one git show per file took minutes for a full re-export). Shared by the copies of a
-    GitSnapshot (compare.Callees). kept: the repo's state to keep what is read under (repo_state), or None."""
+    GitSnapshot (compare.Callees). state: the repo's state to keep what is read under (repo_state), or None."""
 
-    def __init__(self, root, rev, kept=None):
-        self.root, self.rev, self.kept = root, rev, kept
+    def __init__(self, root, rev, state=None):
+        self.root, self.rev, self.state = root, rev, state
         self._tree = None       # {path: blob id}
         self._data = {}         # {path: bytes, None when the object is missing}
 
     def tree(self):
         if self._tree is None:
-            self._tree = commit_tree(self.root, self.rev, self.kept)
+            self._tree = commit_tree(self.root, self.rev, self.state)
         return self._tree
 
     def get(self, rel, more):
@@ -456,7 +456,7 @@ class _Blobs:
             return None
         if rel not in self._data:
             want = [p for p in dict.fromkeys([rel] + more()) if p in tree and p not in self._data]
-            blobs = _blob_contents(self.root, list(dict.fromkeys(tree[p] for p in want)), self.kept)
+            blobs = _blob_contents(self.root, list(dict.fromkeys(tree[p] for p in want)), self.state)
             self._data.update((p, blobs.get(tree[p])) for p in want)
         return self._data[rel]
 
@@ -471,14 +471,14 @@ class GitSnapshot:
     """A revision of a git repo, or its working tree (rev None: tracked and untracked files, not the ignored ones).
     repo may be a folder inside the repo: paths are relative to it. only: the stems (path without extension) to
     keep, e.g. the blocks changed between two revisions. label, with _repo_info: what the page calls a commit rev that
-    a caller resolved, so that git is asked nothing of it here. kept: the repo's state (repo_state) of a caller that
+    a caller resolved, so that git is asked nothing of it here. state: the repo's state (repo_state) of a caller that
     read it, to keep what is read of a commit by its full id under; None keeps nothing."""
 
-    def __init__(self, repo, rev=None, only=None, _repo_info=None, label=None, kept=None):
+    def __init__(self, repo, rev=None, only=None, _repo_info=None, label=None, state=None):
         self.root = os.path.abspath(repo)
         self.rev = rev
         self.only = only
-        self._kept = kept
+        self._state = state
         self.skipped = []
         self._tables = None
         self._found = None
@@ -495,7 +495,7 @@ class GitSnapshot:
         if _repo_info is not None and label is not None:
             self._top, self.prefix = _repo_info
             self.label = label
-            self._blobs = _Blobs(self.root, rev, kept)
+            self._blobs = _Blobs(self.root, rev, state)
             return
         if _repo_info is not None:
             self._top, self.prefix = _repo_info
@@ -513,7 +513,7 @@ class GitSnapshot:
                 _git(self.root, 'rev-parse', '--show-toplevel')     # a folder outside git: git's own words
                 raise ValueError('no commit %s in %s' % (rev, self.root))
         self.label = '%s @ %s' % (name_of(self.root), rev if rev.startswith(commit) else '%s (%s)' % (rev, commit))
-        self._blobs = _Blobs(self.root, rev, kept)
+        self._blobs = _Blobs(self.root, rev, state)
 
     def _work_files(self):
         if self._work is None:
@@ -526,7 +526,7 @@ class GitSnapshot:
             if self.rev is None:
                 self._found = self._work_files() if not self.prefix else _working_files(self._top)
             else:
-                self._found = list(_Blobs(self._top, self.rev, self._kept).tree() if self.prefix
+                self._found = list(_Blobs(self._top, self.rev, self._state).tree() if self.prefix
                                    else self._blobs.tree())
         return self._found
 
@@ -573,9 +573,9 @@ class GitSnapshot:
         by the file's path and blob id (_blob_greps): a name may name another commit between the listing and the
         grep."""
         xmls = {p: oid for p, oid in self._blobs.tree().items() if p.endswith('.xml')}
-        out, new, keep = {}, [], self._kept is not None and bool(_FULL_ID.fullmatch(self.rev))
+        out, new, keep = {}, [], self._state is not None and bool(_FULL_ID.fullmatch(self.rev))
         for p, oid in xmls.items():
-            got = _blob_greps.get((self._kept, args, p, oid)) if keep else None
+            got = _blob_greps.get((self._state, args, p, oid)) if keep else None
             if got is None:
                 new.append(p)
             elif got:
@@ -595,7 +595,7 @@ class GitSnapshot:
                         found[p.split(':', 1)[1]] = found.get(p.split(':', 1)[1], ()) + (match,)
             for p in new if by_name else xmls:
                 if keep and r.returncode in (0, 1):             # 1: nothing matches; else git failed: kept nothing
-                    _blob_greps.put((self._kept, args, p, xmls[p]), found.get(p, ()))
+                    _blob_greps.put((self._state, args, p, xmls[p]), found.get(p, ()))
                 if p in found:
                     out[p] = found[p]
         return out
@@ -714,17 +714,17 @@ def _changed_in_working_tree(snap, work_files, known=None):
     return (set(tree) | set(files)) - {p for p, oid in zip(files, ids) if tree.get(p) == oid}
 
 
-def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, kept=None):
+def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, state=None):
     """Two revisions of a repo (rev2 None: its working tree), each restricted to the blocks with a changed file, read
     alike: a file one side leaves out and the other reads would be a block deleted or new that nobody touched.
     work: (files, ids) of a caller that read the working tree already, repo being the top of its repo: its files as
     _working_files lists them and the blob ids it hashed of them, so that it is listed and hashed once. labels:
     (before, after) of a caller that resolved rev1 and rev2 to commits, repo being the top of its repo: what the page
-    calls them (after's None for the working tree), so that git is asked nothing more of them. kept: the repo's
+    calls them (after's None for the working tree), so that git is asked nothing more of them. state: the repo's
     state (repo_state) of a caller that read it for this pair, to keep what is read of the commits under."""
     before = GitSnapshot(repo, rev1, _repo_info=(os.path.abspath(repo), '') if labels else None,
-                         label=labels and labels[0], kept=kept)
-    after = GitSnapshot(repo, rev2, _repo_info=(before._top, before.prefix), label=labels and labels[1], kept=kept)
+                         label=labels and labels[0], state=state)
+    after = GitSnapshot(repo, rev2, _repo_info=(before._top, before.prefix), label=labels and labels[1], state=state)
     if rev2 is None and work is not None:
         after._work = list(work[0])
     before._laid_out = after._laid_out = before.laid_out() and after.laid_out()

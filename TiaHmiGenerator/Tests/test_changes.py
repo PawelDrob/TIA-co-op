@@ -1,6 +1,7 @@
 """HMI changes between two sides (sides.py, changes.py): the hmi/ part of the change report, on fixture repos with
 commits."""
 import collections
+import gc
 import json
 import msvcrt
 import os
@@ -8,7 +9,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
+import weakref
 import xml.etree.ElementTree as ET
 from unittest import mock
 
@@ -320,6 +323,26 @@ class PartsTest(RepoCase):
         self.put(path, self.latin(document('screen', 'Main', [rect('Boîte')], Number=1)))
         with self.assertRaises(UnicodeDecodeError):
             self.compare('HEAD')
+
+    def test_a_kept_error_holds_no_comparison(self):
+        """A part's error is kept with the document and raised again, a new one each time: one raised again would
+        hold in its traceback the frames, sides and trees of every comparison it was raised in. Caught without
+        assertRaises, which clears the traceback it catches."""
+        path = self.repo.export('screen', 'Main', document('screen', 'Main', [rect('Box')], Number=1))
+        self.repo.commit()
+        self.put(path, self.latin(document('screen', 'Main', [rect('Boîte')], Number=1)))
+        alive, lengths = [], []
+        for _ in range(5):
+            before, after = sides.side(self.repo.path, 'HEAD'), sides.side(self.repo.path, None)
+            alive.append(weakref.ref(after))
+            try:
+                changes.compare(before, after)
+            except UnicodeDecodeError as ex:
+                lengths.append(len(traceback.extract_tb(ex.__traceback__)))
+            del before, after
+        gc.collect()
+        self.assertEqual([None] * 5, [ref() for ref in alive])
+        self.assertEqual([lengths[0]] * 5, lengths)
 
     def test_each_part_is_read_of_the_kinds_that_ask_it(self):
         self.repo.export('screen', 'Main', document('screen', 'Main', [rect('Box')], Number=1))
