@@ -42,7 +42,7 @@ status_snapshot, each tick of the extension:
                         else None; a report run's end is the run part's (status_project)
               waits     why a job that attaches to TIA cannot start on the project now, in the words of its own
                         refusal, '' when it can: a report run or a job of any project runs, or an agent's bridge is on
-                        the repo (dashboard.waits). The job checks again, and more: the TIA, the files
+                        the repo (Dashboard.waits). The job checks again, and more: the TIA, the files
               reportsKey  changes when what status_project gives of its change reports can: a page added, removed,
                         replaced or written again in place, what its change_report call compared, its commit's subject
                         given by git, or git to be asked for it again
