@@ -36,9 +36,9 @@
 //   a folder Discard made, as it put back the     a refresh, as for a file git does not ignore: such a Discard reads
 //   files of an object whose folder was gone      once more, with the view right
 //   any file of the git folder or the common      nothing: git's state, with the untracked files git does not ignore,
-//   folder but those repos.ts gives no event      has decided. Such files are the index, HEAD, its branch,
-//   of (a .lock, a sharedindex.<id>, the names    packed-refs, and every file that may say what git ignores
-//   of NO_EVENT)                                  (info\exclude, config, config.worktree, or any other)
+//   folder but those of the "No change:" list     has decided. Such files are the tree's own index and HEAD, its
+//   of repos.ts, which gives no event of them     branch, packed-refs, and every file that may say what git ignores
+//                                                 (info\exclude, config, config.worktree, or any other)
 //   a file of the git folder of a repo inside     nothing: no file of this working tree (repos.ts gives no event)
 //   the working tree (a path with a .git part)
 //   the write itself                              nothing: git ran nothing (Discard answered no or with nothing to

@@ -10,7 +10,9 @@
 //
 // VS Code's watcher: the @parcel/watcher that the VS Code installed on this PC bundles (its watcher.node, the newest
 // install's), subscribed to each folder the stand-in is asked to watch, as VS Code subscribes for each, .git/objects
-// left out as files.watcherExclude does. With no VS Code installed the test skips, saying so.
+// left out as files.watcherExclude does. The test skips, saying so, when neither folder of INSTALLS nor a folder in
+// them holds VS Code's watcher.node: with no VS Code, or one installed elsewhere (a folder chosen at install, a
+// portable one, Insiders).
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -58,19 +60,22 @@ SETTINGS.push(['all but core.splitIndex', but('core.splitIndex')],
     ['core.splitIndex, core.untrackedCache, index.version 4', but('core.fsmonitor', 'feature.manyFiles')]);
 
 // The settle: a while with no check begun, no draw asked and no read, within TRIES of them; then LEFT_ALONE more.
-// And from the edit to the settle at most EDIT_CHECKS a tree: the edit's, and that of the index the worker's read
-// writes (seen: two a tree), and one more for events VS Code's watcher gives apart. A check that begins the next may
-// still end, when the watcher folds a file's create and delete into nothing (as fsmonitor--daemon's cookies): its
-// checks are more
+// And from the edit to the settle, of each tree counted apart, at least one and at most EDIT_CHECKS: the edit's, and
+// that of the index the worker's read writes (seen: two a tree), and one more for events VS Code's watcher gives
+// apart. A check that begins the next may still end, when the watcher folds a file's create and delete into nothing
+// (as fsmonitor--daemon's cookies): its checks are more
 const QUIET = 600, TRIES = 15, LEFT_ALONE = 1000, EDIT_CHECKS = 3;
 
-// The watcher.node of the newest VS Code installed, for the user or for the machine; undefined when none is
+// Where VS Code installs, for the user and for the machine
+const INSTALLS = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles]
+    .filter((d): d is string => !!d).map((d) => path.join(d, 'Microsoft VS Code'));
+
+// The newest watcher.node in a folder of INSTALLS or a folder in one; undefined when none holds one
 function vscodeWatcher(): string | undefined {
     const rel = path.join('resources', 'app', 'node_modules.asar.unpacked', '@parcel', 'watcher', 'build', 'Release',
         'watcher.node');
     const found: string[] = [];
-    for (const install of [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'),
-        process.env.ProgramFiles].filter((d): d is string => !!d).map((d) => path.join(d, 'Microsoft VS Code'))) {
+    for (const install of INSTALLS) {
         const below = fs.existsSync(install) ? fs.readdirSync(install).map((n) => path.join(install, n)) : [];
         found.push(...[install, ...below].map((d) => path.join(d, rel)).filter((f) => fs.existsSync(f)));
     }
@@ -82,6 +87,8 @@ interface Parcel {
         opts: object): Promise<void>;
     unsubscribe(dir: string, fn: unknown, opts: object): Promise<void>;
 }
+
+const key = (p: string) => path.normalize(p).toLowerCase();
 
 const KIND: Record<string, 'changed' | 'created' | 'deleted'> = {
     update: 'changed', create: 'created', delete: 'deleted',
@@ -118,7 +125,7 @@ test('a repo left alone settles: no check of git\'s state after the reads, with 
     async (t) => {
     const found = vscodeWatcher();
     if (!found) {
-        t.skip('no VS Code installed: its watcher.node is not found under Programs\\Microsoft VS Code');
+        t.skip(`VS Code's watcher.node is in neither ${INSTALLS.join(' nor ')}, nor a folder in them`);
         return;
     }
     const parcel = createRequire(__filename)(found) as Parcel;
@@ -162,6 +169,13 @@ test('a repo left alone settles: no check of git\'s state after the reads, with 
                 said: new SaidOnce(async () => undefined), log: l.log,
             }, DELAYS);
             const c = checks(v.changes);
+            const begun = new Map<string, number>();    // the checks begun, by tree
+            const check = v.changes.refreshIfChanged.bind(v.changes);
+            v.changes.refreshIfChanged = (at, paths) => {
+                begun.set(key(at), (begun.get(key(at)) ?? 0) + 1);
+                return check(at, paths);
+            };
+            const ofEach = () => [top, wt].map((d) => begun.get(key(d)) ?? 0);
             let stop: (() => Promise<void>) | undefined;
             let drawing = Promise.resolve();
             let drawn = -1;
@@ -179,7 +193,7 @@ test('a repo left alone settles: no check of git\'s state after the reads, with 
                 drawn = fired(CHANGES_VIEW);
                 drawing = draw(tree(CHANGES_VIEW), () => true).then(() => undefined);
                 await drawing;
-                const [first, checksFirst] = [reads.n, c.checks()];
+                const [first, checksFirst, eachFirst] = [reads.n, c.checks(), ofEach()];
                 for (const d of [top, wt]) {                // an edit, as a save: check-ignore, git status, a read
                     fs.writeFileSync(path.join(d, ...A.split('/')), git(d, 'show', `:${A}`));
                 }
@@ -194,8 +208,11 @@ test('a repo left alone settles: no check of git\'s state after the reads, with 
                     seen.push(c.checks());
                 }
                 assert.ok(quiet, `never settles: the checks begun, a count every ${QUIET} ms: ${seen.join(', ')}`);
-                assert.ok(c.checks() - checksFirst <= 2 * EDIT_CHECKS,
-                    `checks from the edit to the settle: ${c.checks() - checksFirst}, more than ${EDIT_CHECKS} a tree`);
+                const edit = ofEach().map((n, i) => n - eachFirst[i]);
+                assert.equal(edit[0] + edit[1], c.checks() - checksFirst,
+                    'each check is of the main tree or the worktree');
+                assert.ok(edit.every((n) => n >= 1 && n <= EDIT_CHECKS), 'checks from the edit to the settle, of the '
+                    + `main tree and of the worktree: ${edit.join(', ')}, not 1 to ${EDIT_CHECKS} each`);
                 const [checksBefore, readsBefore] = [c.checks(), reads.n];
                 await delay(LEFT_ALONE);
                 await c.settled();
@@ -203,7 +220,7 @@ test('a repo left alone settles: no check of git\'s state after the reads, with 
                     `checks and reads in ${LEFT_ALONE} ms left alone`);
                 assert.ok(first >= 4, `TIA Changes read each tree: ${first} manifests`);
                 assert.ok(reads.n > first, "the edit's events, as VS Code's watcher gave them, read again");
-                tt.diagnostic(`checks: ${checksFirst} to the first draw, ${c.checks() - checksFirst} after the edit; `
+                tt.diagnostic(`checks: ${checksFirst} to the first draw, ${edit.join(' and ')} after the edit; `
                     + `manifests: ${first}, ${reads.n - first}`);
             } finally {
                 clearInterval(redraw);

@@ -11,10 +11,10 @@
 //                   events, as an export or a git command writes many files; each true when one of the events was:
 //                     files    a file of the working tree, a change report too; a file git ignores too, as TIA
 //                              Changes asks git about each (changesView.ts). And every file of the tree's git folder
-//                              and of the common folder that is no ref, no HEAD, no .lock, no sharedindex.<id> and
-//                              none NO_EVENT names: the index, info/exclude, config, config.worktree, and any other
-//                              file, which may say what git ignores or lists. Git's state decides (a git status), not
-//                              a list of the files that count
+//                              and of the common folder that is no ref (refs/, packed-refs), no HEAD and none of the
+//                              "No change:" list below: the tree's index, info/exclude, config, config.worktree, and
+//                              any other file, which may say what git ignores or lists. Git's state decides (a git
+//                              status), not a list of the files that count
 //                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
 //                              commit may be another
 //                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is
