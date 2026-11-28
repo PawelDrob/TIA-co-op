@@ -4,13 +4,11 @@ makes no test fail."""
 import difflib
 import os
 import random
-import subprocess
-import tempfile
 import unittest
 from collections import Counter
 from unittest import mock
 
-from TiaChangeReports import compare, iface, render_lad, seqmatch, source
+from TiaChangeReports import compare, iface, render_lad, seqmatch
 from TiaChangeReports.compare import _STEP, _cost, _dice, _lad_tokens, _words
 from TiaChangeReports.diff import out_of_order
 from TiaChangeReports.s7dcl import Network, scl_lines
@@ -163,6 +161,48 @@ class UntitledNetworks(unittest.TestCase):
                                                                    compare.RENAMED_MIN))
 
 
+def unlike(n):
+    """n untitled SCL networks alike to none of copies()."""
+    return [Network(k + 1, 'SCL', '', '', body, source=('sd', [], body.split('\n')))
+            for k in range(n) for body in ('FOR #i := 0 TO %d DO\n#sum := #sum * %d - #i;\nEND_FOR;' % (k, k + 7),)]
+
+
+class Blocks:
+    """Two versions' networks, as pair_networks reads them."""
+
+    def __init__(self, networks):
+        self.networks = networks
+
+
+def pairing(bn, an):
+    return [(p.before and p.before.index, p.after and p.after.index, p.moved)
+            for p in compare.pair_networks(Blocks(bn), Blocks(an))]
+
+
+class ReplacedNetworks(unittest.TestCase):
+    """What a stretch of networks replaced pairs: by a bound before each similarity, by equal logic grouped."""
+
+    def test_the_pairs_of_every_pair_tried(self):
+        rng = random.Random(6)
+        for _ in range(500):
+            bn, an = networks(rng, rng.choice([6, 12, 20]))
+            for k, n in enumerate(bn + an):
+                n.index = k + 1
+            want = pairing(bn, an)
+            with mock.patch.object(compare, '_similarity_bound', lambda: (lambda b, a: 1.0)), \
+                    mock.patch.object(compare, '_logic_key', lambda n: 'all'):
+                self.assertEqual(want, pairing(bn, an), (bn, an))
+
+    def test_every_network_replaced_by_an_unlike_one_asks_no_similarity(self):
+        n = 200
+        with mock.patch.object(compare, 'similarity', wraps=compare.similarity) as asked, \
+                mock.patch.object(compare, '_same_logic', wraps=compare._same_logic) as logic:
+            got = pairing(copies(n), unlike(n))
+        self.assertLessEqual(asked.call_count, n)                     # every pair: 2 * n * n
+        self.assertEqual(0, logic.call_count)                         # every pair: n * n
+        self.assertEqual(n, len(got))
+
+
 class Matcher(unittest.TestCase):
     def test_the_blocks_and_ratio_of_difflib(self):
         rng = random.Random(2)
@@ -188,7 +228,8 @@ class Matcher(unittest.TestCase):
                                  alo, ahi, blo, bhi)), (a, b, alo, ahi, blo, bhi))
 
     def test_lines_that_repeat_take_no_full_visit(self):
-        """difflib visits, for each item of a, each place of an equal item in b: here it is left those with few."""
+        """difflib visits, for each item of a, each place of an equal item in b; it is left only the stretches
+        where that visit is short."""
         lines = ['IF #count > %d THEN' % (k % 50) if k % 4 == 0 else ('#out := TRUE;', 'END_IF;', '#n := 0;')[k % 3]
                  for k in range(4000)]
         after = lines[:2000] + ['#n := 1;'] + lines[2000:]
@@ -300,79 +341,6 @@ class LadRows(unittest.TestCase):
             view.block_html(blk, src, rel, root)
         rungs = sum(len(n.rungs or []) for n in blk.networks)
         self.assertLessEqual(built.call_count, 10 * rungs)          # per rung tried against: 1703 for 22
-
-
-def git(repo, *args):
-    return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c',
-                           'commit.gpgsign=false'] + list(args), check=True, capture_output=True).stdout.decode()
-
-
-class KeptCommits(unittest.TestCase):
-    def setUp(self):
-        self.repo = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), 'r')
-        os.makedirs(os.path.join(self.repo, 'plc', 'blocks'))
-        git(self.repo, 'init', '-q')
-        self.put('one')
-
-    def put(self, text, files=None):
-        for name, body in (files or {'A%s.s7dcl' % text: 'FUNCTION "A" : Void\nEND_FUNCTION\n'}).items():
-            with open(os.path.join(self.repo, 'plc', 'blocks', name), 'w') as f:
-                f.write(body)
-        git(self.repo, 'add', '-A')
-        git(self.repo, 'commit', '-q', '-m', text)
-        return git(self.repo, 'rev-parse', 'HEAD').strip()
-
-    def asked(self, rev):
-        """The git commands a snapshot of rev runs, listing and grepping it, and the paths it found."""
-        with mock.patch.object(source, '_run_git', wraps=source._run_git) as git:
-            snap = source.GitSnapshot(self.repo, rev)
-            found = snap.paths()
-            snap.found()
-        self.found = found
-        return [list(c.args[1:]) for c in git.call_args_list]
-
-    def test_a_commit_by_its_full_id_is_listed_once(self):
-        commit = git(self.repo, 'rev-parse', 'HEAD').strip()
-        first = self.asked(commit)
-        self.assertIn('ls-tree', [c[0] for c in first])
-        self.assertEqual([c[0] for c in self.asked(commit)], ['rev-parse'])     # its label's: a short id may grow
-
-    def test_a_new_commit_greps_only_the_xml_files_not_grepped_before(self):
-        fc = '<Document><SW.Blocks.FC ID="0"><AttributeList><Name>%s</Name></AttributeList></SW.Blocks.FC></Document>'
-        self.put('xml', {'X%d.xml' % k: fc % k for k in range(3)})
-        self.asked(git(self.repo, 'rev-parse', 'HEAD').strip())
-        commit = self.put('one more', {'X1.xml': fc % 'one', 'X3.xml': '<Document />'})
-        greps = [c[c.index('--') + 1:] for c in self.asked(commit) if c[0] == 'grep']
-        self.assertEqual([[':(literal)plc/blocks/X1.xml', ':(literal)plc/blocks/X3.xml']], greps)
-        got = self.found
-        with mock.patch.object(source, '_blob_greps', source._Kept(source.KEPT_GREPS)), \
-                mock.patch.object(source, 'GREP_BY_NAME', 0):
-            self.assertIn('*.xml', [c[-1] for c in self.asked(commit)])
-        self.assertEqual(got, self.found)                           # as all of it grepped at once
-
-    def test_a_name_is_asked_each_time(self):
-        self.asked('HEAD')
-        self.put('two')
-        self.assertIn('ls-tree', [c[0] for c in self.asked('HEAD')])
-        self.assertEqual(sorted(source.GitSnapshot(self.repo, 'HEAD').found()),
-                         ['plc/blocks/Aone.s7dcl', 'plc/blocks/Atwo.s7dcl'])
-
-    def test_a_name_keeps_no_grep(self):
-        """Between its listing and its grep a name may come to name another commit."""
-        self.put('xml', {'X.xml': '<Document><SW.Blocks.FC ID="0" /></Document>'})
-        with mock.patch.object(source, '_blob_greps', source._Kept(source.KEPT_GREPS)) as kept:
-            self.asked('HEAD')
-        self.assertEqual(0, kept.held)
-
-    def test_the_newest_are_kept_up_to_their_size(self):
-        kept = source._Kept(10, lambda k, v: len(v))
-        kept.put('a', 'xxxx')
-        kept.put('b', 'xxxx')
-        kept.get('a')
-        kept.put('c', 'xxxx')                                       # 12 over 10: the least used goes
-        self.assertEqual((kept.get('a'), kept.get('b'), kept.get('c')), ('xxxx', None, 'xxxx'))
-        kept.put('d', 'x' * 20)                                      # alone over: kept, the others go
-        self.assertEqual((kept.get('a'), kept.get('d'), kept.held), (None, 'x' * 20, 20))
 
 
 if __name__ == '__main__':

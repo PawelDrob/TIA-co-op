@@ -163,6 +163,26 @@ def similarity(b, a, atleast=0.0):
     return (lines + sm.ratio()) / 2
 
 
+def _similarity_bound():
+    """bound(b, a): at least similarity(b, a) of two networks of one language, from what both hold whatever its order
+    (_dice of their LAD tokens, of their lines and of their words: SequenceMatcher finds no more in order than both
+    have), each network's read once."""
+    parts = {}
+
+    def of(n):
+        if id(n) not in parts:
+            if n.lang == 'LAD':
+                parts[id(n)] = (_lad_tokens(n),)
+            else:
+                lines = [x.strip() for x in scl_lines(n.body) if x.strip()]
+                parts[id(n)] = (Counter(lines), Counter(_words(lines)))
+        return parts[id(n)]
+
+    def bound(b, a):
+        return sum(_dice(x, y) for x, y in zip(of(b), of(a))) / len(of(b))
+    return bound
+
+
 def _words(lines):
     return re.findall(r'\w+|[^\w\s]', '\n'.join(lines))
 
@@ -182,8 +202,11 @@ def _lad_tokens(n):
 
 def _pair_renamed(bs, as_, minsim=RENAMED_MIN):
     """The networks left on both sides of a replaced stretch, paired one-for-one in order where their content is
-    alike (best total similarity): [(i, j)]."""
+    alike (best total similarity): [(i, j)]. A pair whose bound (_similarity_bound) is under minsim is not alike, so its
+    similarity is not asked."""
+    bound = _similarity_bound()
     sim = {(i, j): s for i, b in enumerate(bs) for j, a in enumerate(as_)
+           if minsim <= 0 or (b.lang == a.lang and bound(b, a) >= minsim)
            for s in (similarity(b, a, minsim),) if s >= minsim}
     nb, na = len(bs), len(as_)
     best = {}
@@ -272,7 +295,7 @@ def _band(bn, an, xs, ys, cost, free):
             for j in range(min(na - 1, i + hi), max(0, i + lo) - 1, -1):
                 side = min(below[j], row[j + 1]) + _STEP
                 diag = below[j + 1]
-                if diag >= side:                        # no pair goes below a step: cost(i, j) decides nothing
+                if diag >= side:                        # even a pair at no cost is no less: cost decides nothing
                     row[j] = side
                 elif diag + _STEP >= side:              # only a pair at no cost does
                     row[j] = diag if free(xs[i], ys[j]) else side
@@ -292,18 +315,7 @@ def _untitled_pairs(bn, an, xs, ys, minsim):
     The table of least costs (best) holds only what the two traces read, so it grows with the networks times the
     least cost, not with their square: best[i][j] only within a band of diagonals that holds every path of least cost
     (_band), a pair's cost only where it decides a cell (a pair of two networks alike is the costly one to tell)."""
-    memo, parts = {}, {}
-
-    def bound(n):
-        """Counters whose overlap is at least similarity(), and for LAD is it: LAD its tokens, SCL its lines and its
-        words (SequenceMatcher finds no more in order than both have)."""
-        if id(n) not in parts:
-            if n.lang == 'LAD':
-                parts[id(n)] = (_lad_tokens(n),)
-            else:
-                lines = [l.strip() for l in scl_lines(n.body) if l.strip()]
-                parts[id(n)] = (Counter(lines), Counter(_words(lines)))
-        return parts[id(n)]
+    memo, bound = {}, _similarity_bound()
 
     def cost(i, j):
         if (i, j) not in memo:
@@ -313,8 +325,7 @@ def _untitled_pairs(bn, an, xs, ys, minsim):
             elif b.source == a.source:
                 memo[i, j] = 0
             else:
-                most = sum(_dice(x, y) for x, y in zip(bound(b), bound(a))) / len(bound(b))
-                if most < minsim:
+                if bound(b, a) < minsim:
                     memo[i, j] = 2 * _STEP          # cannot reach minsim: not alike, as _cost reads it
                 else:
                     memo[i, j] = _STEP if b.lang == 'LAD' else _cost(b, a, minsim)
@@ -369,6 +380,16 @@ def _aligned(bn, an, by_title, minsim):
                     stretches.append((list(range(p + 1, r)), list(range(q + 1, s))))
             pairs += inner + ([(i1, j1)] if i1 < len(bn) else [])
     return out
+
+
+def _logic_key(n):
+    """What two networks of the same logic (_same_logic) have equal, None for one of no logic: LAD its tokens (their
+    similarity is 1 only when these are equal), any other language its lines."""
+    if n.lang == 'LAD':
+        tokens = _lad_tokens(n)
+        return ('LAD', frozenset(tokens.items())) if sum(tokens.values()) else None
+    lines = scl_lines(n.body)
+    return (n.lang, tuple(lines)) if any(x.strip() for x in lines) else None
 
 
 def _same_logic(b, a):
@@ -440,19 +461,23 @@ def _paired(bn, an, pairs, spans, minsim):
     for xs, ys in spans:
         bs, as_ = [bn[i] for i in xs], [an[j] for j in ys]
         # same title in a replaced stretch (title kept, language changed): still a pair
-        used, left = set(), []
+        used, left, titled = set(), [], {}
+        for k, a in enumerate(as_):
+            titled.setdefault(a.title, []).append(k)
         for b in bs:
-            j = next((k for k, a in enumerate(as_) if k not in used and a.title == b.title and b.title), None)
+            j = next((k for k in titled.get(b.title, ()) if k not in used), None) if b.title else None
             if j is None:
                 left.append(b)
             else:
                 used.add(j)
                 out.append(NetPair(b, as_[j]))
         stretches.append((left, [a for k, a in enumerate(as_) if k not in used]))
-    gone = set()
+    gone, titled = set(), {}
+    for _, rest in stretches:
+        for a in rest:
+            titled.setdefault(a.title, []).append(a)
     for b in (b for left, _ in stretches for b in left):
-        a = next((a for _, rest in stretches for a in rest if id(a) not in gone and a.title == b.title and b.title),
-                 None)
+        a = next((a for a in titled.get(b.title, ()) if id(a) not in gone), None) if b.title else None
         if a is not None:
             gone |= {id(a), id(b)}
             out.append(NetPair(b, a))
@@ -461,14 +486,20 @@ def _paired(bn, an, pairs, spans, minsim):
         left, rest = [b for b in left if id(b) not in gone], [a for a in rest if id(a) not in gone]
         paired = _pair_renamed(left, rest, minsim)
         out += [NetPair(left[i], rest[j]) for i, j in paired]
-        deleted += [b for i, b in enumerate(left) if i not in {p[0] for p in paired}]
-        new += [a for j, a in enumerate(rest) if j not in {p[1] for p in paired}]
-    sim = {(i, j) for i, b in enumerate(deleted) for j, a in enumerate(new) if _same_logic(b, a)}
+        taken_b, taken_a = {i for i, _ in paired}, {j for _, j in paired}
+        deleted += [b for i, b in enumerate(left) if i not in taken_b]
+        new += [a for j, a in enumerate(rest) if j not in taken_a]
+    by_logic = {}                                       # only networks of equal _logic_key can be of the same logic
+    for j, a in enumerate(new):
+        by_logic.setdefault(_logic_key(a), []).append(j)
+    by_logic.pop(None, None)
+    sim = {(i, j) for i, b in enumerate(deleted) for j in by_logic.get(_logic_key(b), ()) if _same_logic(b, new[j])}
     ci, cj = Counter(i for i, _ in sim), Counter(j for _, j in sim)
     once = {(i, j) for i, j in sim if ci[i] == cj[j] == 1}
     out += [NetPair(deleted[i], new[j]) for i, j in once]
-    out += [NetPair(b, None) for i, b in enumerate(deleted) if i not in {p[0] for p in once}]
-    out += [NetPair(None, a) for j, a in enumerate(new) if j not in {p[1] for p in once}]
+    taken_b, taken_a = {i for i, _ in once}, {j for _, j in once}
+    out += [NetPair(b, None) for i, b in enumerate(deleted) if i not in taken_b]
+    out += [NetPair(None, a) for j, a in enumerate(new) if j not in taken_a]
     _mark_moved(out)
     for p in out:
         if p.lang == 'LAD' and (not p.before or p.before.lang == 'LAD') and (not p.after or p.after.lang == 'LAD'):

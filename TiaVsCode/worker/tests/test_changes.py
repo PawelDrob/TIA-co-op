@@ -662,6 +662,16 @@ class Manifests(Repo):
         with mock.patch.object(changes, 'compare_snapshots', write_after_drawing):
             self.assert_stale(m, A)
 
+    def test_a_draw_that_fails_on_a_file_written_since_the_manifest(self):
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+
+        def write_and_fail(*args, **kwargs):
+            _put(self.repo, {A: SRC.replace('Contact( #a )', 'Contact( #b )')})
+            raise ValueError('a file it cannot read')
+        with mock.patch.object(changes, 'compare_snapshots', write_and_fail):
+            self.assert_stale(m, A)
+
     def test_the_files_of_commits_are_kept_as_the_manifests_are(self):
         for n in range(3):
             commit(self.repo, {'library/README.txt': 'no types yet, %d\n' % n})
@@ -707,7 +717,11 @@ class Manifests(Repo):
         self.assertEqual(self.diff(first, FILLER)['html'], self.diff(again, FILLER)['html'])
         with mock.patch.object(changes, 'git_snapshots', wraps=changes.git_snapshots) as read:
             self.manifest('HEAD~1', 'HEAD', lang='de-DE')
-        self.assertEqual(1, read.call_count)                       # another language is another reading
+            ids = subprocess.run(['git', '-C', self.repo, 'rev-parse', 'HEAD~1', 'HEAD'], capture_output=True,
+                                 text=True, check=True).stdout.split()
+            by_ids = self.manifest(*ids)
+        self.assertEqual(2, read.call_count)        # another language, and other names, are other readings
+        self.assertNotEqual(first['before'], by_ids['before'])             # the page names them as asked
 
     def test_a_manifest_resolves_its_commits_once(self):
         """The worker's top, its two commits and their labels; the report and the HMI part ask nothing of them."""

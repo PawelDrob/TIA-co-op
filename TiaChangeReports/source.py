@@ -340,10 +340,11 @@ def _names(out):
 LOADED = ('.s7dcl', '.s7res', '.libinfo', '.xml')       # the files load() reads of a block
 
 # What never changes is read once in a process that reads the same commits again and again (the VS Code worker): the
-# tree of a commit named by its full id, of the newest KEPT; the bytes of a blob by its id, the newest up to
-# KEPT_BYTES; what the greps of paths() find in a blob, by its id, of the newest KEPT_GREPS. A name such as HEAD is
-# asked each time. A revision whose .xml files are all but GREP_BY_NAME of them grepped before greps those by name.
-KEPT, KEPT_BYTES, KEPT_GREPS, GREP_BY_NAME = 128, 64 << 20, 1 << 16, 64
+# tree of a commit named by its full id, git's listing of the newest up to KEPT_BYTES; the bytes of a blob by its id,
+# the newest up to KEPT_BYTES; what the greps of paths() find in a file of a commit named by its full id, by its path
+# and blob id, of the newest KEPT_GREPS files. A name such as HEAD is asked each time. A revision whose .xml files are
+# all but GREP_BY_NAME of them grepped before greps those by name.
+KEPT_BYTES, KEPT_GREPS, GREP_BY_NAME = 64 << 20, 1 << 16, 64
 _FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 
 
@@ -373,9 +374,9 @@ class _Kept:
         return v
 
 
-_of_commits = _Kept(KEPT)                                   # (folder, git's arguments) -> its output
+_of_commits = _Kept(KEPT_BYTES, lambda k, out: len(out))    # (folder, git's arguments) -> its output
 _blob_bytes = _Kept(KEPT_BYTES, lambda oid, data: len(data))  # blob id -> bytes
-_blob_greps = _Kept(KEPT_GREPS)                             # (grep's arguments, blob id) -> what it prints of it
+_blob_greps = _Kept(KEPT_GREPS)                             # (grep's arguments, path, blob id) -> what it prints
 
 
 def _of_commit(root, rev, *args):
@@ -387,7 +388,8 @@ def _of_commit(root, rev, *args):
 
 
 def commit_tree(root, rev):
-    """{path: blob id} of the files of revision rev, the paths from root."""
+    """{path: blob id} of the files of revision rev, the paths from root. It and _blob_contents are the twins of
+    hmipreview.sides._files_of and _blobs, as this module does not import that package."""
     out = {}
     for rec in _names(_of_commit(root, rev, 'ls-tree', '-r', '-z', rev)):
         meta, path = rec.split('\t', 1)                         # <mode> <type> <id>\t<path>
@@ -543,13 +545,14 @@ class GitSnapshot:
         return ps
 
     def _grep(self, *args):
-        """{path: [what git grep -z -E args prints of it, in order]} of the .xml files of the revision it matches
-        (with -l: ['']); what it found in a file of a commit named by its full id is kept by the file's blob id
-        (_blob_greps): a name may name another commit between the listing and the grep."""
+        """{path: (what git grep -z -E args prints of it, in order)} of the .xml files of the revision it matches
+        (with -l: ('',)); what it found in a file of a commit named by its full id is kept by the file's path and
+        blob id (_blob_greps; git grep takes a file as text or not by its path's attributes too): a name may name
+        another commit between the listing and the grep."""
         xmls = {p: oid for p, oid in self._blobs.tree().items() if p.endswith('.xml')}
         out, new, keep = {}, [], bool(_FULL_ID.fullmatch(self.rev))
         for p, oid in xmls.items():
-            got = _blob_greps.get((args, oid)) if keep else None
+            got = _blob_greps.get((args, p, oid)) if keep else None
             if got is None:
                 new.append(p)
             elif got:
@@ -561,15 +564,15 @@ class GitSnapshot:
             found = {}
             if '-l' in args:
                 for name in _names(r.stdout):
-                    found[name.split(':', 1)[1]] = ['']
+                    found[name.split(':', 1)[1]] = ('',)
             else:
                 for rec in r.stdout.decode('utf-8').split('\n'):
                     if '\0' in rec:
                         p, match = rec.split('\0', 1)
-                        found.setdefault(p.split(':', 1)[1], []).append(match)
+                        found[p.split(':', 1)[1]] = found.get(p.split(':', 1)[1], ()) + (match,)
             for p in new if by_name else xmls:
                 if keep and r.returncode in (0, 1):             # 1: nothing matches; else git failed: kept nothing
-                    _blob_greps.put((args, xmls[p]), tuple(found.get(p, ())))
+                    _blob_greps.put((args, p, xmls[p]), found.get(p, ()))
                 if p in found:
                     out[p] = found[p]
         return out

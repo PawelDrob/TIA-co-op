@@ -1,5 +1,6 @@
-"""Orders compared in time that grows with the lists, not their square: difflib.SequenceMatcher with the same answers
-where many items are equal, and rising(), the longest rising run ending at each item.
+"""Orders compared in fewer steps: difflib.SequenceMatcher with the same answers, each longest block found in steps
+that grow with the two stretches where many items are equal, and rising(), the longest rising run ending at each
+item, in n log n steps.
 
 difflib finds a matching block by visiting, for each item of a, every place of an equal item in b: lines such as
 END_IF; or the words of a network repeat hundreds of times, and a list of thousands of them then costs millions of
@@ -23,7 +24,7 @@ class SequenceMatcher(difflib.SequenceMatcher):
             return super().find_longest_match(alo, ahi, blo, bhi)
         b2j = self.b2j
         visits = sum(len(b2j.get(x, ())) for x in a[alo:ahi])
-        if visits <= 8 * (ahi - alo + bhi - blo) + 64:
+        if visits <= 8 * (ahi - alo + bhi - blo) + 64:        # difflib's visit is about as cheap as the automaton
             return super().find_longest_match(alo, ahi, blo, bhi)
         return difflib.Match(*_longest_run(a, alo, ahi, b, blo, bhi))
 

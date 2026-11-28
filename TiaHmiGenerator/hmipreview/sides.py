@@ -5,7 +5,8 @@ A side lists the files under hmi/ and project/graphics/ (GRAPHICS: the project g
 one as bytes. GitSide reads a revision through one git ls-tree and one git cat-file --batch per prefetch; in one
 process a commit named by its full id is listed once, and a blob read once by its id (KEPT, KEPT_BYTES).
 WorktreeSide gives the git blob id of each file (git hash-object of its bytes), so a document equal to the other
-side's is never parsed; it takes the listing and the ids of a caller that read the working tree already (work). FolderSide hashes every file. FolderStamps breaks the rule on ids: they are size and time, for
+side's is never parsed; it takes the listing and the ids of a caller that read the working tree already
+(work). FolderSide hashes every file. FolderStamps breaks the rule on ids: they are size and time, for
 one folder watched over time, so changes.compare refuses it.
 
 documents(side, set) -> {(device, kind, name): Entry}, the documents of one set:
@@ -66,7 +67,8 @@ _blob_bytes = Kept(KEPT_BYTES, lambda oid, data: len(data))  # blob id -> bytes
 
 
 def _files_of(root, rev):
-    """{path: blob id} of the files of revision rev under ROOTS."""
+    """{path: blob id} of the files of revision rev under ROOTS. TiaChangeReports.source has its twins of this and
+    of _blobs (commit_tree, _blob_contents), as it does not import this package."""
     kept = _commit_files.get((root, rev))
     if kept is not None:
         return dict(kept)
