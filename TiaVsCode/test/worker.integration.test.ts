@@ -1,6 +1,8 @@
 // WorkerClient on the real worker (python -m TiaVsCode.worker on the .venv of the clone these tests are in), with a
 // diff cache and project repos of the test's own: requests at once, refusals, an end unasked, a request out of time,
-// the end. The .venv's python.exe is a launcher with an interpreter of its own: no test leaves one running.
+// the end. The .venv's python.exe is a launcher with an interpreter of its own: no test leaves one running. A test that
+// asks it for status_snapshot or status_project gives it a projectsRoot of its own: without one the worker reads this
+// PC's, by the bridge's settings or %USERPROFILE%\TIA-Projects.
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';

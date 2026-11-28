@@ -704,7 +704,7 @@ class McpBridge:
     <projectsRoot>\\_bridge\\report-runs\\ (the report run's <repo folder>.log by default), as it comes, and each
     progress line in it to on_progress."""
 
-    def __init__(self, root, folder, extra=(), settings=st.BRIDGE_SETTINGS, on_progress=None, mode=('-ReportRun',),
+    def __init__(self, root, folder, extra=(), settings=None, on_progress=None, mode=('-ReportRun',),
                  client='tia-dashboard-report-run', log=None):
         passed = st.bridge_settings(settings)      # the bridge's settings, with this run's projects root under the
         passed[st.spelled(passed, 'projectsRoot')] = root      # name as they spell it: the bridge refuses a second spelling

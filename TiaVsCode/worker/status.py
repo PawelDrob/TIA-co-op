@@ -97,22 +97,22 @@ process is let go once the process with its number is another.
   - the watcher's row of a bridge while it runs (state.is_live: its process did not start after its state file), its
     TIA's CPU over the last minute and a quiet spell while that is the same TIA process (its start time), a TIA left
     running while it runs (its start time), a state file left behind while it is there
-  - the start of the first TIA process and of the last seen with a bridge's TIA's number, while the bridge runs and
-    its state names that number (tia_starts: the key of closed in NEED_KEYS)
   - of a run's or job's record nothing but what it read as (Files): whether it runs is told each round, by its process
     or its bridge and their start (reportrun.is_running)
   - the TIA dashboard of the projects root last asked for, with all it keeps: a call for another root lets it go, and
     a root asked for again starts afresh
 
-NEED_KEYS: what makes a need the same thing still, in the snapshots that follow, and a new thing:
+NEED_KEYS: what makes a need the same thing still, in the snapshots that follow, and a new thing. Each key is made of
+what the state file and the process table hold, so that any worker, started again or not, makes the same key of the
+same thing; none hangs on what one worker happened to see before.
   orphan  a TIA without a window left running: its process (pid and start time)
-  closed  TIA closed while its bridge runs: the bridge (pid and start) and the TIA's pid, and the TIA's start when
-          another TIA process had its number under that bridge before, as the worker saw them (a worker started again
-          has seen none: a need still there is the same thing to it)
+  closed  TIA closed while its bridge runs: the bridge (pid and start) and the TIA's pid. A TIA that is gone has no
+          start to read, so two TIAs that close under one bridge and one process number are one thing
   asks    TIA asks a question: the bridge, and the prompt's time and words. The bridge keeps the time of the first
           when the same prompt comes again: that is the same thing still
-  quiet   TIA does nothing during a call: the bridge and the call (its start). Once a call: TIA working a while and
-          quiet again in the same call is the same thing still
+  quiet   TIA does nothing during a call: the bridge, the call (its start) and the TIA's process (its start). Once a
+          call and a TIA process: TIA working a while and quiet again in the same call is the same thing still, quiet
+          on another TIA process with the same number a new thing, as the watcher has it
   failed  the last call failed: the bridge, and the call's name and end
 """
 import html
@@ -280,8 +280,8 @@ class TiaDashboard(dashboard.Dashboard):
     the last minute and the TIAs left by bridges that ended. The state files read through Files (read_states), and the
     records too (run_records, running_previews); the tool logs through Logs, the change reports listed through
     ReportLists, with a key each in a round (reports) and in full with their subjects for status_project
-    (full_reports). A preview's server asked on a thread of its own (running_previews, Ask). A round notes which TIA
-    process a bridge's TIA's number was (tia_starts), and lets go of what is kept of a repo it did not read (let_go)."""
+    (full_reports). A preview's server asked on a thread of its own (running_previews, Ask). A round lets go of what is
+    kept of a repo it did not read (let_go)."""
 
     def __init__(self, procs, root, now=None, clock=time.monotonic):
         super().__init__(procs, dashboard.NoHerdr(), root, now=now, start_run=_no_run)
@@ -293,35 +293,14 @@ class TiaDashboard(dashboard.Dashboard):
         self.asked = {}         # ((record path, its stamp), its process's start, url) -> what its server said
         self.missed = {}        # the same -> (when to ask again, the wait before it) of a server that gave no answer
         self.asking = {}        # the same -> an Ask not answered by the end of the round that made it
-        self.tias = {}          # (bridge pid, its started, TIA pid) -> the start of the first TIA seen, of the last
         self.model = None
 
     def read(self):
         self.files.round()
         self.logs.round_folders, self.report_lists.round_repos = set(), set()
         self.model = super().read()
-        self.tia_starts(self.model['rows'])
         self.let_go()
         return self.model
-
-    def tia_starts(self, rows):
-        """Note on each bridge's row which TIA process its TIA's number was, as last seen running (tiaSeen): None for
-        the first seen with that number under that bridge, else its start. A gone TIA keeps the one last seen; a bridge
-        gone is let go of."""
-        kept = {}
-        for r in rows:
-            f = r['state']
-            key = (f.get('pid'), f.get('started'), (f.get('tia') or {}).get('pid'))
-            if r.get('orphan') or key[2] is None:
-                continue
-            first, last = self.tias.get(key) or (None, None)
-            made = (r.get('info') or {}).get('created')
-            if made:
-                first, last = first or made, made
-            if first:
-                kept[key] = (first, last)
-                r['tiaSeen'] = None if last == first else last.isoformat()
-        self.tias = kept
 
     def read_states(self, folder):
         """The watcher's state files, read through Files; it lets go of a file it saw left behind once that is gone."""
@@ -569,16 +548,17 @@ def need_key(r, s):
     f, need = r['state'], s['need']
     bridge = [f.get('pid'), f.get('started')]
     tia = (f.get('tia') or {}).get('pid')
+    made = (r.get('info') or {}).get('created')
+    tia_start = made.isoformat() if made else None
     if need == 'orphan':
-        made = (r.get('info') or {}).get('created')
-        parts = [tia, made.isoformat() if made else None]
+        parts = [tia, tia_start]
     elif need == 'closed':
-        parts = bridge + [tia] + ([r['tiaSeen']] if r.get('tiaSeen') else [])
+        parts = bridge + [tia]
     elif need == 'asks':
         p = f.get('lastPrompt') or {}
         parts = bridge + [p.get('at'), p.get('kind'), p.get('caption'), p.get('text')]
     elif need == 'quiet':
-        parts = bridge + [(f.get('operation') or {}).get('since')]
+        parts = bridge + [(f.get('operation') or {}).get('since'), tia_start]
     elif need == 'failed':
         last = f.get('lastOperation') or {}
         parts = bridge + [last.get('name'), last.get('ended')]

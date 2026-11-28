@@ -86,11 +86,12 @@ def number(token):
     return int(token) if token.lstrip('-').isdigit() else float(token)
 
 
-def bridge_settings(settings_path=BRIDGE_SETTINGS):
+def bridge_settings(settings_path=None):
     """TiaBridge\\settings.json beside this folder, decoded as the bridge decodes it. {} without a file, and for an empty
     file or a value that is no object, where the bridge runs on its defaults. Strict JSON only. SettingsUnreadable for
     any other text, and for what the bridge refuses in strict JSON: a number too large for a double (number), deep
     nesting and names (refused_in). A name has one value then, whatever its case (spelled)."""
+    settings_path = settings_path or BRIDGE_SETTINGS
     try:
         with open(settings_path, 'rb') as f:
             text = as_windows_powershell_reads(f.read())
@@ -114,10 +115,11 @@ def bridge_settings(settings_path=BRIDGE_SETTINGS):
     return settings if isinstance(settings, dict) else {}
 
 
-def projects_root(settings_path=BRIDGE_SETTINGS):
+def projects_root(settings_path=None):
     """projectsRoot of TiaBridge\\settings.json beside this folder, else the bridge's default. SettingsUnreadable for a
     file that cannot be read, and for a value that is no text or an empty one, which the bridge takes over its default:
     the bridge's folder is unknown then."""
+    settings_path = settings_path or BRIDGE_SETTINGS
     settings = bridge_settings(settings_path)
     name = spelled(settings, 'projectsRoot')
     if name not in settings:

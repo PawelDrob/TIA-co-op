@@ -673,6 +673,16 @@ class Needs(unittest.TestCase):
         self.keys(later)
         self.clock[0] += datetime.timedelta(minutes=6)
         self.assertEqual([first], self.keys(later), 'the worker started again')
+        self.procs.kill(300)
+        self.procs.add(300, memory=2 ** 30, created=self.clock[0])
+        self.assertEqual([], self.keys(), 'another TIA process with the same number, in the same call')
+        self.clock[0] += datetime.timedelta(minutes=6)
+        [other] = self.keys()
+        self.assertNotEqual(first, other, 'quiet on that one: a new thing')
+        later = self.new()
+        self.keys(later)
+        self.clock[0] += datetime.timedelta(minutes=6)
+        self.assertEqual([other], self.keys(later), 'the worker started again')
         self.bridge(operation=dict(op, since=iso(self.clock[0])))
         self.keys()
         self.clock[0] += datetime.timedelta(minutes=6)
@@ -701,22 +711,24 @@ class Needs(unittest.TestCase):
         self.assertNotEqual(first, second, 'another bridge')
 
     def test_tia_closed_twice_under_one_number(self):
+        """One key for any worker, started again or not, whatever it saw before: a TIA that is gone has no start to
+        read, so a second TIA that closes under the bridge and the number of the first is the same thing. A close the
+        extension did not say, for want of the focus, is said once by the key of the next; one it said is not said
+        again by a worker started again."""
         self.bridge()
         self.assertEqual([], self.keys())
         self.procs.kill(300)
         [first] = self.keys()
-        self.assertEqual(('closed', [first]), (first[0], self.keys(self.new())))
+        self.assertEqual('closed', first[0])
+        between = self.new()
+        self.assertEqual([first], self.keys(between), 'the worker started again with the close still there')
         self.procs.add(300, memory=2 ** 30, created=self.clock[0])
         self.assertEqual([], self.keys(), 'the bridge holds another TIA, which Windows gave the same number')
+        self.assertEqual([], self.keys(between))
         self.procs.kill(300)
-        [second] = self.keys()
-        self.assertNotEqual(first, second, 'that one closed too: a new thing')
-        self.assertEqual([second], self.keys())
-        self.assertEqual([first], self.keys(self.new()), 'a worker started again saw neither: one it said')
-        self.assertTrue(self.status.dashboards[self.root].tias)
-        os.remove(os.path.join(self.sessions, '200.json'))
-        self.keys()
-        self.assertEqual({}, self.status.dashboards[self.root].tias, 'the bridge gone: let go of')
+        self.assertEqual([first], self.keys(), 'that one closed too: the same thing')
+        self.assertEqual([first], self.keys(between), 'to a worker that saw only the second')
+        self.assertEqual([first], self.keys(self.new()), 'to a worker that saw neither')
 
     def test_a_tia_left_running(self):
         self.procs.kill(200)

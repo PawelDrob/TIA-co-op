@@ -3,7 +3,7 @@ import os
 import unittest
 
 from TiaAgentStatus import dashboard, state
-from TiaAgentStatus.tests.fakes import FakeProcesses, tempdir
+from TiaAgentStatus.tests.fakes import FakeProcesses
 from TiaChangeReports import theme
 from TiaVsCode.worker import cache, status, tests
 
@@ -21,10 +21,9 @@ class ThisPC(unittest.TestCase):
                          "the tree's settings file")
         for name, value in tests.THIS_PC.items():
             self.assertTrue(value is None or not same(value, os.environ[name]), name)
-        empty = os.path.join(tempdir(self), 'settings.json')
-        open(empty, 'w').close()
-        root = state.projects_root(empty)
+        root = state.projects_root()
         self.assertTrue(status.within(root, tests.GUARD), root)
+        self.assertTrue(status.within(state.sessions_dir(), tests.GUARD))
         if tests.THIS_PC['USERPROFILE']:
             self.assertFalse(same(os.path.join(tests.THIS_PC['USERPROFILE'], 'TIA-Projects'), root))
         self.assertFalse(os.path.exists(state.BRIDGE_SETTINGS), 'no test writes the guard')
