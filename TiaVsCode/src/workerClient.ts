@@ -18,18 +18,18 @@
 // Started as <clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker [--cache-dir FOLDER] in the clone's folder,
 // with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start
 // and by cloneChanged(), which the extension calls when tiaCoop.clonePath or the workspace's folders change. Each
-// request has an id of its own and its answer is matched by it. The worker answers one request at a time in the
-// order they came, but for status_snapshot, which it answers beside them (server.py). So a request's time runs only
-// while it is the oldest one waiting: the time the worker spends on it, not the time it waits behind others
-// (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the
-// worker, busy with it, is ended and replaced at once by a new one that gets the others; every method only reads, so
-// asking again is safe. The worker's stderr goes to the log a line each. A worker that cannot start (SetupError) is
-// logged at each try, of a request, of restart() or after a backoff, and refuses every request waiting with it; it
-// counts as no end, and the next request or restart() tries again. When the worker ends unasked, the request it
-// was answering is refused with WorkerStopped and what it said last on stderr, and a new worker starts after
-// BACKOFF[n] for the nth end in a row, the others sent to it; at the end after the last of BACKOFF, with no answer
-// between, the client gives up: every request is refused with WorkerGaveUp, saying so, until restart() or another
-// clone. A new worker has none of the old one's manifests: diff_object then answers UNKNOWN_MANIFEST.
+// request has an id of its own and its answer is matched by it. The worker answers status_snapshot beside the
+// others, and the others one at a time in the order they came (server.py). A request's time runs only while it is
+// the oldest one waiting, not while it waits behind others (TIMEOUTS). A request out of time is refused with
+// WorkerTimeout, and the worker, busy with it, is ended and replaced at once by a new one that gets the others;
+// every method only reads, so asking again is safe. The worker's stderr goes to the log a line each. A worker that
+// cannot start (SetupError) is logged at each try, of a request, of restart() or after a backoff, and refuses every
+// request waiting with it; it counts as no end, and the next request or restart() tries again. When the worker ends
+// unasked, the request it was answering (the oldest sent, a snapshot only when no other was sent) is refused with
+// WorkerStopped and what it said last on stderr, and a new worker starts after BACKOFF[n] for the nth end in a row,
+// the others sent to it; at the end after the last of BACKOFF, with no answer between, the client gives up: every
+// request is refused with WorkerGaveUp, saying so, until restart() or another clone. A new worker has none of the
+// old one's manifests: diff_object then answers UNKNOWN_MANIFEST.
 //
 // The .venv's python.exe is a launcher that runs the interpreter as a process of its own; ending the launcher ends
 // the interpreter too (the integration tests hold that none is left).
@@ -58,6 +58,7 @@ export const DEFAULT_TIMEOUT = 30_000;
 export const BACKOFF: readonly number[] = [500, 1_000, 2_000, 4_000, 8_000];
 const STOP_GRACE = 3_000;       // ms a worker has to end once its stdin is closed
 const STDERR_KEPT = 20;         // the last lines of stderr an end unasked is told with
+const BESIDE = 'status_snapshot';   // the method the worker answers beside the others (server.py)
 
 export type Log = (level: 'info' | 'warn' | 'error', text: string) => void;
 
@@ -181,7 +182,7 @@ export class WorkerClient {
     }
 
     statusSnapshot(projectsRoot?: string, workspace?: string[]): Promise<StatusSnapshot> {
-        return this.request('status_snapshot', { ...projectsRoot ? { projectsRoot } : {}, ...workspace ? { workspace } : {} });
+        return this.request(BESIDE, { ...projectsRoot ? { projectsRoot } : {}, ...workspace ? { workspace } : {} });
     }
 
     statusProject(name: string, projectsRoot?: string): Promise<ProjectStatus> {
@@ -371,7 +372,8 @@ export class WorkerClient {
         this.proc = undefined;
         const said = this.stderrTail.length ? `\n${this.stderrTail.join('\n')}` : '';
         this.opts.log('error', `worker ${how}${said}`);
-        const answering = [...this.pending.values()].find((p) => p.sent);
+        const sent = [...this.pending.values()].filter((p) => p.sent);
+        const answering = sent.find((p) => p.method !== BESIDE) ?? sent[0];
         if (answering) {
             clearTimeout(answering.timer);
             this.pending.delete(answering.id);

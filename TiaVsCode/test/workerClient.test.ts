@@ -161,6 +161,21 @@ test('a worker that ends unasked: the request it answered is refused with what i
         assert.ok(lines.some((l) => l.level === 'error' && /exit code 1/.test(l.text)));
     });
 
+test('a worker that ends unasked with a snapshot and a draw sent: the draw is refused, the snapshot goes to the next',
+    async (t) => {
+        const { c, workers } = client(t);
+        const snapshot = c.statusSnapshot();
+        const draw = c.diffObject('m1', 'block:a>b');
+        await delay(5);
+        workers[0].end(1, null);
+        const e = await draw.catch((x) => x);
+        assert.ok(e instanceof WorkerStopped && /while answering diff_object/.test(e.message), String(e));
+        await delay(40);                              // the backoff, 10 ms
+        assert.deepEqual(workers[1].received.map((r) => r.method), ['status_snapshot']);
+        workers[1].reply(workers[1].received[0].id, { projects: [] });
+        assert.deepEqual(await snapshot, { projects: [] });
+    });
+
 test('a new worker starts after an end unasked though nothing waits, after the backoff', async (t) => {
     const { c, workers } = client(t, { backoff: [60] }, (w, r) => w.reply(r.id, 1));
     await c.request('x');

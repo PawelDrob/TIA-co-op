@@ -11,6 +11,7 @@ import time
 import unittest
 from unittest import mock
 
+from TiaVsCode.worker import __main__ as process
 from TiaVsCode.worker.server import Worker, serve
 
 CLONE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -137,6 +138,16 @@ class InPieces(io.RawIOBase):
         return [x['id'] for x in self.got]
 
 
+class Gone(io.RawIOBase):
+    """A stream whose reader is gone."""
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        raise BrokenPipeError('the pipe is gone')
+
+
 class Beside(unittest.TestCase):
     """status_snapshot on a thread of its own beside the one that answers the other requests in turn."""
 
@@ -197,12 +208,6 @@ class Beside(unittest.TestCase):
         self.assertEqual(([1, 1], [1, 2]), (seen, sorted(out.ids())))
 
     def test_answers_that_cannot_be_written_end_it_and_are_raised(self):
-        class Gone(io.RawIOBase):
-            def writable(self):
-                return True
-
-            def write(self, b):
-                raise BrokenPipeError('the pipe is gone')
         read = []
 
         def lines():
@@ -213,6 +218,36 @@ class Beside(unittest.TestCase):
         with self.assertRaises(BrokenPipeError):
             serve(worker(self, echo=lambda **p: p), lines(), Gone())
         self.assertEqual([1, 2], read)
+
+    def test_after_an_answer_that_cannot_be_written_nothing_queued_is_handled(self):
+        all_read, handled = threading.Event(), []
+
+        def echo(**p):
+            all_read.wait(10)
+            handled.append(1)
+            return p
+
+        def lines():
+            for i in range(1, 4):
+                yield request(i, 'echo')
+            all_read.set()
+        with self.assertRaises(BrokenPipeError):
+            serve(worker(self, echo=echo), lines(), Gone())
+        self.assertEqual([1], handled)
+
+
+class Main(unittest.TestCase):
+    def test_a_thread_asks_for_pythons_lock_after_under_1_ms(self):
+        """On Windows a wait of 1 ms or more for it lasts a tick of the clock: a snapshot beside a draw waited one at
+        each file it read."""
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        seen = []
+        with (mock.patch.object(process, 'serve', lambda w, lines, out: seen.append(sys.getswitchinterval())),
+              mock.patch.object(process, 'Worker'),
+              mock.patch.object(sys, 'stdin', io.TextIOWrapper(io.BytesIO())),
+              mock.patch.object(sys, 'stdout', io.TextIOWrapper(io.BytesIO()))):
+            process.main([])
+        self.assertLess(seen[0], 0.001)
 
 
 class TheProcess(unittest.TestCase):

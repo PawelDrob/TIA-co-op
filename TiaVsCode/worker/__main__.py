@@ -25,8 +25,8 @@ def main(argv=None):
     sys.stdout = sys.stderr              # stdout carries the answers alone: a print anywhere goes to stderr
     sys.stdin.reconfigure(encoding='utf-8', errors='replace')     # a byte that is no UTF-8 ends no line: U+FFFD
     # How long a thread waits for Python's lock before it asks for it. On Windows a wait of 1 ms or more lasts a tick
-    # of the clock, about 15 ms, one under 1 ms none: a snapshot beside a draw waited a tick at each file it read,
-    # 0.5 s, where it takes 15 ms so
+    # of the clock, about 15 ms, and a shorter one none. With the default of 5 ms a snapshot beside a draw waited a
+    # tick at each file it read, about 500 ms in all; with 0.5 ms it takes 15 ms
     sys.setswitchinterval(0.0005)
     worker = Worker(cache_dir=a.cache_dir)
     try:

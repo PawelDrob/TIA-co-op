@@ -55,7 +55,7 @@ class Worker:
             'diff_manifest': self.changes.manifest,
             'diff_object': self.changes.diff_object,
             'commits': history.commits,
-            'status_snapshot': self._status_snapshot,
+            SNAPSHOT: self._status_snapshot,
             'status_project': self._status_project,
         }
 
@@ -146,13 +146,15 @@ def serve(worker, lines, out):
 
     def answer(q):
         for line in iter(q.get, None):
+            if failed:
+                continue                                 # out is gone: what is left is not answered
             try:
                 text = worker.handle(line)
                 if text is not None:
                     with lock:
                         out.write(text.encode('ascii') + b'\n')
                         out.flush()
-            except BaseException as ex:                  # noqa: BLE001 - out is gone: nothing more can be answered
+            except BaseException as ex:                  # noqa: BLE001 - out is gone (handle answers its own faults)
                 failed.append(ex)
     snapshots, others = queue.SimpleQueue(), queue.SimpleQueue()
     threads = [threading.Thread(target=answer, args=(q,), daemon=True) for q in (snapshots, others)]
