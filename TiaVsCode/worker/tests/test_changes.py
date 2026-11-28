@@ -699,12 +699,26 @@ class Manifests(Repo):
         self.assertEqual(1, sum(c[0] == 'hash-object' for c in seen), seen)                # each its own: 3
         self.assertEqual(1, sum(c[0] == 'ls-files' and '--cached' in c for c in seen), seen)
 
-    def test_a_draw_of_the_working_tree_hashes_it_once(self):
-        """After drawing, before storing: a write before the draw or while it runs is told by that one."""
+    def test_a_draw_of_the_working_tree_hashes_it_before_and_after(self):
+        """Only the working tree's own hashes: nothing of the report's or the HMI part's."""
         _put(self.repo, {A: CHANGED_A})
         m = self.manifest()
         seen = self.asked(lambda: self.diff(m, A))
-        self.assertEqual(1, sum(c[0] == 'hash-object' for c in seen), seen)                # before and after: 2
+        self.assertEqual(2, sum(c[0] == 'hash-object' for c in seen), seen)
+
+    def test_a_file_written_since_the_manifest_and_back_while_it_is_drawn(self):
+        """The draw may read the bytes written: told by the hash before it."""
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        _put(self.repo, {A: SRC.replace('Contact( #a )', 'Contact( #b )')})
+        draw = changes.compare_snapshots
+
+        def write_back_while_drawing(*args, **kwargs):
+            drawn = draw(*args, **kwargs)
+            _put(self.repo, {A: CHANGED_A})
+            return drawn
+        with mock.patch.object(changes, 'compare_snapshots', write_back_while_drawing):
+            self.assert_stale(m, A)
 
     def test_two_commits_read_before_are_not_read_again(self):
         commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})

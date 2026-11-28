@@ -40,12 +40,10 @@ table every .xml but the HMI's, as a table is drawn with the others; an HMI obje
 is drawn with that the files changed choose (Manifest.drawn_together: a block's blocks of its name as paired, a
 table's tables compared); and cache.RENDERER. A cached fragment is answered from memory and the cache, with no git.
 The manifest reads each side by its commit, resolved when it is made, and hashes the working tree before it reads it;
-after drawing an object of WORKTREE, before storing it, and when the draw fails, the worker hashes the working tree
-again: a file the object is drawn with that differs then from the manifest's, written before the draw or while it ran,
-or a pair no longer read as it was, is STALE_MANIFEST, so no fragment is stored under a key of another state, nor
-answered. A file written after the manifest and written back to its bytes before that hash is not told, though the
-draw may have read it in between (a hash before the draw too would tell it when written before the draw and back while
-it ran, at about 100 ms more a draw on the clones of ticket 13).
+before drawing an object of WORKTREE, after drawing it (before storing it) and when the draw fails, the worker hashes
+the working tree again: a file the object is drawn with that changed since the manifest, or a pair no longer read as
+it was, is STALE_MANIFEST, so no fragment is stored under a key of another state, nor answered. The hash before the
+draw tells a file written since the manifest and written back while the draw ran.
 """
 import collections
 import copy
@@ -313,6 +311,7 @@ class Changes:
         html = self.cache.get(k)
         if html is not None:
             return {'html': html, 'cached': True}
+        _same_working_tree(m, kind)                      # a write since the manifest, written back while it draws
         s7dcl.LANG = m.lang
         try:
             html = getattr(self, '_draw_' + kind)(m, source)
