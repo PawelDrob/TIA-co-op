@@ -352,7 +352,7 @@ class JsonClients(SetupCase):
 
             code, again = self.answered('--client', name)
             self.assertEqual(code, 0, again)
-            self.assertIn(f'ok       {topic}: the MCP server tia, in {path}', again)
+            self.assertIn(f"ok       {topic}: MCP server tia\n         {topic}: in {path}, tia is this clone's bridge\n", again)
             self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)
 
     def test_a_server_tia_of_null_is_none_and_named_it_is_added(self):
@@ -405,8 +405,8 @@ class JsonClients(SetupCase):
             code, out = self.answered('--client', name)
 
             self.assertEqual(code, 0, out)
-            self.assertIn(f'warning  {topic}: the MCP server tia in {path} runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1, '
-                          f"and stays. To make it this clone's, take tia out of {key} in", out)
+            self.assertIn(f"warning  {topic}: MCP server tia stays as it is. To make it this clone's, take tia out of {key} in", out)
+            self.assertIn(f'         {topic}: in {path}, tia runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1\n', out)
             self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {key: {'tia': other}})
 
     def test_a_file_with_comments_is_read_and_not_written(self):
@@ -425,7 +425,7 @@ class JsonClients(SetupCase):
             path.write_text(text.replace('"x"', '"tia": %s, "x"' % json.dumps(self.entry())), encoding='utf-8')
             code, out = self.answered('--client', name)
             self.assertEqual(code, 0, out)
-            self.assertIn(f'ok       {topic}: the MCP server tia', out)
+            self.assertIn(f'ok       {topic}: MCP server tia\n', out)
 
     def test_a_file_with_only_a_comma_before_a_bracket_is_said_so_and_not_written(self):
         for name, topic, path, key in self.each():
@@ -486,7 +486,7 @@ class Codex(SetupCase):
 
         code, again = self.answered('--client', 'codex')
         self.assertEqual(code, 0, again)
-        self.assertIn(f'ok       Codex: the MCP server tia, in {self.codex()}', again)
+        self.assertIn(f"ok       Codex: MCP server tia\n         Codex: in {self.codex()}, tia is this clone's bridge\n", again)
         self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
 
     def test_codex_home_moves_it(self):
@@ -528,7 +528,7 @@ class Codex(SetupCase):
                     code, out = self.answered(*named)
 
                     self.assertEqual(code, 0, out)
-                    self.assertIn(f'ok       Codex: the MCP server tia, in {self.codex()}', out)
+                    self.assertIn('ok       Codex: MCP server tia\n', out)
                     self.assertEqual([line for line in out.splitlines() if line.startswith('warning  Codex')], warned)
                     self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
 
@@ -622,7 +622,8 @@ class Codex(SetupCase):
         code, out = self.answered()
 
         self.assertEqual(code, 0, out)
-        self.assertIn(f'warning  Codex: the MCP server tia in {self.codex()} starts the bridge of this clone, and is turned off. To turn it on: enabled = true', out)
+        self.assertIn(f'warning  Codex: MCP server tia: to turn it on: enabled = true under [mcp_servers.tia] in {self.codex()}\n', out)
+        self.assertIn(f"         Codex: in {self.codex()}, tia is this clone's bridge, turned off\n", out)
         self.assertNotIn('ok       Codex', out)
         self.assertIn('- Turn on tia in Codex, as its line above says', out)
         self.assertNotIn('starts the bridge yet', out)
@@ -632,7 +633,7 @@ class Codex(SetupCase):
 class WhatAnEntryStarts(SetupCase):
     """Each client's entry tia. Setup reads one form, the one it writes and its texts give a person to paste, with this
     clone's script as text, case and the kind of slash aside: nothing is read from the disk. Any other entry that names
-    TiaBridge.ps1 is one setup cannot tell, which stays; one that names it nowhere starts another command."""
+    TiaBridge.ps1 is one setup cannot tell, which stays; one that names it nowhere runs another command."""
 
     TOPICS = {'vscode': 'VS Code', 'cursor': 'Cursor', 'codex': 'Codex', 'claude': 'Claude Code'}
 
@@ -667,27 +668,29 @@ class WhatAnEntryStarts(SetupCase):
         return [line for line in out.splitlines() if line[9:].startswith(topic + ':') and 'it ends' not in line], out[out.index('A person does these'):]
 
     def assert_this_clone(self, read, client):
+        """ok, in fixed words, and one fact line: the entry is this clone's bridge."""
         lines, _ = read
-        ok = {'vscode': 'VS Code: the MCP server tia, in ', 'cursor': 'Cursor: the MCP server tia, in ', 'codex': 'Codex: the MCP server tia, in ', 'claude': 'Claude Code: MCP server tia'}[client]
-        self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith('ok       ' + ok), lines)
+        topic = self.TOPICS[client]
+        self.assertEqual(len(lines), 2, lines)
+        self.assertEqual(lines[0], f'ok       {topic}: MCP server tia')
+        self.assertTrue(lines[1].startswith(f'         {topic}: ') and lines[1].endswith(", tia is this clone's bridge"), lines)
 
     def assert_cannot_tell(self, read, client):
         lines, steps = read
-        self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith(f'warning  {self.TOPICS[client]}: setup cannot tell what tia in '), lines)
-        self.assertIn("it names TiaBridge.ps1, and setup reads only this clone's, in the form it writes: powershell.exe -NoProfile -STA -ExecutionPolicy "
-                      f'Bypass -File {subprocess.list2cmdline([self.script()])}. It stays as it is. To have setup read it, put it in that form, or ', lines[0])
+        topic = self.TOPICS[client]
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[0].startswith(f'warning  {topic}: MCP server tia stays as it is. To have setup read it, put it in the form setup writes, '
+                                            f'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File {subprocess.list2cmdline([self.script()])}, or '), lines)
+        self.assertRegex(lines[1], rf'^         {topic}: in .+, tia runs ')
         self.assertIn(f'- In {self.TOPICS[client]}, tia is not yet the one setup writes for this clone: do what its line above says.', steps)
         self.assertNotIn('starts the bridge yet', steps)
 
     def assert_beside_yours(self, entry):
         """Claude Code: your Windows user's tia that is not this clone's stays as it is; --client claude-code adds this
-        clone's for this folder, which a session here starts."""
+        clone's for this folder."""
         path, text = self.put('claude', entry)
         _, out = self.answered()
-        self.assertIn("found    Claude Code: no MCP server tia of this clone for this folder only, beside the one of your Windows user, which is not "
-                      "this clone's. --client claude-code adds it", out)
+        self.assertIn("found    Claude Code: no MCP server tia of this clone for this folder only, beside your Windows user's. --client claude-code adds it", out)
         self.assertIn('- In Claude Code, tia is not yet the one setup writes for this clone: do what its line above says.', out)
         self.assertEqual(path.read_text(encoding='utf-8'), text)
         self.assertFalse(self.user_settings.exists())
@@ -695,7 +698,9 @@ class WhatAnEntryStarts(SetupCase):
         state = json.loads(path.read_text(encoding='utf-8'))
         self.assertEqual(state['mcpServers'], {'tia': entry})
         self.assertEqual(state['projects'][self.clone.as_posix()]['mcpServers']['tia'], {'type': 'stdio', **self.form()})
-        self.assertIn('done     Claude Code: MCP server tia registered for this folder; for your Windows user tia runs ', out)
+        self.assertIn("done     Claude Code: MCP server tia registered for this folder. To have this clone's for all folders, in place of the tia of your "
+                      'Windows user: in a terminal, claude mcp remove --scope user tia, then run this again with --client claude-code', out)
+        self.assertIn('         Claude Code: for your Windows user, tia runs ', out)
         self.assertIn('Read(//c/Work/Repos/**)', self.allow())
         path.unlink()
         self.user_settings.unlink()
@@ -782,14 +787,15 @@ class WhatAnEntryStarts(SetupCase):
                     for flags in ((), ('--client', client)):
                         self.assert_cannot_tell(self.read(client, entry, *flags), client)
 
-    def test_an_entry_that_names_the_bridge_nowhere_starts_another_command(self):
+    def test_an_entry_that_names_the_bridge_nowhere_runs_another_command(self):
         for client in self.TOPICS:
             with self.subTest(client):
                 lines, _ = self.read(client, {'command': 'node', 'args': ['server.js']})
                 self.assertNotIn('cannot tell', lines[0])
                 self.assertNotIn('in the form setup writes', lines[0])
+                self.assertTrue(lines[-1].endswith(', tia runs node server.js'), lines)
                 if client != 'claude':
-                    self.assertIn('runs node server.js, and stays', lines[0])
+                    self.assertIn("stays as it is. To make it this clone's", lines[0])
 
 
 class FollowedWordForWord(SetupCase):
@@ -884,14 +890,12 @@ class FollowedWordForWord(SetupCase):
             return lambda: edit(self.path_said(m.group(2)), without_tia(m.group(1))), flags
         if m := re.search(r'take \[mcp_servers\.tia\] out of (.+?), then run this again', line):
             return lambda: edit(self.path_said(m.group(1)), lambda text: re.sub(r'(?ms)^\[mcp_servers\.tia\]\n.*?(?=^\[|\Z)|^tia = [^\n]*\n', '', text)), flags
-        if m := re.search(r': take tia out of (.+\.mcp\.json)$', line):
-            return lambda: edit(Path(m.group(1)), without_tia('mcpServers')), flags
         if m := re.search(r'(--client \S+) adds it', line):
             return lambda: None, tuple(m.group(1).split())
-        if m := re.search(r'turned off in this folder.*To turn it on: /mcp in a session started in (.+)$', line):
+        if m := re.search(r'to turn it on in this folder: /mcp in a session started in (.+)$', line):
             return lambda: turn_on(m.group(1)), flags
-        if m := re.search(r'in (.+?) starts the bridge of this clone, and is turned off\. To turn it on: (enabled = true) under \[mcp_servers\.tia\]', line):
-            return lambda: edit(Path(m.group(1)), lambda text: text.replace('enabled = false', m.group(2))), flags
+        if m := re.search(r'to turn it on: (enabled = true) under \[mcp_servers\.tia\] in (.+)$', line):
+            return lambda: edit(Path(m.group(2)), lambda text: text.replace('enabled = false', m.group(1))), flags
         if m := re.search(r'set (\w+) = (\d+) under \[mcp_servers\.tia\] in (.+)$', line):
             key, value = m.group(1), m.group(2)
             return lambda: edit(Path(m.group(3)), lambda text: re.sub(rf'(?m)^{key} = .*\n', '', text).replace('[mcp_servers.tia]\n', f'[mcp_servers.tia]\n{key} = {value}\n')), flags
@@ -921,8 +925,9 @@ class FollowedWordForWord(SetupCase):
     def entries(self, client):
         """[(the entry tia, whether it starts here)] as the client's file holds them now, None for none; for Claude Code
         your Windows user's and this folder's, the folder's first, which a session here starts. Claude Code reads "", 0 and
-        false as null (EMPTY). This clone's .mcp.json is left out: a session here starts its tia only once a person has
-        approved it there, which no file shows, so setup cannot hold rule 1 for it and says so (the internals page)."""
+        false as null (EMPTY). This clone's .mcp.json is left out: a session here may take its tia once a person has
+        approved it there, which no file shows, so setup cannot hold rule 1 for it, and its ok says what taking it out
+        does (the internals page)."""
         if client == 'claude':
             state = self.claude_state()
             folder = state.get('projects', {}).get(self.clone.as_posix(), {})
@@ -950,21 +955,43 @@ class FollowedWordForWord(SetupCase):
         listed = 'claude --continue' in steps if client == 'claude' else bool(re.search(rf'- Restart [^\n]*{self.TOPICS[client]}', steps))
         return any(line.startswith('ok ') for line in self.lines_of(out, client)) or listed or (client == 'claude' and self.user_settings.exists())
 
+    # the prefix of a fact line: a note under its client's verdict
+    FACT = ' ' * 9
+    # what only a client's verdict says: what starts, and what in place of what
+    WHAT_STARTS = r'\bstarts?\b|\bin place of\b'
+    # the items of the person's list that say what follows from the verdicts: Claude Code's session, a restart, no client yet
+    LIST_VERDICTS = r'- (Claude Code: if a session|Restart |None of )'
+
     def steps_given(self, out, client):
-        """The lines of the client that give a person a step, and of those the warnings and the missing."""
-        lines = [line for line in self.lines_of(out, client) if not line.startswith(('ok ', 'done '))]
+        """The verdict lines of the client that give a person a step, and of those the warnings and the missing."""
+        lines = [line for line in self.lines_of(out, client) if not line.startswith(('ok ', 'done ', self.FACT))]
         return lines, [line for line in lines if line.startswith(('warning ', 'missing '))]
 
     def assert_no_word_of_what_it_runs(self, line):
-        """A line of an entry that is no server setup reads: it says so, and nothing of what the entry runs or starts, or
-        of a person's approval."""
+        """The fact line of an entry that is no server setup reads: it says so, and nothing of what the entry runs or
+        starts, or of a person's approval."""
+        self.assertTrue(line.startswith(self.FACT), line)
         self.assertIn('which setup cannot read as a server', line)
         self.assertNotRegex(line, r'\b(runs|starts|approves?)\b')
 
+    def assert_only_verdicts_say_what_starts(self, out):
+        """No line but a client's verdict says what starts or what comes in place of what: no fact line, no line of
+        another topic, no line that says what an entry is, and in the person's list no item but those that follow from
+        the verdicts (LIST_VERDICTS)."""
+        at = out.index('A person does these')
+        for line in out[:at].splitlines():
+            verdict = not line.startswith(self.FACT) and any(line[9:].startswith(topic + ':') for topic in self.TOPICS.values())
+            if not verdict or re.search(r'\btia (is|runs)\b', line):
+                self.assertNotRegex(line, self.WHAT_STARTS, f'a line that is no verdict:\n{out}')
+        for item in re.findall(r'(?m)^- .*', out[at:]):
+            if not re.match(self.LIST_VERDICTS, item):
+                self.assertNotRegex(item, self.WHAT_STARTS, f'an item of the list:\n{out}')
+
     def assert_the_rules_of_one_output(self, out, client):
-        """Rule 1, and the person's list against the lines (rules 3 and 4)."""
+        """Rule 1, the person's list against the lines (rules 3 and 4), and that only the verdicts say what starts."""
         steps = out[out.index('A person does these'):]
         topic = self.TOPICS[client]
+        self.assert_only_verdicts_say_what_starts(out)
         if self.claims_ok(out, client):
             self.assertTrue(self.starts_here(client), f'rule 1: ok said, and no session here starts this clone\'s bridge:\n{out}')
         if 'starts the bridge yet' in steps:     # how to name a client: only where no line of a client warns or gives a step
@@ -1019,26 +1046,38 @@ class FollowedWordForWord(SetupCase):
         for path in (self.vscode(), self.cursor(), self.codex()):      # each client found
             path.parent.mkdir(parents=True, exist_ok=True)
 
+    # this folder's tia turned off: with none of its own, with this clone's, another clone's, another command, cannot tell
+    OFF = ('off', 'this off', 'clone off', 'command off', 'unsure off')
+    # beside Claude Code's: another spelling of this folder with another command, turned off; another command in this clone's .mcp.json
+    BESIDE = ('spelling off', 'mcp.json')
+
     def cells(self):
-        """(client, its state, Claude Code's state of this folder) for every state: of Claude Code your Windows user's
-        against this folder's, which may also be turned off with none of its own or with this clone's."""
+        """(client, its state, Claude Code's state of this folder, what is beside it) for every state: of Claude Code your
+        Windows user's against this folder's, which may also be turned off (OFF), and a few of those with an entry
+        beside them (BESIDE)."""
         for client in ('vscode', 'cursor', 'codex'):
             for state in self.STATES + (('off', *self.CODEX_NO_SERVER) if client == 'codex' else ()):
-                yield client, state, None
+                yield client, state, None, None
         for user in self.STATES:
-            for local in (*self.STATES, 'off', 'this off'):
-                yield 'claude', user, local
+            for local in (*self.STATES, *self.OFF):
+                yield 'claude', user, local, None
+        for user, local, beside in itertools.product(('none', 'this', 'command', '{}'), ('none', 'off', 'this off', 'command off'), self.BESIDE):
+            yield 'claude', user, local, beside
 
-    def put_cell(self, client, state, local):
+    def put_cell(self, client, state, local, beside=None):
         self.clean()
         if client == 'claude':
             data = {'mcpServers': {'tia': self.entry(state)}} if state != 'none' else {}
+            data['projects'] = {}
             if local != 'none':
                 folder = {'disabledMcpServers': ['tia']} if local.endswith('off') else {}
-                here = self.entry('this' if local == 'this off' else local) if local != 'off' else None
-                if here is not None:
-                    folder['mcpServers'] = {'tia': here}
-                data['projects'] = {self.clone.as_posix(): folder}
+                if local != 'off':
+                    folder['mcpServers'] = {'tia': self.entry(local.removesuffix(' off'))}
+                data['projects'][self.clone.as_posix()] = folder
+            if beside == 'spelling off':
+                data['projects'][self.clone.as_posix().upper()] = {'mcpServers': {'tia': self.entry('command')}, 'disabledMcpServers': ['tia']}
+            if beside == 'mcp.json':
+                (self.clone / '.mcp.json').write_text(json.dumps({'mcpServers': {'tia': self.entry('command')}}), encoding='utf-8')
             self.claude_state(data)
         elif state != 'none':
             entry = self.entry('this' if state == 'off' else state)
@@ -1052,18 +1091,18 @@ class FollowedWordForWord(SetupCase):
         an entry of another only where its words say so. 3. Where it does not, every step given, in the lines and in the
         list, done as written from another drive, ends in ok within three runs, with one way in each output. 4. The list
         says to name a client only where no line of a client warns."""
-        for client, state, local in self.cells():
+        for client, state, local, beside in self.cells():
             for flags in ((), ('--client', self.NAMES[client])):
-                with self.subTest(client=client, state=state, local=local, flags=flags):
-                    self.put_cell(client, state, local)
+                with self.subTest(client=client, state=state, local=local, beside=beside, flags=flags):
+                    self.put_cell(client, state, local, beside)
                     out = self.setup_here(*flags)
                     self.assert_the_rules_of_one_output(out, client)
                     for empty in {state, local} & set(self.EMPTY):     # no line says that an empty entry runs or starts something
                         self.assertNotRegex(out, rf'\b(runs|starts) {re.escape(empty)}\W')
                     if state in self.CODEX_NO_SERVER:
-                        self.assert_no_word_of_what_it_runs(self.lines_of(out, client)[0])
+                        self.assert_no_word_of_what_it_runs(next(line for line in self.lines_of(out, client) if line.startswith(self.FACT)))
                     if not self.starts_here(client):
-                        self.put_cell(client, state, local)
+                        self.put_cell(client, state, local, beside)
                         self.follow(client, flags)
                         continue
                     todo, flagged = self.steps_given(out, client)
@@ -1076,7 +1115,7 @@ class FollowedWordForWord(SetupCase):
                             continue
                         self.follow(client, given, rounds=2)
                         if self.others(client) < before:
-                            self.assertIn('in place of that one', line)
+                            self.assertIn('in place of the tia of your Windows user', line)
 
     def test_the_rest_ends_in_ok_when_followed_word_for_word(self):
         """The states beside the grid: Codex's time limits, a cannot tell put in the form its line shows, the other
@@ -1091,12 +1130,12 @@ class FollowedWordForWord(SetupCase):
             with self.subTest('in the form', client=client):
                 self.clean()
                 self.put(client, self.entry('unsure'))
-                self.assertIn('put it in that form', self.lines_of(self.setup_here(), client)[0])
+                self.assertIn('put it in the form setup writes', self.lines_of(self.setup_here(), client)[0])
                 self.put(client, {**self.form(), **(self.LIMITS if client == 'codex' else {})})
                 self.follow(client, (), rounds=1)
         spelling = here.upper()      # a session reads a key with the drive in capitals; the clone in another case
-        for folder, said in (({'mcpServers': {'tia': tool}}, 'tia runs powershell.exe'), ({'mcpServers': {'tia': self.entry('unsure')}}, "which is not this clone's"),
-                             ({'disabledMcpServers': ['tia']}, 'turned off for a session started in'),
+        for folder, said in (({'mcpServers': {'tia': tool}}, 'tia runs powershell.exe'), ({'mcpServers': {'tia': self.entry('unsure')}}, 'tia runs powershell.exe -NoProfile -File'),
+                             ({'disabledMcpServers': ['tia']}, 'tia is turned off'), ({'mcpServers': {'tia': tool}, 'disabledMcpServers': ['tia']}, 'tool.ps1, turned off'),
                              *(({'mcpServers': {'tia': value}}, 'which setup cannot read as a server') for value in ({}, [], {'args': ['a']}, {'command': ''}))):
             with self.subTest('another spelling', folder=folder):
                 self.clean()
@@ -1106,7 +1145,7 @@ class FollowedWordForWord(SetupCase):
                 self.assertIn(said, line)
                 if 'cannot read' in said:
                     self.assert_no_word_of_what_it_runs(line)
-                self.assertTrue(line.endswith('It stays as it is'), line)
+                self.assertTrue(line.startswith(self.FACT), line)      # a fact, with no step
         with self.subTest('--dev'):
             self.clean()
             self.tracked_settings.write_text('{}')
@@ -1120,25 +1159,26 @@ class FollowedWordForWord(SetupCase):
             self.assertIn('ok       commit hook', out)
 
     def test_a_tia_of_this_clones_mcp_json_is_named_as_setup_reads_it(self):
-        """A server entry there that is not this clone's: what a session here starts once a person approves it, in place
-        of yours only where you have one. Any other value there: that setup cannot read it as a server, and how to clear
-        the line. With yours this clone's and with none of yours, then followed word for word."""
+        """A fact line of what it is, with yours this clone's and with none of yours, then followed word for word: at ok,
+        the one sentence of what taking it out does."""
+        mcp = self.clone / '.mcp.json'
+        keeps = f"ok       Claude Code: MCP server tia. Taking tia out of {mcp} keeps this clone's bridge the one that starts here"
         for project in (self.form(r'C:\Tools\tool.ps1'), self.entry('unsure'), *self.NO_SERVER):
             for user, flags in itertools.product(('none', 'this'), ((), ('--client', 'claude-code'))):
                 with self.subTest(project=project, user=user, flags=flags):
                     def put():
                         self.put_cell('claude', user, 'none')
-                        (self.clone / '.mcp.json').write_text(json.dumps({'mcpServers': {'tia': project}}), encoding='utf-8')
+                        mcp.write_text(json.dumps({'mcpServers': {'tia': project}}), encoding='utf-8')
                     put()
-                    line = next(line for line in self.lines_of(self.setup_here(*flags), 'claude') if '.mcp.json has' in line)
+                    line = next(line for line in self.lines_of(self.setup_here(*flags), 'claude') if line.startswith(self.FACT) and '.mcp.json' in line)
+                    self.assertTrue(line.startswith(f'{self.FACT}Claude Code: in {mcp}, tia '), line)
                     if project in self.NO_SERVER:
                         self.assert_no_word_of_what_it_runs(line)
                     else:
-                        self.assertIn('a session here starts it', line)
-                        self.assertTrue(line.split('. ')[0].endswith('once a person approves it there'), line)
-                        self.assertEqual('in place of the one of your Windows user' in line, user != 'none', line)
+                        self.assertIn(', tia runs powershell.exe ', line)
                     put()
                     self.follow('claude', flags)
+                    self.assertIn(keeps, self.lines_of(self.setup_here(*flags), 'claude'))      # the run after, where nothing changes
 
     def test_a_json_clients_tia_that_is_no_server_is_said_so_and_followed_word_for_word(self):
         for client, entry in itertools.product(('vscode', 'cursor'), self.NO_SERVER):
@@ -1146,7 +1186,7 @@ class FollowedWordForWord(SetupCase):
                 with self.subTest(client=client, entry=entry, flags=flags):
                     self.clean()
                     self.put(client, entry)
-                    self.assert_no_word_of_what_it_runs(self.lines_of(self.setup_here(*flags), client)[0])
+                    self.assert_no_word_of_what_it_runs(self.lines_of(self.setup_here(*flags), client)[1])
                     self.put(client, entry)
                     self.follow(client, flags)
 
@@ -1178,14 +1218,14 @@ class FollowedWordForWord(SetupCase):
             with self.subTest(user=user, local=local):
                 self.put_cell('claude', user, local)
                 for _ in range(3):
-                    shown = [f for f in setup.server_step(claude) if f.kind not in ('ok', 'change')]
+                    shown = [f for f in setup.server_step(claude) if f.kind not in ('ok', 'change', 'note')]
                     if not shown:
                         break
                     self.in_a_terminal(shown[0].commands)
                 for finding in setup.server_step(claude):
                     if finding.kind == 'change':      # Register, as the window's button does
                         finding.make()
-                self.assertEqual([f.kind for f in setup.server_step(claude)], ['ok'])
+                self.assertEqual([f.kind for f in setup.server_step(claude) if f.kind != 'note'], ['ok'])
                 self.assertTrue(setup.claude_starts_this_clone())
 
 
@@ -1261,29 +1301,28 @@ class EveryType(SetupCase):
                     self.codex().write_text(text, encoding='utf-8')
                     self.every_step(setup)
 
-    def test_the_words_for_an_entry_say_runs_or_starts_only_of_a_server(self):
-        """said_of, over each value a JSON or TOML file can hold, as the entry and as each field of a server entry: it says
-        an entry runs or starts something only where it is an object with a command that is a text and not empty."""
+    def test_the_words_for_an_entry_say_what_it_is_and_runs_only_of_a_server(self):
+        """said_of, over each value a JSON or TOML file can hold, as the entry and as each field of a server entry, on and
+        turned off: it says what the entry is, runs only where it is an object with a command that is a text and not
+        empty, and never what a session or a client starts."""
         import tomllib
         setup = self.setup_module()
         values = [*self.JSON, *(tomllib.loads(f'v = {value}')['v'] for value in self.TOML)]
         entries = [*values, *({**self.entry(), field: value} for field in self.FIELDS for value in values), {'command': 'node', 'args': ['x.js']},
                    {'url': 'http://localhost:1'}]
-        by, instead = 'a session here', ' in place of the one of your Windows user'
-        for entry in entries:
-            with self.subTest(entry=entry):
-                said = setup.said_of(entry, by, instead)
+        for entry, off in itertools.product(entries, (False, True)):
+            with self.subTest(entry=entry, off=off):
+                said, then = setup.said_of(entry, off), ', turned off' if off else ''
+                for text in said[1:]:
+                    self.assertNotRegex(text.replace(setup.written(entry), ''), r'\b(starts?|session|place|approves?)\b')
                 if isinstance(entry, dict) and isinstance(entry.get('command'), str) and entry['command'] != '':
                     self.assertIn(said.kind, ('this', 'unsure', 'other'))
-                    self.assertRegex(said.line, r'^(runs |starts the bridge of this clone$)')
-                    if said.kind != 'this':
-                        self.assertTrue(said.line.endswith(f', and {by} starts it{instead}'), said)
+                    self.assertIn(said.line, (f"is this clone's bridge{then}", f'runs {setup.written(entry)}{then}'))
                     continue
                 self.assertEqual(said.kind, 'none')
-                self.assertEqual(said.line, f'is {setup.written(entry)}, which setup cannot read as a server')
-                self.assertEqual((said.shown, said.detail), ('none setup can read as a server', f'is {setup.written(entry)}'))
-                for text in said[1:]:
-                    self.assertNotRegex(text.replace(setup.written(entry), ''), r'\b(runs|starts|session)\b')
+                self.assertEqual(said.line, f'is {setup.written(entry)}, which setup cannot read as a server{then}')
+                self.assertEqual((said.shown, said.detail), (f'none setup can read as a server{then}', f'is {setup.written(entry)}'))
+                self.assertNotRegex(said.line.replace(setup.written(entry), ''), r'\bruns\b')
 
 
 class ClaudeCodeScopes(SetupCase):
@@ -1309,7 +1348,7 @@ class ClaudeCodeScopes(SetupCase):
 
                 _, out = self.answered()
 
-                self.assertEqual('in this folder tia runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1' in out, read, out)
+                self.assertEqual('Claude Code: in this folder, tia runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1\n' in out, read, out)
                 self.assertNotIn('another spelling', out)
 
     def test_a_tia_under_another_spelling_of_this_folder_is_named_and_stays(self):
@@ -1327,15 +1366,13 @@ class ClaudeCodeScopes(SetupCase):
                 code, out = self.answered()
 
                 self.assertEqual(code, 0, out)
-                said = (f'warning  Claude Code: MCP server tia: in {key}, this folder in another spelling, tia runs powershell.exe -NoProfile -STA '
-                        '-ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1, and a session started there starts it. It stays as it is')
+                said = f'         Claude Code: in {key}, this folder in another spelling, tia runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1\n'
                 self.assertEqual(said in out, named, out)
                 self.assertIn('ok       Claude Code: MCP server tia', out)
         self.state({'mcpServers': {'tia': self.mine()}}, posix.upper())
-        self.assertNotIn('another spelling', self.answered()[1])
+        self.assertIn(f"         Claude Code: in {posix.upper()}, this folder in another spelling, tia is this clone's bridge\n", self.answered()[1])
         self.state({'disabledMcpServers': ['tia']}, posix.upper())
-        self.assertIn(f'warning  Claude Code: MCP server tia: turned off for a session started in {posix.upper()}, this folder in another spelling. '
-                      'It stays as it is', self.answered()[1])
+        self.assertIn(f'         Claude Code: in {posix.upper()}, this folder in another spelling, tia is turned off\n', self.answered()[1])
 
     def test_a_folder_with_tia_turned_off_says_so_and_starts_no_bridge_as_codex_turned_off(self):
         self.state({'disabledMcpServers': ['tia']})
@@ -1343,7 +1380,8 @@ class ClaudeCodeScopes(SetupCase):
         code, out = self.answered()
 
         self.assertEqual(code, 0, out)
-        self.assertIn(f'warning  Claude Code: MCP server tia: turned off in this folder, so a session here does not start it. To turn it on: /mcp in a session started in {self.clone}', out)
+        self.assertIn(f'warning  Claude Code: MCP server tia: to turn it on in this folder: /mcp in a session started in {self.clone}\n', out)
+        self.assertIn('         Claude Code: in this folder, tia is turned off\n', out)
         self.assertNotIn('claude --continue', out)
         self.assertIn('- Turn on tia in Claude Code, as its line above says', out)
         self.assertNotIn('starts the bridge yet', out)
@@ -1367,7 +1405,7 @@ class ClaudeCodeScopes(SetupCase):
 
                     self.assertEqual(self.user_settings.exists(), rules, out)
 
-    def test_this_folders_tia_of_another_command_is_the_one_a_session_here_starts(self):
+    def test_this_folders_tia_of_another_command_comes_before_yours(self):
         self.state({'mcpServers': {'tia': {'command': 'node', 'args': ['x.js']}}})
 
         _, out = self.answered()
@@ -1376,15 +1414,20 @@ class ClaudeCodeScopes(SetupCase):
         self.assertFalse(self.user_settings.exists())
 
     def test_another_tia_in_this_clones_mcp_json_is_named(self):
-        (self.clone / '.mcp.json').write_text(json.dumps({'mcpServers': {'tia': {'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, r'C:\Tools\tool.ps1']}}}), encoding='utf-8')
-        said = f'warning  Claude Code: MCP server tia: {self.clone / ".mcp.json"} has a tia too: it runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1, and a session here starts it'
-        for here, user, warned in ((None, True, True), (None, False, True), ({'mcpServers': {'tia': self.mine()}}, True, False)):
+        """A fact line for .mcp.json's tia wherever it is there; ok beside it, with yours this clone's and none of this
+        folder's, says what taking it out does."""
+        mcp = self.clone / '.mcp.json'
+        mcp.write_text(json.dumps({'mcpServers': {'tia': {'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, r'C:\Tools\tool.ps1']}}}), encoding='utf-8')
+        said = f'         Claude Code: in {mcp}, tia runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File C:\\Tools\\tool.ps1\n'
+        keeps = f"ok       Claude Code: MCP server tia. Taking tia out of {mcp} keeps this clone's bridge the one that starts here\n"
+        for here, user, ok in ((None, True, keeps), (None, False, None), ({'mcpServers': {'tia': self.mine()}}, True, 'ok       Claude Code: MCP server tia\n')):
             with self.subTest(here=here, user=user):
                 self.state(here, user=user)
 
                 _, out = self.answered()
 
-                self.assertEqual(said in out, warned, out)
+                self.assertIn(said, out)
+                self.assertEqual([line + '\n' for line in out.splitlines() if line.startswith('ok       Claude Code:')], [ok] if ok else [], out)
 
 
 class SeveralClients(SetupCase):

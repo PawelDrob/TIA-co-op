@@ -49,7 +49,7 @@ class Folder(Rows):
 
     def expected(self, stored, new_rules, old_rules):
         if stored == 'same':
-            return 'ok', [f'Folder: {NEW}', 'The bridge makes its sessions folder there, _bridge\\sessions, each time a client starts it.']
+            return 'ok', [f'Folder: {NEW}', 'The bridge makes its sessions folder there, _bridge\\sessions, when a client runs it.']
         lines = ['Not saved. Save writes:', f'Folder: {NEW}' + (f' (in place of {OLD})' if stored == 'other' else ''), 'Saved in: TiaBridge\\settings.json']
         if stored == 'other' and old_rules == 'some':
             lines.append(f"Claude Code's allow rules on the old folder move to this one, in {self.user_settings}.")
@@ -108,22 +108,22 @@ class Server(Rows):
                                'Claude Code')
 
     def expected(self, user, local):
-        """(state, [(the start of each text, its commands' starts)])."""
-        if local in ('clone', 'command'):       # a session here starts that one, whatever your Windows user's is
+        """(state, [(the start of each text, its commands' starts)]): the verdict, then a fact of each entry there."""
+        said = {'this': "this clone's bridge.", 'clone': "a server that is not this clone's.", 'command': "a server that is not this clone's."}
+        facts = ([(f'For your Windows user, tia is {said[user]}', [])] if user != 'none' else []) + ([(f'In this folder, tia is {said[local]}', [])] if local != 'none' else [])
+        if local in ('clone', 'command'):       # this folder's comes before your Windows user's
             too = ' too' if user == 'this' else ''
-            return 'missing', [("In this folder tia is a server that is not this clone's, and a session here starts it" + (' in place of the one of your Windows user' if user != 'none' else '') + '. It stays as it is. '
-                                f'To start this clone here{too}, run these in a terminal, then press Refresh and Register:', REMOVE_LOCAL)]
-        if user == 'none' and local == 'this':      # a session here starts this clone already
-            return 'todo', [('Registered for this folder only: it starts the bridge of this clone. Register adds it for your Windows '
-                             'user too, for sessions in other folders,', ['claude mcp add --scope user tia'])]
+            return 'missing', [(f"This folder's stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:", REMOVE_LOCAL), *facts]
+        if user == 'none' and local == 'this':
+            return 'todo', [('Registered for this folder only. Register adds it for your Windows user too, for sessions in other folders,', ['claude mcp add --scope user tia']), *facts]
         if user == 'none':
             return 'todo', [('Not registered. Register adds it for your Windows user,', ['claude mcp add --scope user tia'])]
         if user == 'this':
-            return 'ok', [('Registered for your Windows user: it starts the bridge of this clone.', [])]
+            return 'ok', [('Set up for this clone.', []), *facts]
         if local == 'none':
-            return 'todo', [("Not registered. Register adds it for this folder only, beside the one of your Windows user, which is not this clone's,",
-                             ['claude mcp add --scope local tia'])]
-        return 'ok', [("Registered for this folder; the one of your Windows user is not this clone's.", ['claude mcp remove --scope user tia'])]
+            return 'todo', [("Not registered. Register adds it for this folder only, beside your Windows user's,", ['claude mcp add --scope local tia']), *facts]
+        return 'ok', [("Set up for this clone. To have this clone's for all folders, in place of the tia of your Windows user, run this in a terminal, then press Refresh and Register:",
+                       ['claude mcp remove --scope user tia']), *facts]
 
     def test_every_combination_reads_as_written_each_text_before_its_commands(self):
         setup = self.setup_module()
@@ -141,28 +141,27 @@ class Server(Rows):
 
     def test_what_another_one_runs_is_in_the_detail(self):
         setup = self.setup_module()
-        self.assertEqual(self.server_row(setup, 'clone', 'none').details, [f'For your Windows user tia runs {FORM}{OTHER_CLONE}.'])
-        self.assertEqual(self.server_row(setup, 'this', 'command').details, [f'In this folder tia runs {FORM}{COMMAND}.'])
-        self.assertEqual(self.server_row(setup, 'command', 'clone').details, [f'In this folder tia runs {FORM}{OTHER_CLONE}.'])
+        self.assertEqual(self.server_row(setup, 'clone', 'none').details, [f'For your Windows user, tia runs {FORM}{OTHER_CLONE}.'])
+        self.assertIn(f'In this folder, tia runs {FORM}{COMMAND}.', self.server_row(setup, 'this', 'command').details)
+        self.assertIn(f'In this folder, tia runs {FORM}{OTHER_CLONE}.', self.server_row(setup, 'command', 'clone').details)
 
-    def test_the_command_says_once_that_this_folder_starts_another_and_adds_nothing_beside_it(self):
-        """Your Windows user's tia none or this clone's: a session here starts this folder's, so --client claude-code adds
-        nothing, and the run fails until this folder's is taken out."""
+    def test_the_command_says_once_what_this_folders_is_and_adds_nothing_beside_it(self):
+        """Your Windows user's tia none or this clone's, and this folder's another command: one fact line of it, and a
+        verdict that adds nothing; the run fails until this folder's is taken out."""
         setup = self.setup_module()
         for user in ('none', 'this'):
             with self.subTest(user=user):
                 self.server_row(setup, user, 'command')
                 code, out = self.answered()      # the command, in a process of its own with the fixture's environment
                 self.assertEqual(code, 1, out)
-                lines = [line for line in out.splitlines() if 'in this folder tia runs' in line]
-                self.assertEqual(len(lines), 1, out)
-                self.assertTrue(lines[0].startswith(f'missing  Claude Code: MCP server tia: in this folder tia runs {FORM}{COMMAND}, and a session here starts it'
-                                                    + (' in place of the one of your Windows user' if user == 'this' else '') + '. It stays as it is.'), out)
+                lines = [line for line in out.splitlines() if 'in this folder' in line]
+                self.assertEqual(lines, [f'         Claude Code: in this folder, tia runs {FORM}{COMMAND}'], out)
+                self.assertIn('missing  Claude Code: MCP server tia of this folder stays as it is. To start this clone here' + (' too' if user == 'this' else '') + ':', out)
                 self.assertNotIn('registered, user scope', out)
 
 
 class NoServer(Rows):
-    """Each row that names a tia setup cannot read as a server, as the window shows it: Claude Code's of this folder, of
+    """Each fact that names a tia setup cannot read as a server, as the window shows it: Claude Code's of this folder, of
     your Windows user, of another spelling of this folder and of this clone's .mcp.json; VS Code's, Cursor's and Codex's.
     Its sentence says so, and its detail gives the value as it is, with no word of what it runs or starts."""
     # each value there, as setup writes it
@@ -177,10 +176,10 @@ class NoServer(Rows):
             mcp.write_text(json.dumps({'mcpServers': {'tia': project}}))
         return model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={'Claude Code': setup.server_step('claude')}), 'Claude Code')
 
-    def assert_row(self, row, sentence, details):
+    def assert_row(self, row, sentence, detail):
         self.assertIn(sentence, row.text.split('\n'), row.text)
-        self.assertEqual(row.details, details)
-        for text in (sentence, *details):
+        self.assertIn(detail, row.details)
+        for text in (sentence, detail):
             self.assertNotRegex(text, r'\b(runs|starts)\b')
 
     def test_each_claude_code_row_says_so(self):
@@ -190,19 +189,17 @@ class NoServer(Rows):
         for written, value in self.VALUES.items():
             with self.subTest(value=value, of='this folder'):
                 self.assert_row(self.claude_row(setup, {'projects': {here: {'mcpServers': {'tia': value}}}}),
-                                'In this folder tia is none setup can read as a server. It stays as it is. To start this clone here, run these in a terminal, '
-                                'then press Refresh and Register:', [f'In this folder tia is {written}.'])
+                                'In this folder, tia is none setup can read as a server.', f'In this folder, tia is {written}.')
             with self.subTest(value=value, of='your Windows user'):
-                row = self.claude_row(setup, {'mcpServers': {'tia': value}})
-                self.assertEqual(row.details, [f'For your Windows user tia is {written}.'])
-                self.assertNotRegex(row.text, r'\b(runs|starts)\b')
+                self.assert_row(self.claude_row(setup, {'mcpServers': {'tia': value}}),
+                                'For your Windows user, tia is none setup can read as a server.', f'For your Windows user, tia is {written}.')
             with self.subTest(value=value, of='another spelling'):
                 self.assert_row(self.claude_row(setup, {'mcpServers': {'tia': this}, 'projects': {there: {'mcpServers': {'tia': value}}}}),
-                                f'In {there}, this folder in another spelling, tia is none setup can read as a server. It stays as it is.', [f'In {there} tia is {written}.'])
+                                f'In {there}, this folder in another spelling, tia is none setup can read as a server.',
+                                f'In {there}, this folder in another spelling, tia is {written}.')
             with self.subTest(value=value, of='.mcp.json'):
                 self.assert_row(self.claude_row(setup, {}, value),
-                                "This clone's .mcp.json has a tia too, which is none setup can read as a server. Taking it out of .mcp.json clears this line; then press Refresh.",
-                                [f'In .mcp.json tia is {written}.'])
+                                "In this clone's .mcp.json, tia is none setup can read as a server.", f"In this clone's .mcp.json, tia is {written}.")
 
     def test_each_row_of_vs_code_cursor_and_codex_says_so(self):
         setup = self.setup_module()
@@ -216,10 +213,10 @@ class NoServer(Rows):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding='utf-8')
                 row = model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={topic: step()}), topic)
-                sentence = row.text.split('\n')[0]
-                self.assertTrue(sentence.startswith('Its tia is none setup can read as a server, so it stays as it is. To have setup read it, put it in the form below, or take '),
-                                sentence)
-                self.assert_row(row, sentence, [f'tia is {written}.'])
+                verdict, said = row.text.split('\n')
+                self.assertTrue(verdict.startswith('It stays as it is. To have setup read it, put it in the form below, or take '), verdict)
+                where = setup.short(path)
+                self.assert_row(row, f'In {where}, tia is none setup can read as a server.', f'In {where}, tia is {written}.')
                 path.unlink()
 
 
