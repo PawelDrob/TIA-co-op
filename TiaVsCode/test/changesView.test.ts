@@ -23,6 +23,7 @@ import { stub, Uri } from './vscodeStub';
 const ROOT = path.join(__dirname, '..', '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const TAGS = 'plc/tags/Plant.xml';
+const SHARED = '0f345d1c030cb248305df4ad756a56028fd16432';      // a shared index's id, as git names it
 
 // The staged side holds A changed; the working tree B removed, the tag table changed and a file the report does not
 // read
@@ -787,10 +788,10 @@ async function asks(v: ReturnType<typeof views>, what: () => Promise<unknown>): 
 }
 
 test('what an event of a repo is, and the view it asks: a file of the working tree TIA Changes; HEAD and any file of '
-    + '.git but the refs and those NO_EVENT names TIA Changes only when git gives the repo otherwise; HEAD, its '
-    + 'branch, another branch, a tag or packed-refs TIA History; a change report both; a file NO_EVENT names, a lock, '
-    + 'or a file '
-    + 'of the git folder of a repo inside, neither; once, a while after the last', async (t) => {
+    + '.git but the refs, a lock, a shared index and the names of NO_EVENT, TIA Changes only when git gives the repo '
+    + 'otherwise; HEAD, its branch, another branch, a tag or packed-refs TIA History; a change report both; a lock, a '
+    + 'shared index, a name of NO_EVENT or a file of the git folder of a repo inside, neither; once, a while after the '
+    + 'last', async (t) => {
     const top = repo(t);
     const branch = git(top, 'symbolic-ref', 'HEAD').trim();         // refs/heads/ and git's first branch
     const v = views(t, [top], answers());
@@ -824,6 +825,8 @@ test('what an event of a repo is, and the view it asks: a file of the working tr
         ['.git/modules/lib/logs/HEAD', 'changed', '', 'none'],          // of any part
         ['.git/index.lock', 'created', '', 'none'],
         ['.git/info/exclude.lock', 'created', '', 'none'],
+        [`.git/sharedindex.${SHARED}`, 'changed', '', 'none'],          // what a read writes with a split index
+        [`.git/modules/lib/sharedindex.${SHARED}`, 'created', '', 'none'],
         [`.git/${branch}`, 'changed', HISTORY, '0110'],                 // the branch HEAD names
         [`.git/${branch}.lock`, 'created', '', 'none'],                 // its lock, before git renames it
         ['.git/refs/heads/other', 'changed', HISTORY, '0010'],
@@ -959,7 +962,7 @@ test('the first read not back yet: NO_REPO is false, so VS Code shows no welcome
 test('a worktree of git: its git folder and the common one, outside the tree, are watched too; of what git writes in '
     + "the common folder, the main tree's HEAD and index, and the files NO_EVENT names, are no change of the worktree; "
     + 'its refs are, and its other files, as info/exclude and config, when git gives the worktree otherwise',
-async (t) => {
+    async (t) => {
     const top = repo(t);
     const main = git(top, 'symbolic-ref', 'HEAD').trim();
     const wt = path.join(tempDir(t), 'Plant-wt');
@@ -1015,6 +1018,8 @@ async (t) => {
         "the worktree's own config.worktree, which leaves out one more");
     git(top, 'config', 'user.name', 'Other');
     assert.equal(await gives(v, GIVES.config(common)), '', "another setting in the common folder's config");
+    assert.equal(await costs(v, GIVES.sharedIndex(own, SHARED)), 'nothing; 0 checks',
+        "a read in the worktree with a split index, which freshens its own git folder's shared index");
 });
 
 test('the open folders changed: the repos looked for again, and the old ones no longer watched', async (t) => {

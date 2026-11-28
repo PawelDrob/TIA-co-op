@@ -218,6 +218,9 @@ export const GIVES = {
         ...(dir === common ? [[at(dir, 'ORIG_HEAD'), 'created'] as Given[number]] : []), [at(dir, 'index'), 'changed'],
         [at(dir, 'logs/HEAD'), 'changed'], [at(common, `logs/${branch}`), 'changed'], [at(common, branch), 'changed'],
         ...each(top, 'changed', changed)],
+    // A git command that reads the index (git status, check-ignore, the worker's), with a split index: the shared
+    // index's update alone, its time freshened. A write of the index makes a new one beside the index's own event
+    sharedIndex: (dir: string, id: string): Given => [[at(dir, `sharedindex.${id}`), 'changed']],
     // An edit of info/exclude, a line appended to it: the file alone
     exclude: (dir: string): Given => [[at(dir, 'info/exclude'), 'changed']],
     // git config of a setting: config by its lock

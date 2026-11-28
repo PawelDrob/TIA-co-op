@@ -19,7 +19,8 @@
 //                                                      ignores (logs\, the bridge's session files), nor for the
 //                                                      events of Discard's own files
 //   any other file of its git folders, but those       TIA Changes as for the index: git's state decides, as such a
-//   repos.ts gives no event of (NO_EVENT)              file may say what git ignores (info\exclude, config)
+//   repos.ts gives no event of (a .lock, a             file may say what git ignores (info\exclude, config)
+//   sharedindex.<id>, the names of NO_EVENT)
 //   a file outside the repo that says what git         neither: no watcher of the repo sees it (repos.ts)
 //   ignores: the global and system config, and the
 //   ignore file they name or git's default one

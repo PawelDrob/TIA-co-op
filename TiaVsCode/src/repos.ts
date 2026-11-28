@@ -11,10 +11,10 @@
 //                   events, as an export or a git command writes many files; each true when one of the events was:
 //                     files    a file of the working tree, a change report too; a file git ignores too, as TIA
 //                              Changes asks git about each (changesView.ts). And every file of the tree's git folder
-//                              and of the common folder that NO_EVENT does not name and that is no ref or HEAD: the
-//                              index, info/exclude, config, config.worktree, and any other file, which may say what
-//                              git ignores or lists. Git's state decides (a git status), not a list of the files
-//                              that count
+//                              and of the common folder that is no ref, no HEAD, no .lock, no sharedindex.<id> and
+//                              none NO_EVENT names: the index, info/exclude, config, config.worktree, and any other
+//                              file, which may say what git ignores or lists. Git's state decides (a git status), not
+//                              a list of the files that count
 //                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
 //                              commit may be another
 //                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is
@@ -22,8 +22,8 @@
 //                              counts
 //                   and paths, those files of the working tree, each once, as the repo names them (with /)
 //                   No change:
-//                     of the git folders, the files NO_EVENT names, with why; and in a worktree, the common folder's
-//                     HEAD and index, the main tree's
+//                     of the git folders, a .lock, a sharedindex.<id> and the files NO_EVENT names, each with why
+//                     (over NO_EVENT); and in a worktree, the common folder's HEAD and index, the main tree's
 //                     a path with a .git part below the top: the git folder of a repo inside the working tree, whose
 //                     writes git does not ignore (seen on git: the outer git status gives only "? inner/", and git
 //                     check-ignore inner/.git/index exits 1)
@@ -86,8 +86,7 @@ export const REPORTS = ['changes', 'reports'];
 
 // Of the git folder and the common folder, the files that are no change, by a part of their name (as a submodule's git
 // folder, .git/modules/<name>/, holds the same names), and why: each is written by a commit, a pull, a stage or a fetch
-// (seen on VS Code's watcher), or by git's state asked, and would ask it for nothing. Also a .lock, which git writes
-// before it renames it to the file, whose event comes.
+// (seen on VS Code's watcher), or by git's state asked, and would ask it for nothing.
 //   objects, logs                              the commits and the refs' history: what git status gives is in the
 //                                              index, HEAD and the refs
 //   COMMIT_EDITMSG, FETCH_HEAD, ORIG_HEAD      a commit's message, what a fetch got, HEAD before a pull: the same
@@ -95,8 +94,17 @@ export const REPORTS = ['changes', 'reports'];
 //                                              change of this tree
 //   fsmonitor--daemon                          with core.fsmonitor set, each git status writes a file there: each
 //                                              check of git's state would begin the next
+// And by the file's name, not in NO_EVENT:
+//   a .lock                                    git writes it before it renames it to the file, whose event comes
+//   sharedindex.<id> (shared)                  with a split index (core.splitIndex, git update-index --split-index),
+//                                              each git command that reads the index freshens the file's time (seen on
+//                                              VS Code's watcher: an update of it alone), so each check of git's state
+//                                              would begin the next; git writes a new one only with a new index, whose
+//                                              event comes
 export const NO_EVENT = new Set(['objects', 'logs', 'COMMIT_EDITMSG', 'FETCH_HEAD', 'ORIG_HEAD', 'worktrees',
     'fsmonitor--daemon']);
+
+const shared = (parts: string[]) => parts[parts.length - 1].startsWith('sharedindex.');
 
 const key = (p: string) => path.normalize(p).toLowerCase();
 
@@ -202,7 +210,7 @@ export class Repos implements vscode.Disposable {
             } else if (parts[0] === 'refs' && !name.endsWith('.lock')) {
                 e.refs = true;
                 w.refsChanged.add(name);
-            } else if (name.endsWith('.lock') || parts.some((p) => NO_EVENT.has(p))
+            } else if (name.endsWith('.lock') || parts.some((p) => NO_EVENT.has(p)) || shared(parts)
                 || (inOwn === undefined && (name === 'HEAD' || name === 'index'))) {
                 return;
             } else if (name === 'HEAD') {

@@ -46,7 +46,8 @@
 //   every command      -C <the top folder> (toplevel: the folder), so diff.relative has nothing to cut;
 //                      --literal-pathspecs, as a TIA name may hold a character a glob reads ([, *, ?), but for
 //                      check-ignore, which refuses it and reads its paths as they are;
-//                      --no-optional-locks, so a read writes no index (and gives no event of it, repos.ts);
+//                      --no-optional-locks, so a read writes no index (and gives no event of it, repos.ts); with a
+//                      split index it still freshens the time of sharedindex.<id>, which repos.ts gives no event of;
 //                      core.quotepath=off, and -z wherever git lists paths, which it then writes as they are, a TIA
 //                      name outside ASCII too
 //   git diff           --no-renames: with renames on (diff.renames, git's default) a file moved and its new name added
