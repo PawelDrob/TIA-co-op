@@ -20,7 +20,7 @@
 // and by cloneChanged(), which the extension calls when tiaCoop.clonePath or the workspace's folders change. Each
 // request has an id of its own and its answer is matched by it. The worker answers status_snapshot beside the
 // others, and the others one at a time in the order they came (server.py). A request's time runs only while it is
-// the oldest one waiting, not while it waits behind others (TIMEOUTS). A request out of time is refused with
+// the oldest one waiting, not while an older one waits (TIMEOUTS). A request out of time is refused with
 // WorkerTimeout, and the worker, busy with it, is ended and replaced at once by a new one that gets the others;
 // every method only reads, so asking again is safe. The worker's stderr goes to the log a line each. A worker that
 // cannot start (SetupError) is logged at each try, of a request, of restart() or after a backoff, and refuses every

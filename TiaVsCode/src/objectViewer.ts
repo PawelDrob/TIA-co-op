@@ -27,7 +27,8 @@
 //     drawing differs from the last one written: the same drawing leaves the page as it stands. A page written again
 //     starts afresh, folds and zoom as drawn.
 //   - shows only the answer of the draw it asked for last; an older one that comes later is dropped.
-// The worker answers one request at a time, so a view waits while another's file is drawn.
+// The worker answers view_object and diff_object one at a time in the order they came (server.py), so a view waits
+// while another's file is drawn.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';

@@ -141,7 +141,8 @@ def _error(rid, code, message):
 def serve(worker, lines, out):
     """Answers each line of lines (str) on out (a binary stream), a whole line at a time, flushed after each; ends with
     lines, once every request read is answered. A status_snapshot goes to a thread of its own, every other line to one
-    thread in the order they came. A fault in writing an answer ends the reading and is raised."""
+    thread in the order they came. A fault in writing an answer ends the reading at the next line, or when lines end,
+    and is raised."""
     lock, failed = threading.Lock(), []
 
     def answer(q):
