@@ -32,7 +32,7 @@ from TiaChangeReports.iface import FIELDS, _value, block_rows, props_rows       
 from TiaChangeReports.scl_colours import of_network                                  # noqa: E402
 from TiaChangeReports.render_lad import Layout                                       # noqa: E402
 from TiaChangeReports.s7dcl import scl_lines                                         # noqa: E402
-from TiaChangeReports.seqmatch import SequenceMatcher                               # noqa: E402
+from TiaChangeReports.seqmatch import SequenceMatcher                                # noqa: E402
 from TiaChangeReports.source import GitSnapshot, _git, git_snapshots, stem           # noqa: E402
 
 ROOTS = ('plc/blocks/', 'plc/types/', 'library/types/')     # the folders both formats hold, from a side's root

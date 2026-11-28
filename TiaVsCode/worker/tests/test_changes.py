@@ -15,7 +15,7 @@ import unittest
 from html import unescape
 from unittest import mock
 
-from TiaChangeReports import plctags
+from TiaChangeReports import hmi, plctags, source
 from TiaChangeReports.__main__ import main as report
 from TiaChangeReports.page import NOT_SHOWN
 from TiaChangeReports.tests.test_change_reports import LIB_META, META, RES, SRC, _git, _put
@@ -748,6 +748,51 @@ class Manifests(Repo):
         self.diff(self.manifest('HEAD~1', 'HEAD'), A)
         seen = self.asked(lambda: self.diff(self.manifest('HEAD~1', 'HEAD', lang='de-DE'), A))
         self.assertEqual([], [c for c in seen if c[0] in ('ls-tree', 'grep', 'cat-file')], seen)
+
+    def out(self, repo, *args, input=None):
+        """What git args prints in repo, stripped."""
+        return subprocess.run(['git', '-C', repo, *args], capture_output=True, check=True,
+                              input=input).stdout.decode().strip()
+
+    def alone(self, *ids, repo=None):
+        """The manifest of ids and the html of A, as a worker in a process that kept nothing gives them."""
+        w = worker(self)
+        with mock.patch.multiple(source, _of_commits=source._Kept(source.KEPT_BYTES),
+                                 _blob_bytes=source._Kept(source.KEPT_BYTES),
+                                 _blob_greps=source._Kept(source.KEPT_GREPS)), \
+                mock.patch.multiple(hmi.sides, _commit_files=hmi.sides.Kept(hmi.sides.KEPT),
+                                    _blob_bytes=hmi.sides.Kept(hmi.sides.KEPT_BYTES)):
+            m = self.manifest(*ids, repo=repo or self.repo, w=w)
+            return m, self.diff(m, A, w=w)['html']
+
+    def test_a_replacement_made_since_is_read(self):
+        """git reads a commit's replacement (refs/replace/) in its place: the same two ids, another tree."""
+        commit(self.repo, {A: CHANGED_A})
+        ids = self.out(self.repo, 'rev-parse', 'HEAD~1', 'HEAD').split()
+        first = self.diff(self.manifest(*ids), A)['html']
+        _put(self.repo, {A: CHANGED_A.replace('I_Contact( #a )', 'I_Contact( #c )')})
+        _git(self.repo, 'add', A)
+        other = self.out(self.repo, 'commit-tree', self.out(self.repo, 'write-tree'), '-p', ids[0], '-m', 'other')
+        _git(self.repo, 'reset', '-q', '--hard')
+        _git(self.repo, 'replace', ids[1], other)
+        again = self.manifest(*ids)
+        self.assertNotEqual(first, self.diff(again, A)['html'])
+        m, html = self.alone(*ids)
+        self.assertEqual(({**m, 'manifest': ''}, html), ({**again, 'manifest': ''}, self.diff(again, A)['html']))
+
+    def test_two_repos_in_one_process_read_their_own(self):
+        """A clone whose blob of a block is replaced: the same ids, other bytes."""
+        commit(self.repo, {A: CHANGED_A})
+        ids = self.out(self.repo, 'rev-parse', 'HEAD~1', 'HEAD').split()
+        clone = os.path.join(self.tmp, 'Copy')
+        _git(self.tmp, 'clone', '-q', self.repo, clone)
+        other = self.out(clone, 'hash-object', '-w', '--stdin',
+                         input=CHANGED_A.replace('I_Contact( #a )', 'I_Contact( #c )').encode())
+        _git(clone, 'replace', self.out(clone, 'rev-parse', '%s:%s' % (ids[1], A)), other)
+        mine = self.diff(self.manifest(*ids), A)['html']
+        theirs = self.diff(self.manifest(*ids, repo=clone), A)['html']
+        self.assertNotEqual(mine, theirs)
+        self.assertEqual(self.alone(*ids, repo=clone)[1], theirs)
 
     def test_named_revisions_are_drawn_as_they_named_when_the_manifest_was_made(self):
         commit(self.repo, {MAIN: MAIN_XML})                    # SimaticML: its kind is read by the revision

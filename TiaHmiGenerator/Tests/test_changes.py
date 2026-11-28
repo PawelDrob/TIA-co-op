@@ -1,5 +1,6 @@
 """HMI changes between two sides (sides.py, changes.py): the hmi/ part of the change report, on fixture repos with
 commits."""
+import collections
 import json
 import msvcrt
 import os
@@ -197,14 +198,42 @@ class KeptTest(RepoCase):
         self.assertEqual(2, parsed.call_count)          # the edited screen's two sides; every screen's: 4
         self.assertEqual((first.objects, first.docs), (again.objects, again.docs))
 
+    def asked(self, rev, state):
+        """The git commands a GitSide of rev runs under the repo's state, reading Kept.xml, and what it read."""
+        with mock.patch.object(sides, '_git', wraps=sides._git) as git:
+            read = sides.GitSide(self.repo.path, rev, state=state).read('hmi/screens/Kept.xml')
+        return [c.args[1] for c in git.call_args_list], read
+
     def test_a_commit_by_its_full_id_is_listed_and_read_once(self):
         self.two_commits()
         head = self.head()
-        sides.GitSide(self.repo.path, head).read('hmi/screens/Kept.xml')
-        with mock.patch.object(sides, '_git', wraps=sides._git) as git:
-            again = sides.GitSide(self.repo.path, head)
-            again.read('hmi/screens/Kept.xml')
-        self.assertEqual(['rev-parse'], [c.args[1] for c in git.call_args_list])   # its label's: a short id grows
+        self.asked(head, 'one')
+        self.assertEqual(['rev-parse'], self.asked(head, 'one')[0])            # its label's: a short id grows
+        self.asked(head, None)
+        self.assertEqual(['rev-parse', 'ls-tree', 'cat-file'], self.asked(head, None)[0])   # none kept without one
+
+    def test_what_is_kept_is_the_state_s(self):
+        """The caller's state names the repo and its replacements (refs/replace/), which git reads in an object's
+        place: a blob's here."""
+        self.two_commits()
+        head = self.head()
+        _, kept = self.asked(head, 'before')
+        blob = self.repo.git('rev-parse', '%s:hmi/screens/Kept.xml' % head).strip()
+        other = self.repo.git('hash-object', '-w', '--', self.repo.export(
+            'screen', 'Kept', document('screen', 'Kept', [rect('r2')], Number=1))).strip()
+        self.repo.git('replace', blob, other)
+        self.assertEqual(kept, self.asked(head, 'before')[1])
+        self.assertNotEqual(kept, self.asked(head, 'after')[1])
+        self.assertEqual(self.asked(head, None)[1], self.asked(head, 'after')[1])
+
+    def test_a_commit_replaced_is_listed_under_the_new_state(self):
+        self.two_commits()
+        head, parent = self.head(), self.repo.git('rev-parse', 'HEAD~1').strip()
+        files = sides.GitSide(self.repo.path, head, state='before').files()
+        self.repo.git('replace', head, parent)
+        self.assertEqual(files, sides.GitSide(self.repo.path, head, state='before').files())
+        self.assertEqual(sides.GitSide(self.repo.path, parent).files(),
+                         sides.GitSide(self.repo.path, head, state='after').files())
 
     def test_a_name_is_listed_each_time(self):
         self.two_commits()
@@ -241,6 +270,77 @@ class KeptTest(RepoCase):
         self.assertEqual(('xxxx', None, 'xxxx'), (kept.get('a'), kept.get('b'), kept.get('c')))
         kept.put('d', 'x' * 20)                         # alone over: kept, the others go
         self.assertEqual((None, 'x' * 20, 20), (kept.get('a'), kept.get('d'), kept.held))
+
+
+class PartsTest(RepoCase):
+    """compare reads of a document only the parts it asks of its kind (changes._Doc): a part another kind never asks
+    may refuse a document, and the comparison lists what it lists and raises where it raises without what is kept."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(changes, '_docs', Kept(changes.KEPT_BYTES)))   # none of another test's
+
+    def put(self, rel, data):
+        with open(os.path.join(self.repo.path, *rel.split('/')), 'wb') as f:
+            f.write(data)
+
+    @staticmethod
+    def latin(text):
+        """text declared and written in ISO-8859-1."""
+        return text.replace('encoding="utf-8"', 'encoding="ISO-8859-1"').encode('latin-1')
+
+    def test_a_tag_table_in_another_encoding_is_compared(self):
+        """strip, which reads UTF-8 alone, is a drawn document's or a list's."""
+        path = self.repo.write('hmi/tags/Motors.xml', tag_table('Motors', [tag('Speed', 'Speed')]))
+        self.repo.commit()
+        self.put(path, self.latin(tag_table('Motors', [tag('Speed', 'Speed', comment='Vitesse à froid')])))
+        self.assertEqual('changed', self.obj(self.compare('HEAD'), 'Motors', 'tagtable')['state'])
+
+    def test_a_cycle_with_no_element_with_an_id_is_compared(self):
+        """The Number, which needs one, is a drawn document's or a renameable one's left unpaired. The member
+        comparison reads nothing of a root without one, so the cycle is listed as the same."""
+        path = self.repo.write('hmi/cycles/Fast.xml', cycle('Fast'))
+        self.repo.commit()
+        self.put(path, b'<?xml version="1.0" encoding="utf-8"?><Document><Engineering version="V20" /></Document>')
+        self.assertEqual('same', self.obj(self.compare('HEAD'), 'Fast', 'cycle')['state'])
+
+    def test_a_screen_with_no_element_with_an_id_before_is_compared(self):
+        """A drawn document's Number is its after side's where it has one: the before side's, read with its parts,
+        raises nowhere."""
+        path = self.repo.export('screen', 'Main', document('screen', 'Main', [rect('Box')], Number=1))
+        self.put(path, b'<?xml version="1.0" encoding="utf-8"?><Document><Engineering version="V20" /></Document>')
+        self.repo.commit()
+        self.repo.export('screen', 'Main', document('screen', 'Main', [rect('Box')], Number=1))
+        self.assertEqual(('changed', '1'), tuple(self.obj(self.compare('HEAD'), 'Main', 'screen')[k]
+                                                 for k in ('state', 'number')))
+
+    def test_a_screen_in_another_encoding_still_raises(self):
+        path = self.repo.export('screen', 'Main', document('screen', 'Main', [rect('Box')], Number=1))
+        self.repo.commit()
+        self.put(path, self.latin(document('screen', 'Main', [rect('Boîte')], Number=1)))
+        with self.assertRaises(UnicodeDecodeError):
+            self.compare('HEAD')
+
+    def test_each_part_is_read_of_the_kinds_that_ask_it(self):
+        self.repo.export('screen', 'Main', document('screen', 'Main', [rect('Box')], Number=1))
+        self.repo.export('textlist', 'Modes', text_list('Modes', [(0, 'Off')]))
+        self.repo.write('hmi/tags/Motors.xml', tag_table('Motors', [tag('Speed', 'Speed')]))
+        self.repo.commit()
+        self.repo.export('screen', 'Main', document('screen', 'Main', [rect('Box', left=50)], Number=1))
+        self.repo.export('textlist', 'Modes', text_list('Modes', [(0, 'On')]))
+        self.repo.write('hmi/tags/Motors.xml', tag_table('Motors', [tag('Speed', 'Speed', comment='new')]))
+        asked = collections.defaultdict(set)
+
+        def counted(name, read):
+            def counted_read(raw, tree):
+                asked[name].add(ET.fromstring(raw).find('.//Name').text)
+                return read(raw, tree)
+            return counted_read
+        parts = {name: counted(name, read) for name, read in changes._PARTS.items()}
+        with mock.patch.object(changes, '_PARTS', parts):
+            self.compare('HEAD')
+        self.assertEqual({'number': {'Main'}, 'uses': {'Main'}, 'field_uses': {'Modes'},
+                          'stripped': {'Main', 'Modes'}}, dict(asked))
 
 
 class ScreenChangesTest(RepoCase):

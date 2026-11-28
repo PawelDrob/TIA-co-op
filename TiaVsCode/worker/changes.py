@@ -57,8 +57,8 @@ from TiaChangeReports import hmi, plctags, s7dcl
 from TiaChangeReports.compare import compare_snapshots
 from TiaChangeReports.otherfiles import other_files
 from TiaChangeReports.page import _folders, across_names, render
-from TiaChangeReports.source import (GIT_CONTEXT, LOADED, _in_layout, commit_tree, git_snapshots, not_compared,
-                                     pair_blocks, skipped, stem)
+from TiaChangeReports.source import (GIT_CONTEXT, LOADED, REPO_STATE, _in_layout, commit_tree, git_snapshots,
+                                     not_compared, pair_blocks, skipped, stem)
 
 from . import cache as cache_code
 from .objects import DRAWN_WITH, TIA
@@ -97,6 +97,15 @@ def toplevel(repo):
     return os.path.normpath(git(repo, 'rev-parse', '--show-toplevel').decode('utf-8').strip())
 
 
+def top_and_state(repo):
+    """(the top, the repo's state) of the repo holding the folder repo, in one git rev-parse: the state as
+    source.repo_state gives it, which what is kept of the repo is read under."""
+    if not os.path.isdir(repo):
+        raise ValueError('not a folder: %s' % repo)
+    top, state = git(repo, 'rev-parse', '--show-toplevel', *REPO_STATE).decode('utf-8').split('\n', 1)
+    return os.path.normpath(top), state
+
+
 def commit_of(top, rev):
     """The commit a revision names (STAGED: the index as a commit)."""
     if rev == STAGED:
@@ -125,10 +134,10 @@ def drawn(path):
     return path.endswith(LOADED) or path.startswith(HMI_ROOTS)
 
 
-def rev_ids(top, commit):
+def rev_ids(top, commit, state=None):
     """{path: blob id} of the files of a commit that a drawing reads, from the report's listing of it, which it keeps
-    for the snapshots of that commit (source.commit_tree)."""
-    return {path: oid for path, oid in commit_tree(top, commit).items() if drawn(path)}
+    under the repo's state for the snapshots of that commit (source.commit_tree)."""
+    return {path: oid for path, oid in commit_tree(top, commit, state).items() if drawn(path)}
 
 
 def worktree(top):
@@ -156,8 +165,9 @@ class Manifest:
     repo (laid_out, as git_snapshots decided it for both; before_laid_out the before side's own), the blocks as paired,
     the tag tables the sides list (tables), the HMI part's comparison (hmi_changes, None without), the files not
     compared, and the objects: {id: (what the answer holds, what drawing it takes)}; once made, what it was read from
-    (reading: the top, the two commits, the language and the labels) and its answer but its id (answer). A manifest
-    of two commits read before is a copy of the one kept, with an id of its own: nothing of it changes."""
+    (reading: the top, the repo's state, the two commits, the language and the labels) and its answer but its id
+    (answer). A manifest of two commits read before in a repo of the same state is a copy of the one kept, with an id
+    of its own: all it is made from is kept under that state (source.repo_state), so nothing of it changes."""
 
     def __init__(self, top, rev2, lang, before, after, commits, ids_b, ids_a, blocks, tables, hmi_changes,
                  files_not_compared):
@@ -216,12 +226,12 @@ class Changes:
     def __init__(self, cache):
         self.cache = cache
         self._manifests = collections.OrderedDict()
-        self._rev_ids = collections.OrderedDict()   # (top, commit) -> rev_ids, of the newest 2 * KEPT commits used
+        self._rev_ids = collections.OrderedDict()   # (state, top, commit) -> rev_ids, of the newest 2 * KEPT used
 
-    def _ids(self, top, commit):
-        k = (top, commit)
+    def _ids(self, state, top, commit):
+        k = (state, top, commit)
         if k not in self._rev_ids:
-            self._rev_ids[k] = rev_ids(top, commit)     # a commit never changes
+            self._rev_ids[k] = rev_ids(top, commit, state)  # a commit never changes in a repo of that state
             while len(self._rev_ids) > 2 * KEPT:
                 self._rev_ids.popitem(last=False)
         self._rev_ids.move_to_end(k)
@@ -230,18 +240,18 @@ class Changes:
     def manifest(self, repo: str, rev1: str, rev2: str = WORKTREE, lang: str = 'en-US'):
         if rev1 == WORKTREE:
             raise ValueError('rev1 is a commit or STAGED: the working tree is only ever the after side (rev2)')
-        top = toplevel(repo)
+        top, state = top_and_state(repo)
         c1, c2 = commit_of(top, rev1), None if rev2 == WORKTREE else commit_of(top, rev2)
-        ids_b, work = self._ids(top, c1), None           # before reading: a write after it is STALE_MANIFEST
+        ids_b, work = self._ids(state, top, c1), None    # before reading: a write after it is STALE_MANIFEST
         if c2 is None:
             ids_a, _, files = worktree(top)
             work = (files, ids_a)
         else:
-            ids_a = self._ids(top, c2)
+            ids_a = self._ids(state, top, c2)
         s7dcl.LANG = lang
         labels = [None if c is None else '%s (staged)' % os.path.basename(top) if rev == STAGED else label(top, rev, c)
                   for rev, c in ((rev1, c1), (rev2, c2))]       # the working tree keeps its own
-        reading = (top, c1, c2, lang, tuple(labels))
+        reading = (top, state, c1, c2, lang, tuple(labels))
         if c2 is not None:                               # two commits read before: that answer, as a manifest of its own
             kept = next((k for k in reversed(self._manifests.values()) if k.reading == reading), None)
             if kept is not None:
@@ -250,9 +260,9 @@ class Changes:
                 self._keep(m)
                 return {'manifest': m.id, **m.answer}
         # by commit: a name may name another one when a block is drawn
-        before, after = git_snapshots(top, c1, c2, work, labels)
-        pair = (hmi.sides_of(top, c1, c2, work=work, labels=labels) if hmi.has_files(before.found(), after.found())
-                else None)
+        before, after = git_snapshots(top, c1, c2, work, labels, kept=state)
+        pair = (hmi.sides_of(top, c1, c2, work=work, labels=labels, kept=state)
+                if hmi.has_files(before.found(), after.found()) else None)
         blocks = pair_blocks(before, after)
         tables = plctags.compare(before, after)
         hmi_changes = hmi.compare([pair])[0] if pair else None

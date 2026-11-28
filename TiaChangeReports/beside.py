@@ -72,7 +72,7 @@ def align(xs, ys, *levels):
         return []
     out, i0, j0 = [], 0, 0
     for i, j, n in SequenceMatcher(None, [levels[0](x) for x in xs], [levels[0](y) for y in ys],
-                                           autojunk=False).get_matching_blocks():
+                                   autojunk=False).get_matching_blocks():
         out += [(i0 + a, j0 + b) for a, b in align(xs[i0:i], ys[j0:j], *levels[1:])]
         out += [(i + k, j + k) for k in range(n)]
         i0, j0 = i + n, j + n

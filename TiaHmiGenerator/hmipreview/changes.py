@@ -43,8 +43,8 @@ The drawn documents and text lists of both sides are kept for the page (docs: {i
 and indentation}, equal ones once); an object names its ids in bdoc / adoc.
 
 What is read of a document whether it changed or not (its Number, its links, its text for the page) is kept by its
-bytes in the process (_read, KEPT_BYTES): a document both sides hold the same is parsed once, a changed one again for
-its changes.
+bytes in the process (_Doc, KEPT_BYTES), each part read for the kinds compare asks it of: a document both sides
+hold the same is parsed once, a changed one again for its changes.
 """
 import base64
 import collections
@@ -337,31 +337,48 @@ def uses(tree):
 
 # --- compare --------------------------------------------------------------------------------------------------
 
-@dataclass(frozen=True)
-class _Read:
-    """What compare reads of a document whether it changed or not: its Number, its links (uses, field_uses) and its
-    text for the page (strip)."""
-    number: object
-    uses: frozenset
-    field_uses: frozenset
-    stripped: str
+class _Doc:
+    """What compare reads of a document's bytes whether it changed or not: its Number, its links (uses, field_uses)
+    and its text for the page (strip). compare asks only some parts of a kind (_ASKED): a part may refuse a document
+    of another kind, a tag table with no element with an ID or in another encoding. The parts of its kind are read
+    while its first tree is at hand, each kept with what it raised, which is raised where compare asks that part;
+    another part is read when asked."""
 
+    def __init__(self, raw, kind, tree):
+        self.raw, self._parts = raw, {}
+        for name in _ASKED.get(kind, ()):
+            self._read(name, lambda: tree)
+
+    def _read(self, name, tree):
+        try:
+            self._parts[name] = _PARTS[name](self.raw, tree), None
+        except Exception as ex:                          # raised where it is asked, as without what is kept
+            self._parts[name] = None, ex
+
+    def part(self, name, tree):
+        """Part name (_PARTS) of the document, from tree(), its parsed tree, where it needs one."""
+        if name not in self._parts:
+            self._read(name, tree)
+        value, error = self._parts[name]
+        if error is not None:
+            raise error
+        return value
+
+
+_PARTS = {'number': lambda raw, tree: attribute(root_of(tree()), 'Number'),
+          'uses': lambda raw, tree: frozenset(uses(tree())),
+          'field_uses': lambda raw, tree: frozenset(field_uses(tree())),
+          'stripped': lambda raw, tree: strip(raw)}
+# What compare asks of a kind: of a drawn document its Number (also where a renameable one is left unpaired), links
+# and text, of a text or graphic list its field links and text, of the others nothing.
+_ASKED = {**{kind: ('number', 'uses', 'stripped') for kind in DRAWN},
+          **{kind: ('field_uses', 'stripped') for kind in EMBEDDED if kind not in DRAWN}}
 
 # A document is read once per content in a process that compares the same documents again and again (the VS Code
 # worker), the newest up to KEPT_BYTES of their bytes and texts: most of a comparison's time went to parsing every
-# screen of both sides, changed or not.
+# screen of both sides, changed or not. Its text has at most as many characters as it has bytes.
 KEPT_BYTES = 48 << 20
-_reads = Kept(KEPT_BYTES, lambda raw, read: len(raw) + len(read.stripped))     # bytes -> _Read
-
-
-def _read(raw):
-    """The _Read of a document's bytes; ET.ParseError for bytes that do not parse (nothing kept)."""
-    got = _reads.get(raw)
-    if got is None:
-        tree = ET.fromstring(raw)
-        got = _reads.put(raw, _Read(attribute(root_of(tree), 'Number'), frozenset(uses(tree)),
-                                    frozenset(field_uses(tree)), strip(raw)))
-    return got
+_docs = Kept(KEPT_BYTES, lambda raw, doc: 2 * len(raw))     # bytes -> _Doc
 
 
 def _set_label(sd, which):
@@ -388,30 +405,40 @@ def compare(before, after, before_set='tia', after_set='tia', devices=None, all_
     raw, trees = {}, {}
 
     def read(sd, e):
-        """What is read of a document whatever changed (_Read)."""
         key = (id(sd), e.path)
         if key not in raw:
             raw[key] = sd.read(e.path)
-        return _read(raw[key])
+        return raw[key]
 
     def tree(sd, e):
         key = (id(sd), e.path)
         if key not in trees:
-            read(sd, e)
-            trees[key] = ET.fromstring(raw[key])
+            trees[key] = ET.fromstring(read(sd, e))
         return trees[key]
+
+    def doc(sd, e):
+        """The _Doc of a document, its bytes parsed the first time they are seen: ET.ParseError (nothing kept). Its
+        tree is kept for this comparison only where it is read for a change (tree)."""
+        key = (id(sd), e.path)
+        got = _docs.get(read(sd, e))
+        if got is None:
+            got = _docs.put(raw[key], _Doc(raw[key], e.kind, trees[key] if key in trees else ET.fromstring(raw[key])))
+        return got
+
+    def part(sd, e, name):
+        return doc(sd, e).part(name, lambda: tree(sd, e))
 
     skipped = []
     for sd, own, other in ((before, bdocs, adocs), (after, adocs, bdocs)):
         for k in [k for k in keys if needed(own, other, k)]:
             try:
-                read(sd, own[k])
+                doc(sd, own[k])
             except ET.ParseError as ex:             # left out on both sides, named; the rest is compared
                 skipped.append((own.pop(k).path, 'unreadable: %s' % ex))
                 other.pop(k, None)
     pairs = [(k, k) for k in keys if k in bdocs and k in adocs]
     pairs += _renamed([k for k in bdocs if k not in adocs], [k for k in adocs if k not in bdocs],
-                      lambda k: read(before, bdocs[k]).number, lambda k: read(after, adocs[k]).number)
+                      lambda k: part(before, bdocs[k], 'number'), lambda k: part(after, adocs[k], 'number'))
     paired_b = {b for b, _ in pairs}
     paired_a = {a for _, a in pairs}
     pairs += [(k, None) for k in bdocs if k not in paired_b] + [(None, k) for k in adocs if k not in paired_a]
@@ -419,7 +446,7 @@ def compare(before, after, before_set='tia', after_set='tia', devices=None, all_
     docs, by_text = {}, {}
 
     def doc_id(sd, e):
-        text = read(sd, e).stripped
+        text = part(sd, e, 'stripped')
         if text not in by_text:                         # equal documents (both sides, sister devices) stored once
             by_text[text] = 'd%d' % len(by_text)
             docs[by_text[text]] = text
@@ -444,10 +471,10 @@ def compare(before, after, before_set='tia', after_set='tia', devices=None, all_
                 o['adoc'] = doc_id(after, a)
             for sd, side, k in ((before, 'before', b), (after, 'after', a)):
                 if k is not None:
-                    for u in read(sd, k).uses if e.kind in DRAWN else read(sd, k).field_uses:
+                    for u in part(sd, k, 'uses' if e.kind in DRAWN else 'field_uses'):
                         refs[side][(e.device,) + u].add((k.kind, k.name))
         if e.kind in DRAWN:                             # a part of EMBEDDED: read on the side it is on
-            num = read(after, a).number if a else read(before, b).number
+            num = part(after, a, 'number') if a else part(before, b, 'number')
             if num:
                 o['number'] = num
         if b is None or a is None:

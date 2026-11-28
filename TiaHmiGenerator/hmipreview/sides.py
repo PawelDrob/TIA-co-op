@@ -3,7 +3,8 @@
 A side lists the files under hmi/ and project/graphics/ (GRAPHICS: the project graphics, an image each in
 '<name> files/' beside its .xml) as {path: id} (repo-relative, '/'-separated; equal ids = equal contents) and reads
 one as bytes. GitSide reads a revision through one git ls-tree and one git cat-file --batch per prefetch; in one
-process a commit named by its full id is listed once, and a blob read once by its id (KEPT, KEPT_BYTES).
+process, under the repo's state its caller gives, a commit named by its full id is listed once, and a blob read once
+by its id (KEPT, KEPT_BYTES).
 WorktreeSide gives the git blob id of each file (git hash-object of its bytes), so a document equal to the other
 side's is never parsed; it takes the listing and the ids of a caller that read the working tree already
 (work). FolderSide hashes every file. FolderStamps breaks the rule on ids: they are size and time, for
@@ -57,19 +58,24 @@ def _names(out):
     return [p for p in out.decode('utf-8').split('\0') if p]
 
 
-# What never changes is read once in a process that reads the same commits again and again (the VS Code worker): the
-# files of a commit named by its full id, of the newest KEPT, and the bytes of a blob by its id, the newest up to
-# KEPT_BYTES. A name such as HEAD is asked each time.
+# What never changes is read once in a process that reads the same commits again and again (the VS Code worker), when
+# its caller gives the repo's state (TiaChangeReports.source.repo_state: the repo's git folder and its replacements,
+# refs/replace/, which git reads in an object's place): the files of a commit named by its full id (git ls-tree), of
+# the newest KEPT, by the state, the folder and the id, and the bytes of a blob (git cat-file --batch), the newest up
+# to KEPT_BYTES, by the state and its id. A name such as HEAD is asked each time. Not followed: git's config changed
+# while the process runs (core.useReplaceRefs), which a new process reads again.
 KEPT, KEPT_BYTES = 64, 64 << 20
 _FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
-_commit_files = Kept(KEPT)                              # (root, commit) -> {path: blob id}
-_blob_bytes = Kept(KEPT_BYTES, lambda oid, data: len(data))  # blob id -> bytes
+_commit_files = Kept(KEPT)                              # (state, root, commit) -> {path: blob id}
+_blob_bytes = Kept(KEPT_BYTES, lambda k, data: len(data))  # (state, blob id) -> bytes
 
 
-def _files_of(root, rev):
-    """{path: blob id} of the files of revision rev under ROOTS. TiaChangeReports.source has its twins of this and
-    of _blobs (commit_tree, _blob_contents), as it does not import this package."""
-    kept = _commit_files.get((root, rev))
+def _files_of(root, rev, state=None):
+    """{path: blob id} of the files of revision rev under ROOTS, kept under the repo's state when given.
+    TiaChangeReports.source has its twins of this and of _blobs (commit_tree, _blob_contents), as it does not import
+    this package."""
+    keep = state is not None and _FULL_ID.fullmatch(rev)
+    kept = _commit_files.get((state, root, rev)) if keep else None
     if kept is not None:
         return dict(kept)
     out = {}
@@ -78,15 +84,15 @@ def _files_of(root, rev):
         _, kind, oid = meta.split(' ')
         if kind == 'blob':
             out[path] = oid
-    if _FULL_ID.fullmatch(rev):
-        _commit_files.put((root, rev), dict(out))
+    if keep:
+        _commit_files.put((state, root, rev), dict(out))
     return out
 
 
-def _blobs(root, oids):
-    """{blob id: bytes} of those of oids root's repo holds: those read before from memory, the others in one git
-    cat-file --batch."""
-    out = {o: b for o in oids for b in (_blob_bytes.get(o),) if b is not None}
+def _blobs(root, oids, state=None):
+    """{blob id: bytes} of those of oids root's repo holds: those kept under the repo's state from memory, the
+    others in one git cat-file --batch."""
+    out = {} if state is None else {o: b for o in oids for b in (_blob_bytes.get((state, o)),) if b is not None}
     missing = [o for o in oids if o not in out]
     if missing:
         data, at = _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in missing).encode()), 0
@@ -94,7 +100,8 @@ def _blobs(root, oids):
             eol = data.index(b'\n', at)
             head, at = data[at:eol].split(b' '), eol + 1
             if len(head) == 3:
-                out[o], at = _blob_bytes.put(o, data[at:at + int(head[2])]), at + int(head[2]) + 1
+                got, at = data[at:at + int(head[2])], at + int(head[2]) + 1
+                out[o] = got if state is None else _blob_bytes.put((state, o), got)
     return out
 
 
@@ -174,14 +181,17 @@ class FolderStamps(FolderSide):
 
 class GitSide:
     """Revision rev of the repo holding the folder repo; ids are git blob ids. label: what the page calls a commit rev
-    that a caller resolved, repo being the top of its repo, so that git is asked nothing of it here."""
+    that a caller resolved, repo being the top of its repo, so that git is asked nothing of it here. state: the repo's
+    state of a caller that read it (TiaChangeReports.source.repo_state), to keep what is read under; None keeps
+    nothing."""
 
-    def __init__(self, repo, rev, label=None):
+    def __init__(self, repo, rev, label=None, state=None):
         if not os.path.isdir(repo):
             raise ValueError('not a folder: %s' % repo)
+        self._state = state
         if label is not None:
             self.root, self.rev, self.label = os.path.normpath(repo), rev, label
-            self._files = _files_of(self.root, rev)
+            self._files = _files_of(self.root, rev, state)
             self._data = {}
             return
         try:
@@ -195,7 +205,7 @@ class GitSide:
         short = short.strip()
         self.label = '%s @ %s' % (os.path.basename(self.root), rev if rev.startswith(short) else
                                   '%s (%s)' % (rev, short))
-        self._files = _files_of(self.root, rev)
+        self._files = _files_of(self.root, rev, state)
         self._data = {}
 
     def files(self):
@@ -206,7 +216,7 @@ class GitSide:
         want = [p for p in dict.fromkeys(paths) if p in self._files and p not in self._data]
         if not want:
             return
-        blobs = _blobs(self.root, list(dict.fromkeys(self._files[p] for p in want)))
+        blobs = _blobs(self.root, list(dict.fromkeys(self._files[p] for p in want)), self._state)
         self._data.update((p, blobs.get(self._files[p])) for p in want)
 
     def read(self, path):
@@ -268,10 +278,10 @@ def _under(path, roots):
     return any(path == r or path.startswith(r + '/') for r in roots)
 
 
-def side(repo, rev=None, work=None, label=None):
+def side(repo, rev=None, work=None, label=None, state=None):
     """A revision of the repo holding the folder repo, or its working tree when rev is None (work: WorktreeSide's,
-    label: GitSide's)."""
-    return WorktreeSide(repo, work) if rev is None else GitSide(repo, rev, label)
+    label and state: GitSide's)."""
+    return WorktreeSide(repo, work) if rev is None else GitSide(repo, rev, label, state)
 
 
 @dataclass
