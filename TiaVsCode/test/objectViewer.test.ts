@@ -396,7 +396,8 @@ test("the title bar's and the palette's entries: contributed commands, shown for
     const [title] = PKG.contributes.menus['editor/title'];
     assert.deepEqual(title, { command: 'tiaCoop.openRawSource', alt: 'tiaCoop.openRawSourceBeside', when,
         group: 'navigation' });
-    assert.deepEqual(PKG.contributes.menus.commandPalette, [
+    const raw = PKG.contributes.menus.commandPalette.filter((m: { command: string }) => m.command.startsWith('tiaCoop.openRaw'));
+    assert.deepEqual(raw, [
         { command: 'tiaCoop.openRawSource', when }, { command: 'tiaCoop.openRawSourceBeside', when: 'false' },
     ]);
     for (const m of [title, ...PKG.contributes.menus.commandPalette]) {

@@ -1,5 +1,7 @@
 // A stand-in for VS Code's API, the part the extension uses, so that it runs headless: the test build
 // (scripts/build.mjs --tests) takes it for the module vscode. stub holds what the tests set and what was said.
+import { agentsWindow } from './agentsStub';
+
 type Listener<T> = (v: T) => void;
 
 // Disposed, it takes no listener and fires to none, as VS Code's does (its event gives Disposable.None)
@@ -201,3 +203,9 @@ export const extensions = {
     },
     onDidChange: extensionsChanged.event,
 };
+
+// The part of the views of the agents (ticket 05), in a module of its own: agentsStub.ts
+export { agents, env, memento, StatusBarAlignment, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState } from './agentsStub';
+Object.defineProperties(window, Object.getOwnPropertyDescriptors(agentsWindow));      // its getters as getters
+// A resource of any scheme, as Uri.parse names it: an address of the browser
+Object.assign(Uri, { parse: (s: string) => new Uri(s.split(':')[0], s) });

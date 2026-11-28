@@ -141,8 +141,15 @@ def parse_time(text):
     return t if t.tzinfo else t.astimezone()
 
 
-def read_states(directory):
-    """Every state file of the folder that reads as JSON: [(path, dict)]. A file being replaced is skipped."""
+def load_json(path):
+    """A JSON file, with a BOM or none; OSError or ValueError when it does not read."""
+    with open(path, encoding='utf-8-sig') as f:
+        return json.load(f)
+
+
+def read_states(directory, load=load_json):
+    """Every state file of the folder that reads as JSON: [(path, dict)]. A file being replaced is skipped. load: what
+    reads a file (load_json), one that keeps what it read too; the dicts are not changed here after a first read."""
     out = []
     try:
         names = sorted(os.listdir(directory))
@@ -153,8 +160,7 @@ def read_states(directory):
             continue
         path = os.path.join(directory, name)
         try:
-            with open(path, encoding='utf-8-sig') as f:
-                s = json.load(f)
+            s = load(path)
         except (OSError, ValueError):
             continue
         if isinstance(s, dict) and s.get('pid') == int(name[:-5]):

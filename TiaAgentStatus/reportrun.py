@@ -87,24 +87,24 @@ def record_path(root, folder):
     return os.path.join(runs_dir(root), folder + '.json')
 
 
-def read_record(root, folder):
+def read_record(root, folder, load=st.load_json):
+    """The record of a repo folder, None when there is none that reads; load: what reads the file (state.read_states)."""
     try:
-        with open(record_path(root, folder), encoding='utf-8-sig') as f:
-            r = json.load(f)
+        r = load(record_path(root, folder))
         return r if isinstance(r, dict) else None
     except (OSError, ValueError):
         return None
 
 
-def records(root):
-    """{repo folder: record} of every record that reads."""
+def records(root, load=st.load_json):
+    """{repo folder: record} of every record that reads; load as for read_record."""
     try:
         names = sorted(n for n in os.listdir(runs_dir(root)) if n.endswith('.json') and n != 'settings.json')
     except OSError:
         return {}
     out = {}
     for n in names:
-        r = read_record(root, n[:-5])
+        r = read_record(root, n[:-5], load)
         if r:
             out[n[:-5]] = r
     return out

@@ -12,7 +12,10 @@ Its methods, their parameters named, each in the head of its module:
   diff_object(manifest, object)              changes.py   one object of a manifest drawn as the report draws it,
                                                           through the diff cache (cache.py)
   commits(repo, skip, limit, rev)            history.py   a page of the git log, with the reports and tool logs of each
-  status_snapshot(projectsRoot)              status.py    the bridges that run, across the projects
+  status_snapshot(projectsRoot, workspace)   status.py    what the TIA dashboard shows, across the projects: what
+                                                          needs a person, each project's line, the bridges and TIAs
+                                                          of none
+  status_project(name, projectsRoot)         status.py    the dashboard's parts of one project, its links
 
 Every fragment is in TIA's own colours (the report's --theme tia), so neither a fragment nor the cache depends on a
 theme: the extension lays the block of the theme over the fragment (python -m TiaChangeReports.vscode_theme <theme

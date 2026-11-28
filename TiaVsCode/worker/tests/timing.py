@@ -1,0 +1,125 @@
+"""What one status_snapshot costs, in ms: python -X utf8 -m TiaVsCode.worker.tests.timing [rounds]
+
+On projects roots of 1, 5 and 20 projects made in a temp folder and removed after: each project with 200 tool logs, 3
+change reports, a bridge calling with a TIA, every fifth one a job running; the bridges, TIAs and jobs stood in by
+processes of this machine that do nothing (ping.exe, no window), ended after by their Windows process number. The
+process table is this machine's (procs.WinProcesses), as the worker's.
+
+For each root: the first round (each file read), and the median and slowest of the rounds after (rounds, default 20)
+with nothing changed, of three:
+  main       status_snapshot as before this view: the live state files read, nothing else
+  dashboard  the dashboard's own round (Dashboard.read), each file read again each round
+  worker     the worker's (status.Status.snapshot), a file read only when it changed
+and status_project of one project, first (git asked for the subjects of its reports) and again.
+"""
+import datetime
+import json
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+from TiaAgentStatus import dashboard, state
+from TiaAgentStatus.procs import WinProcesses
+from TiaVsCode.worker import status
+
+PING = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'PING.EXE')
+LOGS, REPORTS = 200, 3
+
+
+def stand_in():
+    """A process that does nothing for ten minutes, with no window."""
+    return subprocess.Popen([PING, '-n', '600', '127.0.0.1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+
+def iso(t):
+    return t.isoformat(timespec='milliseconds')
+
+
+def make(root, n, procs):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    sessions = state.sessions_dir(root)
+    runs = os.path.join(root, '_bridge', 'report-runs')
+    os.makedirs(sessions)
+    os.makedirs(runs)
+    for i in range(n):
+        name = f'Plant{i:02}'
+        repo = os.path.join(root, name)
+        logs = os.path.join(repo, 'logs')
+        os.makedirs(logs)
+        for k in range(LOGS):
+            t = (now - datetime.timedelta(minutes=k + 1)).astimezone()
+            with open(os.path.join(logs, t.strftime('%Y%m%d_%H%M%S') + '_export.json'), 'w', encoding='utf-8') as f:
+                json.dump({'ok': True, 'durationMs': 1200, 'items': [{'name': f'Block{k}', 'ok': True}]}, f)
+        reports = os.path.join(repo, 'changes', 'reports')
+        os.makedirs(reports)
+        for k in range(REPORTS):
+            with open(os.path.join(reports, f'2026-11-0{k + 1}_abc{k}def.html'), 'w', encoding='utf-8') as f:
+                f.write('<html>a report</html>' * 100)
+        bridge, tia = stand_in(), stand_in()
+        procs += [bridge, tia]
+        s = {'v': 1, 'pid': bridge.pid, 'client': 'mcp', 'started': iso(now), 'updated': iso(now), 'session': None,
+             'claude': {'pid': os.getpid(), 'from': 'parent'}, 'herdr': None, 'clientName': 'timing',
+             'project': name, 'repo': repo, 'boundSince': iso(now), 'tia': {'pid': tia.pid, 'window': True},
+             'operation': {'name': 'export', 'since': iso(now), 'part': 'blocks', 'n': 31, 'of': 115},
+             'lastOperation': None, 'lastPrompt': None}
+        with open(os.path.join(sessions, f'{bridge.pid}.json'), 'w', encoding='utf-8') as f:
+            json.dump(s, f)
+        if i % 5 == 4:
+            job = stand_in()
+            procs.append(job)
+            with open(os.path.join(runs, f'{name}.json'), 'w', encoding='utf-8') as f:
+                json.dump({'pid': job.pid, 'job': 'full-export', 'caller': 'timing', 'started': iso(now), 'project': name,
+                           'repo': repo, 'bridge': bridge.pid, 'step': 'export'}, f)
+    then = time.time() - 60          # found by a round a while after they were written (status.RACY_NS)
+    for folder, _, names in os.walk(root):
+        for p in [folder] + [os.path.join(folder, x) for x in names]:
+            os.utime(p, (then, then))
+
+
+def ms(f):
+    t = time.perf_counter()
+    f()
+    return (time.perf_counter() - t) * 1000
+
+
+def rounds(f, n):
+    first = ms(f)
+    after = sorted(ms(f) for _ in range(n))
+    return first, statistics.median(after), after[-1]
+
+
+def main(n_rounds=20):
+    os.environ.setdefault(dashboard.PREVIEW_FOLDER_ENV, os.path.join(tempfile.gettempdir(), 'tia-timing-no-previews'))
+    win = WinProcesses()
+    print(f'{"projects":>8}  {"of":<10} {"first ms":>9} {"median ms":>10} {"slowest ms":>11}  {"answer":>9}')
+    for n in (1, 5, 20):
+        procs = []
+        try:
+            with tempfile.TemporaryDirectory(prefix='tia-timing-') as root:
+                make(root, n, procs)
+                folder = state.sessions_dir(root)
+                d = dashboard.Dashboard(win, dashboard.NoHerdr(), root)
+                s = status.Status(win)
+                size = len(json.dumps(s.snapshot(root)))
+                s = status.Status(win)
+                for name, f in (('main', lambda: state.live_states(folder, win)),
+                                ('dashboard', d.read),
+                                ('worker', lambda: s.snapshot(root))):
+                    first, median, slowest = rounds(f, n_rounds)
+                    print(f'{n:>8}  {name:<10} {first:>9.1f} {median:>10.2f} {slowest:>11.2f}'
+                          + (f'  {size / 1024:>7.1f} KB' if name == 'worker' else ''))
+                first = ms(lambda: s.project('Plant00', root))
+                again = ms(lambda: s.project('Plant00', root))
+                print(f'{n:>8}  {"project":<10} {first:>9.1f} {again:>10.2f}')
+        finally:
+            for p in procs:
+                p.kill()
+                p.wait()
+
+
+if __name__ == '__main__':
+    main(int(sys.argv[1]) if len(sys.argv) > 1 else 20)

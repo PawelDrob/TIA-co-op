@@ -1,0 +1,185 @@
+// Agents: the worker's status_snapshot, asked again and again, for the views of what agents do to the TIA projects of
+// every project under the projects root, whichever folder the window has open: TIA Agents and Change Reports in the
+// TIA-co-op container of the Activity Bar, the item in the status bar, the TIA Status tabs and the notifications.
+//
+//   new Agents(source, options)    asks at once, then POLL.focused ms after each answer while the window has the
+//                                  focus, POLL.unfocused ms while it has not; at once when the window gets the focus
+//                                  or the workspace's folders change
+//   latest / error                 the last snapshot answered, and the error of the last ask (undefined after one
+//                                  that was answered)
+//   onDidChange                    fires after each answer and each error; each view draws again only what changed
+//   dispose()                      asks no more
+//
+// One ask at a time: the worker answers one request at a time, and an ask while one is out is made when it is
+// answered, with the workspace's folders as they are then. An error is logged and shown by the views, not in a
+// message: no person asked for this. After the nth error in a row the next ask waits POLL.unfocused * 2^(n-1) ms, at
+// most ERROR_MS, so that a worker that cannot start is not started every second.
+import * as vscode from 'vscode';
+import { AGENTS_VIEW, AgentsTree } from './agentsTree';
+import { NeedsYou, type Memento } from './needsYou';
+import { ReportsTree } from './reportsTree';
+import { StatusItem } from './statusItem';
+import { TiaStatusTabs, type TabServices } from './tiaStatus';
+import type { Log, Need, StatusSnapshot } from './workerClient';
+
+// ms between two asks: the maintainer's word for this view, a second or two (the dashboard asks every second)
+export interface PollDelays {
+    focused: number;
+    unfocused: number;
+}
+export const POLL: PollDelays = { focused: 1_000, unfocused: 5_000 };
+export const ERROR_MS = 60_000;
+
+export interface AgentsSource {
+    statusSnapshot(projectsRoot?: string, workspace?: string[]): Promise<StatusSnapshot>;
+}
+
+export interface AgentsOptions {
+    workspace: () => string[];                  // the folders of the window's workspace
+    log: Log;
+    delays?: PollDelays;
+}
+
+export class Agents implements vscode.Disposable {
+    latest?: StatusSnapshot;
+    error?: string;
+    private readonly changed = new vscode.EventEmitter<void>();
+    readonly onDidChange = this.changed.event;
+    private readonly delays: PollDelays;
+    private readonly subscriptions: vscode.Disposable[];
+    private asking = false;
+    private again = false;              // asked for while an ask was out
+    private failures = 0;               // errors in a row
+    private timer?: NodeJS.Timeout;
+    private disposed = false;
+
+    constructor(private readonly source: AgentsSource, private readonly options: AgentsOptions) {
+        this.delays = options.delays ?? POLL;
+        this.subscriptions = [
+            vscode.window.onDidChangeWindowState((s) => {
+                if (s.focused) {
+                    this.ask();
+                }
+            }),
+            vscode.workspace.onDidChangeWorkspaceFolders(() => this.ask()),
+        ];
+        this.ask();
+    }
+
+    // Now, or when the ask that is out is answered
+    ask(): void {
+        if (this.disposed) {
+            return;
+        }
+        if (this.asking) {
+            this.again = true;
+            return;
+        }
+        clearTimeout(this.timer);
+        this.asking = true;
+        this.again = false;
+        void this.source.statusSnapshot(undefined, this.options.workspace()).then((s) => {
+            this.latest = s;
+            this.error = undefined;
+            this.failures = 0;
+        }, (e: unknown) => {
+            this.error = e instanceof Error ? e.message : String(e);
+            this.failures++;
+            this.options.log('warn', `status_snapshot: ${this.error}`);
+        }).finally(() => {
+            this.asking = false;
+            if (this.disposed) {
+                return;
+            }
+            this.changed.fire();
+            if (this.again) {
+                this.ask();
+            } else {
+                const wait = this.failures ? Math.min(ERROR_MS, this.delays.unfocused * 2 ** (this.failures - 1))
+                    : vscode.window.state.focused ? this.delays.focused : this.delays.unfocused;
+                this.timer = setTimeout(() => this.ask(), wait);
+            }
+        });
+    }
+
+    dispose(): void {
+        this.disposed = true;
+        clearTimeout(this.timer);
+        this.changed.dispose();
+        for (const d of this.subscriptions) {
+            d.dispose();
+        }
+    }
+}
+
+// The views of the agents and their commands, to dispose with the extension:
+//   tiaCoop.openTiaStatus          the TIA Status tab of the project named, else of the project the window has open,
+//                                  else of one chosen from the projects
+//   tiaCoop.chooseReportsProject   the project Change Reports shows, chosen from the projects
+//   tiaCoop.openReport             a report Change Reports lists, in the browser
+// and a notification for each new thing that needs a person (needsYou.ts), with "Show": that project's TIA Status
+// tab, or TIA Agents for a bridge with no project. A need waiting for a person is a warning, a failure an error.
+export interface AgentsServices {
+    worker: AgentsSource & TabServices['worker'];
+    shells: TabServices['shells'];
+    log: Log;
+    memento: Memento;                           // the extension's globalState
+    delays?: PollDelays;
+}
+
+export const SHOW = 'Show';
+
+export function registerAgents(s: AgentsServices): vscode.Disposable[] {
+    const settings = () => vscode.workspace.getConfiguration('tiaCoop');
+    const agents = new Agents(s.worker, {
+        workspace: () => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+        log: s.log, delays: s.delays,
+    });
+    const showAgents = () => void vscode.commands.executeCommand(`${AGENTS_VIEW}.focus`);
+    const openExternal = (u: vscode.Uri) => vscode.env.openExternal(u);
+    const tabs = new TiaStatusTabs({ agents, worker: s.worker, shells: s.shells, log: s.log, openExternal, showAgents });
+    const reports = new ReportsTree({ agents, worker: s.worker });
+    const pick = async (placeHolder: string) => {
+        const names = reports.projects();
+        return names.length ? vscode.window.showQuickPick(names, { placeHolder }) : undefined;
+    };
+    const openStatus = async (name?: unknown) => {
+        const chosen = typeof name === 'string' ? name
+            : agents.latest?.opened?.[0] ?? await pick('The project whose TIA Status to show');
+        if (chosen) {
+            tabs.open(chosen);
+        }
+    };
+    const said = new NeedsYou<Need>(s.memento, (n) => {
+        const text = `${n.project ?? 'A bridge with no project'}: ${n.what} ${n.do}`;
+        const shown = n.kind === 'need' ? vscode.window.showWarningMessage(text, SHOW)
+            : vscode.window.showErrorMessage(text, SHOW);
+        void Promise.resolve(shown).then((chosen) => {
+            if (chosen === SHOW) {
+                if (n.project) {
+                    tabs.open(n.project);
+                } else {
+                    showAgents();
+                }
+            }
+        });
+    });
+    const needs = () => said.seen(agents.latest?.needs ?? [], vscode.window.state.focused,
+        settings().get<boolean>('notifyOnNeedsYou', true));
+    return [
+        agents, new AgentsTree(agents), new StatusItem(agents), reports, tabs,
+        agents.onDidChange(needs), vscode.window.onDidChangeWindowState(needs),
+        vscode.commands.registerCommand('tiaCoop.openTiaStatus', openStatus),
+        vscode.commands.registerCommand('tiaCoop.chooseReportsProject', async () => {
+            const name = await pick('The project whose change reports to show');
+            if (name) {
+                reports.choose(name);
+            }
+        }),
+        vscode.commands.registerCommand('tiaCoop.openReport', (path: unknown) => {
+            if (typeof path === 'string' && reports.lists(path)) {
+                void openExternal(vscode.Uri.file(path));
+            }
+        }),
+    ];
+}

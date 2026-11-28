@@ -14,7 +14,9 @@
     "SCM Providers"
   ],
   "main": "./out/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
       {
@@ -38,8 +40,45 @@
         "title": "Open Raw Source to the Side",
         "category": "TIA",
         "icon": "$(split-horizontal)"
+      },
+      {
+        "command": "tiaCoop.openTiaStatus",
+        "title": "Open TIA Status",
+        "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.chooseReportsProject",
+        "title": "Choose a Project",
+        "category": "TIA",
+        "icon": "$(folder-library)"
+      },
+      {
+        "command": "tiaCoop.openReport",
+        "title": "Open the Change Report in the Browser",
+        "category": "TIA"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "tiaCoop",
+          "title": "TIA-co-op",
+          "icon": "$(pulse)"
+        }
+      ]
+    },
+    "views": {
+      "tiaCoop": [
+        {
+          "id": "tiaCoop.agents",
+          "name": "TIA Agents"
+        },
+        {
+          "id": "tiaCoop.reports",
+          "name": "Change Reports"
+        }
+      ]
+    },
     "customEditors": [
       {
         "viewType": "tiaCoop.objectViewer",
@@ -62,6 +101,13 @@
       }
     ],
     "menus": {
+      "view/title": [
+        {
+          "command": "tiaCoop.chooseReportsProject",
+          "when": "view == tiaCoop.reports",
+          "group": "navigation"
+        }
+      ],
       "editor/title": [
         {
           "command": "tiaCoop.openRawSource",
@@ -78,6 +124,10 @@
         {
           "command": "tiaCoop.openRawSourceBeside",
           "when": "false"
+        },
+        {
+          "command": "tiaCoop.openReport",
+          "when": "false"
         }
       ]
     },
@@ -93,7 +143,7 @@
         "tiaCoop.notifyOnNeedsYou": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show a notification when an agent's TIA work needs you."
+          "markdownDescription": "Show a notification once for each new thing in TIA that needs you: a box TIA left open, a TIA that does nothing during a call, a failed call, a TIA that closed, a TIA without a window left running."
         },
         "tiaCoop.language": {
           "type": "string",

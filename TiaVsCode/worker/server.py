@@ -23,7 +23,7 @@ import typing
 
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, INTERNAL = -32700, -32600, -32601, -32602, -32603
 FAILED, UNKNOWN_MANIFEST, STALE_MANIFEST = -32000, -32001, -32002
-JSON_TYPES = {str: 'a string', int: 'an integer', bool: 'true or false', type(None): 'null'}
+JSON_TYPES = {str: 'a string', int: 'an integer', bool: 'true or false', list: 'a list', type(None): 'null'}
 
 
 class RequestError(Exception):
@@ -36,24 +36,30 @@ class RequestError(Exception):
 
 class Worker:
     """The methods of the worker by name. cache_dir: the folder of the diff cache (None: cache.default_dir()); procs:
-    the process table status_snapshot reads (None: this machine's)."""
+    the process table status_snapshot and status_project read (None: this machine's); clock: the time of their rounds
+    (None: now)."""
 
-    def __init__(self, cache_dir=None, procs=None):
-        from . import cache, changes, history, objects
+    def __init__(self, cache_dir=None, procs=None, clock=None):
+        from . import cache, changes, history, objects, status
         self.cache = cache.Cache(cache_dir)
         self.changes = changes.Changes(self.cache)
+        self.status = status.Status(procs, clock)
         self.methods = {
             'view_object': objects.view_object,
             'diff_manifest': self.changes.manifest,
             'diff_object': self.changes.diff_object,
             'commits': history.commits,
             'status_snapshot': self._status_snapshot,
+            'status_project': self._status_project,
         }
-        self._procs = procs
 
-    def _status_snapshot(self, projectsRoot: str | None = None):
-        from . import status
-        return status.snapshot(projectsRoot, self._procs)
+    def _status_snapshot(self, projectsRoot: str | None = None, workspace: list | None = None):
+        if workspace is not None and not all(isinstance(f, str) for f in workspace):
+            raise ValueError('status_snapshot: workspace is a list of folders')
+        return self.status.snapshot(projectsRoot, workspace)
+
+    def _status_project(self, name: str, projectsRoot: str | None = None):
+        return self.status.project(name, projectsRoot)
 
     def close(self):
         self.cache.close()

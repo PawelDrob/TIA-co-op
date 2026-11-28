@@ -1,6 +1,6 @@
 // The extension's start on the stand-in of VS Code's API (vscodeStub.ts): its commands, the clone asked for again,
 // and what the message of a request gone wrong offers and does for each item chosen, and for none (the message
-// closed).
+// closed); the views of the agents it makes.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
@@ -8,16 +8,18 @@ import { activate, type Services } from '../src/extension';
 import { SetupError } from '../src/python';
 import { WorkerGaveUp, WorkerStopped } from '../src/workerClient';
 import { delay, fakeClone, tempDir } from './support';
-import { stub } from './vscodeStub';
+import { agents, memento, stub } from './vscodeStub';
 
 type T = Parameters<typeof tempDir>[0];
 
 // The services, and close(): the window closed, every subscription of the extension disposed
 function start(t: T): Services & { restarts: () => number; cloneAsked: () => number; close: () => void } {
     stub.reset();
+    agents.reset();
     stub.config['tiaCoop.theme'] = 'tia';
     const subscriptions: vscode.Disposable[] = [];
-    const context = { extensionPath: fakeClone(t), globalStorageUri: { fsPath: tempDir(t) }, subscriptions };
+    const context = { extensionPath: fakeClone(t), globalStorageUri: { fsPath: tempDir(t) }, subscriptions,
+        globalState: memento() };
     const services = activate(context as unknown as vscode.ExtensionContext);
     const close = () => {
         for (const s of subscriptions) {
@@ -44,7 +46,8 @@ test('restarting a worker that cannot start says why, as for a request, and the 
     stub.config['tiaCoop.theme'] = 'tia';
     const subscriptions: vscode.Disposable[] = [];
     // the fake clone's python.exe is an empty file, which Node's spawn does not start
-    const context = { extensionPath: fakeClone(t), globalStorageUri: { fsPath: tempDir(t) }, subscriptions };
+    const context = { extensionPath: fakeClone(t), globalStorageUri: { fsPath: tempDir(t) }, subscriptions,
+        globalState: memento() };
     activate(context as unknown as vscode.ExtensionContext);
     t.after(() => subscriptions.forEach((s) => s.dispose()));
     stub.reply = 'Show Output';
@@ -122,4 +125,19 @@ test('a theme read that ends after the window closed: nothing written to the out
     const css = s.themes.css();             // the fake clone's python.exe is no program: the read fails, later
     s.close();
     assert.equal(await css, '');
+});
+
+test('the views of the agents: their commands, and a report opened only when Change Reports lists it', async (t) => {
+    const s = start(t);
+    agents.pick = undefined;
+    await stub.commands.get('tiaCoop.openTiaStatus')!();
+    await stub.commands.get('tiaCoop.chooseReportsProject')!();
+    assert.deepEqual(agents.picks, [], 'no project known yet: nothing to choose from');
+    await stub.commands.get('tiaCoop.openTiaStatus')!('Line');
+    assert.deepEqual(agents.panels.map((p) => p.title), ['TIA Status: Line']);
+    stub.commands.get('tiaCoop.openReport')!('C:\Windows\System32\calc.exe');
+    assert.deepEqual(agents.opened, []);
+    assert.deepEqual([...agents.trees.keys()].sort(), ['tiaCoop.agents', 'tiaCoop.reports']);
+    assert.ok(agents.items.has('tiaCoop.status'));
+    s.close();
 });

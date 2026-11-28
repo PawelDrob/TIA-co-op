@@ -1,6 +1,8 @@
 // The extension's start: the TIA Bridge output, the worker, the theme and the webview shells, for the views and editors
-// that show TIA objects, and those: the TIA Viewer (objectViewer.ts). activate returns the services (Services) to the
-// views and to tests.
+// that show TIA objects, and those: the TIA Viewer (objectViewer.ts); and the views of what the agents do in TIA across
+// the projects (agents.ts): TIA Agents, Change Reports, the status bar's item, the TIA Status tabs and the notifications.
+// It starts when VS Code has started (onStartupFinished), so that those show whatever folder is open. activate
+// returns the services (Services) to the views and to tests.
 //
 // The clone (tiaCoop.clonePath, else the one the extension or a workspace folder lies in) is asked for at each start
 // of the worker, and again when tiaCoop.clonePath or the workspace's folders change: another clone starts the client
@@ -12,6 +14,7 @@
 // writes tiaCoop.clonePath while it is typed, a second after each pause (SETTING_UPDATE_SLOW_DEBOUNCE): the next
 // request says it. The output is closed first when the window closes; what is logged after is dropped.
 import * as vscode from 'vscode';
+import { registerAgents } from './agents';
 import { registerObjectViewer } from './objectViewer';
 import { findClone, SetupError } from './python';
 import { Shells } from './shells';
@@ -86,6 +89,8 @@ export function activate(context: vscode.ExtensionContext): Services {
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => cloneAgain()),
         ...registerObjectViewer({ worker, shells, showWorkerError, log }),
+        // what the agents do in TIA (ticket 05)
+        ...registerAgents({ worker, shells, log, memento: context.globalState }),
     );
     return { output, worker, themes, shells, clone, showWorkerError };
 }

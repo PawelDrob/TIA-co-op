@@ -4,7 +4,7 @@ title: TiaAgentStatus internals
 description: The bridge's state files and how the dashboard, the status line and the herdr watcher read them, tell live bridges from orphans, and judge a TIA as hung; and the report run the dashboard's button starts, and the version-control jobs on its core.
 tags: [dev, tia-bridge, herdr, status-line, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:20:29-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:30:00-05:00 }
 ---
 
 # TiaAgentStatus internals
@@ -66,6 +66,8 @@ A failing herdr call goes to the pane and the round goes on.
 ## Dashboard
 
 `dashboard.py` serves a local page on `127.0.0.1`. It reads the state files through the watcher, with a herdr that renames and notifies nothing, or none at all. It also reads tool logs and change reports from the project repos, and commit subjects from git. A request from another host is refused ([why](../decisions.md#the-other-tools)).
+
+Each round, `Dashboard.read` gives the page's model, without its html: the projects with their bridges and runs, what needs a person first (`needs_of`), the bridges with no project and the TIAs no bridge holds. Each state that needs a person names which need it is (`NEEDS`). The worker of the VS Code extension shows the same model (`TiaVsCode\worker\status.py`, `status_snapshot`). It reads each file through a reader that keeps what it read while the file is the same (`load` of `state.read_states`, `reportrun.records` and `previews`, `Watcher.read_states`, `Logs.names`).
 
 `tools\dashboard\` is the core it shares with the [development dashboard](../../user/development-dashboard.md): `live.py` for the server, the live updates and the page's head, `tray.py` for serving with the notification area icon, and `tray_icon.py` for the icon itself. It knows nothing of what a page shows.
 

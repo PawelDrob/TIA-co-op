@@ -40,3 +40,22 @@ test('the bundle is the extension, with nothing to install beside it', () => {
     assert.deepEqual([...required].filter((r) => r !== 'vscode' && !r.startsWith('node:')), [],
         "nothing but VS Code's API and node's own modules");
 });
+
+test('the TIA-co-op container and its two views, started when VS Code has started', () => {
+    const c = PKG.contributes;
+    assert.deepEqual(PKG.activationEvents, ['onStartupFinished']);
+    const [box] = c.viewsContainers.activitybar;
+    assert.match(box.id, /^[a-z0-9_-]+$/i, "VS Code's rule for the id of a container");
+    assert.equal(typeof box.title, 'string');
+    assert.match(box.icon, /^\$\([a-z-]+\)$/, 'an icon of VS Code by its name');
+    assert.deepEqual(c.views[box.id].map((v: { id: string }) => v.id), ['tiaCoop.agents', 'tiaCoop.reports']);
+    assert.match(SRC, /createTreeView\(AGENTS_VIEW,/);
+    assert.match(SRC, /AGENTS_VIEW = 'tiaCoop\.agents'/);
+    assert.match(SRC, /REPORTS_VIEW = 'tiaCoop\.reports'/);
+    const commands = new Set(c.commands.map((x: { command: string }) => x.command));
+    for (const m of [...c.menus['view/title'], ...c.menus.commandPalette]) {
+        assert.ok(commands.has(m.command), m.command);
+    }
+    assert.ok(c.menus.commandPalette.some((m: { command: string; when: string }) =>
+        m.command === 'tiaCoop.openReport' && m.when === 'false'), 'a report is opened from its view only');
+});

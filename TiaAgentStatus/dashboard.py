@@ -50,6 +50,9 @@ NO_BRIDGE = 'No bridge connected'
 # the marks of dashboard.css's status standard, and the order of what comes first on the list
 MARKS = {'need': '●', 'fail': '!', 'run': '▸', 'quiet': '○', 'past': '!'}
 RANK = {'need': 0, 'fail': 1, 'run': 2, 'quiet': 3, 'past': 3}
+# what needs a person, as Dashboard.state tells it: a TIA without a window left running, TIA closed while its bridge runs,
+# TIA asks a question, TIA does nothing during a call, the last call failed
+NEEDS = ('orphan', 'closed', 'asks', 'quiet', 'failed')
 CALLS_SHOWN = 100         # per project; the page says how many there are
 FAILURE_CHARS = 300
 # what Write-ToolLog names a log; the date as a month and day can be
@@ -255,11 +258,15 @@ class Logs:
     def __init__(self):
         self.read = {}     # path -> line of history: a tool log that reads does not change
 
+    def names(self, folder):
+        """The names of the tool logs of a logs\\ folder, newest first; OSError when the folder does not read."""
+        return sorted((n for n in os.listdir(folder) if log_time(n)), reverse=True)
+
     def calls(self, repo):
         """(the newest calls of a repo, newest first; how many there are)."""
         folder = os.path.join(repo, 'logs')
         try:
-            names = sorted((n for n in os.listdir(folder) if log_time(n)), reverse=True)
+            names = self.names(folder)
         except OSError:
             return [], 0
         return [self.call(folder, n) for n in names[:CALLS_SHOWN]], len(names)
@@ -282,7 +289,7 @@ class Logs:
         """{report page: what its newest change_report call compared}."""
         folder = os.path.join(repo, 'logs')
         try:
-            names = sorted(n for n in os.listdir(folder) if '_change_report' in n and log_time(n))
+            names = [n for n in reversed(self.names(folder)) if '_change_report' in n]
         except OSError:
             return {}
         calls = [self.call(folder, n) for n in names]
@@ -385,11 +392,19 @@ def about(url):
     return got if isinstance(got, dict) and got.get('app') == 'hmipreview' else None
 
 
-def previews(folder, procs):
+def preview_record(path):
+    """A record of an HMI preview as TiaHmiGenerator\\hmipreview\\running.py writes it; OSError or ValueError when it
+    does not read."""
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def previews(folder, procs, load=preview_record, ask=about):
     """The HMI previews that run, oldest first: [{repo, url, started, devices}]. A record counts while its process runs
     and its server says it is that one: a port can be another's after a preview ended by Stop-Process. Read only: the
     next preview to start removes the records of those that are gone. The round waits for each answer, a second at most:
-    only for a process that runs, so a record left behind costs nothing until Windows gives its number again."""
+    only for a process that runs, so a record left behind costs nothing until Windows gives its number again. load reads
+    a record (preview_record), ask asks a server (about): either may keep what it got."""
     try:
         names = sorted(n for n in os.listdir(folder) if n.endswith('.json'))
     except OSError:
@@ -397,14 +412,13 @@ def previews(folder, procs):
     out = []
     for n in names:
         try:
-            with open(os.path.join(folder, n), encoding='utf-8') as f:
-                r = json.load(f)
+            r = load(os.path.join(folder, n))
         except (OSError, ValueError):
             continue
         if not (isinstance(r, dict) and isinstance(r.get('repo'), str) and isinstance(r.get('url'), str)
                 and isinstance(r.get('pid'), int) and r['url'].startswith('http://')) or procs.info(r['pid']) is None:
             continue
-        got = about(r['url'])
+        got = ask(r['url'])
         if not got or got.get('pid') != r['pid'] or not st.same_path(got.get('repo'), r['repo']):
             continue
         devices = got.get('devices') if isinstance(got.get('devices'), list) else []
@@ -589,23 +603,25 @@ class Dashboard:
         end = f'end process {(tia or {}).get("pid")} in Task Manager.'
         if r.get('orphan'):
             memory = statusline.memory((info or {}).get('memory'))
-            return status('need', 'A TIA was left running', f'A TIA without a window was left running, holding {memory}.', f'Close it: {end}')
+            return status('need', 'A TIA was left running', f'A TIA without a window was left running, holding {memory}.', f'Close it: {end}',
+                          'orphan')
         if tia and not info:
             during = f' during {doing}' if doing else ''
-            return status('fail', 'TIA closed', f'TIA closed or crashed{during}.', 'Ask the agent to connect again.')
+            return status('fail', 'TIA closed', f'TIA closed or crashed{during}.', 'Ask the agent to connect again.', 'closed')
         if op and statusline.prompt_of(s) and s['lastPrompt'].get('answer') not in BOX_CLOSED:
             return status('need', 'TIA asks a question', f'{TIA_ASKS}{asked_text(s["lastPrompt"])}',
-                          'Answer it in TIA.' if window else f'No one can answer it: this TIA has no window. It may hang: ask the agent, or {end}')
+                          'Answer it in TIA.' if window else f'No one can answer it: this TIA has no window. It may hang: ask the agent, or {end}',
+                          'asks')
         if op and (self.watcher.known.get(s.get('pid')) or {}).get('quiet'):
             return status('need', 'TIA has stopped working', f'TIA does nothing during {doing}.',
-                          'Look in TIA for an open message box.' if window else f'It may hang: ask the agent, or {end}')
+                          'Look in TIA for an open message box.' if window else f'It may hang: ask the agent, or {end}', 'quiet')
         if op:
             return status('run', doing)
         if last.get('ok') is False:
             name = last.get('name')
             reason = calls[0]['what'] if calls and calls[0]['tool'] == name else ''
             return status('fail', f'{name} failed', f'{name} failed: {reason.rstrip(".")}.' if reason else f'{name} failed.',
-                          'Ask the agent what it will do about it.')
+                          'Ask the agent what it will do about it.', 'failed')
         return status('quiet', IDLE)
 
     def agent(self, r, now, calls, runs):
@@ -637,25 +653,43 @@ class Dashboard:
         return [{'pid': pid, 'memory': statusline.memory((self.procs.info(pid) or {}).get('memory'))}
                 for pid, (_, name) in sorted(self.procs.tree().items()) if name.lower() == TIA_EXE and pid not in held]
 
+    def running_previews(self):
+        """The HMI previews that run (previews), for the projects they are of."""
+        return previews(previews_folder(), self.procs)
+
+    def run_records(self):
+        """The records of the report runs and jobs (reportrun.records)."""
+        return reportrun.records(self.root)
+
+    def read(self):
+        """One round, read again: {now; rows, the watcher's but a TIA with a window that lost its bridge; found, the
+        projects with their agents and run, what needs a person first; free, the agents of the bridges with no project,
+        and free_rows, their rows; loose, the TIAs no bridge holds}. The page shows it, and so does the worker of the
+        VS Code extension (TiaVsCode\\worker\\status.py)."""
+        self.watcher.round()
+        now = self.watcher.view['now']
+        # a TIA with a window that lost its bridge can be someone's own, with work not saved: loose_tias lists it
+        rows = [r for r in self.watcher.view['rows']
+                if not (r.get('orphan') and (r['state'].get('tia') or {}).get('window', True))]
+        found = self.projects(rows, self.running_previews())
+        runs = self.run_records()
+        for p in found:
+            p['agents'] = [self.agent(r, now, p['calls'], runs) for r in p['rows']]
+            p['run'] = self.run_view(p['name'], p['path'], rows, runs)
+        found.sort(key=lambda p: RANK[worst(p)['kind']] if p['agents'] else len(RANK))     # stable: newest first in each
+        free_rows = [r for r in rows if not r['state'].get('repo')]
+        return {'now': now, 'rows': rows, 'found': found, 'free': [self.agent(r, now, [], runs) for r in free_rows],
+                'free_rows': free_rows, 'loose': self.loose_tias(rows)}
+
     def tick(self):
         """One round: what the page shows, read again. A round that fails leaves the rest as it was and says so."""
         try:
-            self.watcher.round()
-            now = self.watcher.view['now']
-            # a TIA with a window that lost its bridge can be someone's own, with work not saved: loose_tias lists it
-            rows = [r for r in self.watcher.view['rows']
-                    if not (r.get('orphan') and (r['state'].get('tia') or {}).get('window', True))]
-            found = self.projects(rows, previews(previews_folder(), self.procs))
-            runs = reportrun.records(self.root)
-            for p in found:
-                p['agents'] = [self.agent(r, now, p['calls'], runs) for r in p['rows']]
-                p['run'] = self.run_view(p['name'], p['path'], rows, runs)
-            found.sort(key=lambda p: RANK[worst(p)['kind']] if p['agents'] else len(RANK))     # stable: newest first in each
-            free = [self.agent(r, now, [], runs) for r in rows if not r['state'].get('repo')]
-            summary, waiting = summary_html(found, free)
+            m = self.read()
+            found, now = m['found'], m['now']
+            summary, waiting = summary_html(found, m['free'])
             self.publish({'summary': summary, 'list': list_html(found, self.root), 'pane': pane_html(found),
                           **{key: text for p in found for key, text in project_parts(p, now).items()},
-                          'others': others_html(free, self.loose_tias(rows))},
+                          'others': others_html(m['free'], m['loose'])},
                          f'({waiting}) {TITLE}' if waiting else TITLE)
         except Exception as e:     # the next round tries again
             self.publish(dict(self.latest['parts'], summary='<p class="summary fail">The agents could not be read'
@@ -667,9 +701,10 @@ class Dashboard:
             self.latest = {'parts': parts, 'title': title, 'updated': self.watcher.now().astimezone().strftime('%H:%M:%S')}
 
 
-def status(kind, short, what='', do=''):
-    """short: the words on the list; what and do: a need in full and what to do about it, in the headline."""
-    return {'kind': kind, 'mark': MARKS[kind], 'short': short, 'what': what, 'do': do}
+def status(kind, short, what='', do='', need=''):
+    """short: the words on the list; what and do: a need in full and what to do about it, in the headline; need: which
+    of NEEDS it is, '' for a state that needs no one."""
+    return {'kind': kind, 'mark': MARKS[kind], 'short': short, 'what': what, 'do': do, 'need': need}
 
 
 def asked_text(p):
@@ -692,11 +727,17 @@ def need_html(where, a):
             f'<span class="do">{esc(s["do"])}</span></li>')
 
 
+def needs_of(found, free):
+    """Every need, in the headline's order: [(its project, None for a bridge with no project; its agent)]."""
+    return ([(p, a) for p in found for a in p['agents'] if a['state']['what']]
+            + [(None, a) for a in free if a['state']['what']])
+
+
 def summary_html(found, free):
     """The headline: every need and what to do about it, above the list and the pane, so that nothing chosen can hide one.
     Amber when anything waits for the person, red when only failures do. Returns also how many."""
-    needs = [(f'<a href="#{esc(project_hash(p["name"]))}">{esc(p["name"])}</a>', a) for p in found for a in p['agents'] if a['state']['what']]
-    needs += [('<a href="#bridges">A bridge with no project</a>', a) for a in free if a['state']['what']]
+    needs = [(f'<a href="#{esc(project_hash(p["name"]))}">{esc(p["name"])}</a>' if p else '<a href="#bridges">A bridge with no project</a>', a)
+             for p, a in needs_of(found, free)]
     if not needs:
         return '<p class="summary">Nothing needs you</p>', 0
     cls = 'you' if any(a['state']['kind'] == 'need' for _, a in needs) else 'fail'
@@ -754,13 +795,19 @@ def when_text(at, now):
     return at.strftime('%H:%M') if at.date() == now.astimezone().date() else at.strftime('%Y-%m-%d')
 
 
-def row_html(p, now):
-    """A row: the name, when its last call was, the state. A call that runs shows with its time."""
+def row_state(p, now):
+    """What a project's row says: (its state, the words after the state's, when its last call was). A call that runs
+    shows with its time, and a project with two bridges or more how many."""
     s = worst(p)
     running = next((a for a in p['agents'] if a['state'] is s), None)
     time_ = f' {running["time"]}' if running and running['time'] and s['kind'] == 'run' else ''
     more = f'{time_} ({len(p["agents"])} bridges)' if len(p['agents']) > 1 else time_
-    when = when_text(p['calls'][0]['at'], now) if p['calls'] else ''
+    return s, more, when_text(p['calls'][0]['at'], now) if p['calls'] else ''
+
+
+def row_html(p, now):
+    """A row: the name, when its last call was, the state."""
+    s, more, when = row_state(p, now)
     return f'<span class="name">{esc(p["name"])}</span><span class="when">{esc(when)}</span>{state_html(s, more)}'
 
 
@@ -803,21 +850,27 @@ def now_html(p):
     return ''.join(out)
 
 
-def tia_lines(a, who=''):
-    """A TIA in plain words; who: which agent's, when there are two."""
+def tia_texts(a, who=''):
+    """A TIA in plain words, a line each: [(plain, its text)], plain for a line in grey; who: which agent's, when there
+    are two."""
     def said(text):
         return f'{who}{text}' if who else text[0].upper() + text[1:]
     if a['gone']:
-        out = [f'<p class="plain">{esc(said("TIA has closed."))}</p>']
+        out = [(True, said('TIA has closed.'))]
     elif a['tia']:
-        out = [f'<p>{esc(said(a["tia"][0]))}</p><p class="plain">{esc(a["tia"][1])}</p>']
+        out = [(False, said(a['tia'][0])), (True, a['tia'][1])]
     else:
-        out = [f'<p class="plain">{esc(said("holds no TIA."))}</p>']
+        out = [(True, said('holds no TIA.'))]
     if a['tia_project']:
-        out.append(f'<p class="plain">Project in TIA: {esc(a["tia_project"])}</p>')
+        out.append((True, f'Project in TIA: {a["tia_project"]}'))
     if a['prompt']:
-        out.append(f'<p class="plain">It last asked: {esc(a["prompt"])}</p>')
-    return ''.join(out)
+        out.append((True, f'It last asked: {a["prompt"]}'))
+    return out
+
+
+def tia_lines(a, who=''):
+    """A TIA in plain words (tia_texts) as the page has them."""
+    return ''.join(f'<p class="plain">{esc(t)}</p>' if plain else f'<p>{esc(t)}</p>' for plain, t in tia_texts(a, who))
 
 
 def tia_html(p):
@@ -836,12 +889,18 @@ def project_parts(p, now):
             f'history-{n}': history_html(p)}
 
 
+def free_more(a):
+    """The words after the state's of a bridge with no project: the time of the call that runs, else since when it calls
+    nothing."""
+    return (f' {a["time"]}' if a['time'] and a['state']['kind'] == 'run'
+            else f' since {a["since"]}' if a['since'] and a['state']['kind'] == 'quiet' else '')
+
+
 def others_html(free, loose):
     """Bridges with no project, each its own line, and the TIAs no bridge holds; a heading only over a line."""
     rows = []
     for a in free:
-        time_ = (f' {a["time"]}' if a['time'] and a['state']['kind'] == 'run'
-                 else f' since {a["since"]}' if a['since'] and a['state']['kind'] == 'quiet' else '')
+        time_ = free_more(a)
         note = f'<p class="plain">{esc(a["note"])}</p>' if a['note'] else ''
         rows.append(f'<div class="other">{state_html(a["state"], time_)}{tia_lines(a)}{note}</div>')
     out = f'<section id="bridges"><h2>Bridges with no project</h2>{"".join(rows)}</section>' if rows else ''
@@ -873,21 +932,33 @@ def history_html(p):
     return ''.join(out) or '<p class="goal">No call yet.</p>'
 
 
+def run_words(view, now):
+    """A report run or a job that runs (run_view): (which it is, a job by its name and who runs it; what its bridge
+    calls; since when, m:ss)."""
+    time_ = statusline.elapsed(view['since'].isoformat(), now) if view['since'] else ''
+    what = f'{view["caller"]} runs the job {view["job"]}' if view['job'] else 'Making a change report'
+    return what, view['doing'], time_
+
+
 def run_html(view, name, now):
     """The report run of a project, or a job (vcjob.py) on it: while one runs, which one (a job by its name and who runs
     it), what its bridge calls and since when; else the button, why it waits if it does, and how the last report run
     ended."""
     if view['running']:
-        time_ = statusline.elapsed(view['since'].isoformat(), now) if view['since'] else ''
-        what = f'{view["caller"]} runs the job {view["job"]}' if view['job'] else 'Making a change report'
+        what, _, time_ = run_words(view, now)
         out = [f'<p class="run"><b>{MARKS["run"]} {esc(what)}: {esc(view["doing"])}</b> <span class="time">{esc(time_)}</span></p>']
         if view.get('step') == 'connect':
             out.append('<p class="run plain">TIA may ask to allow access: answer it in TIA.</p>')
         out.append(f'<p class="run plain">{esc(LEAVE_TIA.get(view["job"], LEAVE_TIA_EXPORT))}</p>')
         return ''.join(out)
     off = ' disabled' if view['waits'] else ''
-    out = [f'<p><button class="act" type="button" data-report-run="{esc(name)}"{off}>{BUTTON}</button></p>',
-           f'<p class="run-said run plain" role="status">{esc(view["waits"])}</p>']
+    return (f'<p><button class="act" type="button" data-report-run="{esc(name)}"{off}>{BUTTON}</button></p>'
+            f'<p class="run-said run plain" role="status">{esc(view["waits"])}</p>{last_run_html(view, now)}')
+
+
+def last_run_html(view, now):
+    """How the last report run of a project ended, '' before its first."""
+    out = []
     r = view['record']
     if r and r.get('ended'):
         ended, started = st.parse_time(r['ended']), st.parse_time(r.get('started'))
@@ -902,8 +973,13 @@ def run_html(view, name, now):
     return ''.join(out)
 
 
+def report_size(r):
+    """The size of a report page as its line says it, '' when it is not known."""
+    return '' if r['bytes'] is None else f'{max(1, round(r["bytes"] / 1024))} KB'
+
+
 def report_html(r):
-    size = '' if r['bytes'] is None else f'{max(1, round(r["bytes"] / 1024))} KB'
+    size = report_size(r)
     what = f'<div class="facts">{esc(r["compared"])}</div>' if r['compared'] else ''
     return (f'<div class="report"><span class="at">{esc(r["made"])}</span><span class="what">'
             f'<a href="{esc(r["href"])}" target="_blank" rel="noopener">{esc(r["title"])}</a>{what}</span>'

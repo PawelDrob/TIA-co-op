@@ -5,7 +5,8 @@
 //                                          SetupError (python.ts) when no clone is found, tiaCoop.clonePath is
 //                                          no clone, the clone has no .venv or its python.exe does not start,
 //                                          WorkerTimeout, WorkerStopped
-//   viewObject, diffManifest, diffObject, commits, statusSnapshot -> request of that method, the language added
+//   viewObject, diffManifest, diffObject, commits, statusSnapshot, statusProject -> request of that method, the
+//                                          language added
 //   start()      starts the worker now, not at the first request
 //   restart()    a new worker, the requests waiting sent to it again; after the client gave up, it tries again. The
 //                SetupError when none can start, as a request is refused with it
@@ -49,6 +50,7 @@ export const TIMEOUTS: Readonly<Record<string, number>> = {
     diff_object: 60_000,
     commits: 30_000,
     status_snapshot: 15_000,
+    status_project: 15_000,
 };
 export const DEFAULT_TIMEOUT = 30_000;
 // ms before a new worker after the 1st, 2nd, ... end in a row; the end after the last gives up
@@ -176,8 +178,12 @@ export class WorkerClient {
         return this.request('commits', { repo, skip, limit, rev });
     }
 
-    statusSnapshot(projectsRoot?: string): Promise<StatusSnapshot> {
-        return this.request('status_snapshot', projectsRoot ? { projectsRoot } : {});
+    statusSnapshot(projectsRoot?: string, workspace?: string[]): Promise<StatusSnapshot> {
+        return this.request('status_snapshot', { ...projectsRoot ? { projectsRoot } : {}, ...workspace ? { workspace } : {} });
+    }
+
+    statusProject(name: string, projectsRoot?: string): Promise<ProjectStatus> {
+        return this.request('status_project', { name, ...projectsRoot ? { projectsRoot } : {} });
     }
 
     start(): void {
@@ -498,9 +504,94 @@ export interface CommitPage {
     more: boolean;
 }
 
+// status_snapshot and status_project (TiaVsCode\worker\status.py): the TIA dashboard's model, its words as it says them
+
+export type StateKind = 'need' | 'fail' | 'run' | 'quiet' | 'past';
+
+export interface AgentState {
+    kind: StateKind;
+    mark: string;
+    short: string;              // the words on the list
+    what: string;               // a need in full, '' for a state that needs no one
+    do: string;                 // what to do about it
+    need: string;               // which need: orphan, closed, asks, quiet, failed; ''
+}
+
+export interface Need {
+    key: string;                // the same while it is the same thing (status.py, NEED_KEYS)
+    project: string | null;     // null: a bridge with no project
+    kind: StateKind;
+    mark: string;
+    need: string;
+    what: string;
+    do: string;
+}
+
+export interface AgentLine {
+    state: AgentState;
+    doing: string;
+    time: string;
+    since: string;
+    note: string;
+    ended: boolean;
+    gone: boolean;
+    program: string;
+    client: string;             // the name its client gave, '' for none
+    tia: [string, string] | null;
+    tiaTexts: string[];
+    prompt: string;
+    key: string;
+}
+
+export interface ProjectLine {
+    name: string;
+    path: string;
+    open: boolean;
+    when: string;
+    row: { kind: StateKind; mark: string; text: string };
+    state: AgentState;
+    more: string;
+    clients: string[];
+    bridges: number;
+    calls: number;
+    lastCall: { tool: string; at: string; ok: boolean; what: string } | null;
+    reports: number;
+    reportsKey: string;
+    previews: number;
+    agents: AgentLine[];
+    job: { what: string; doing: string; time: string } | null;
+}
+
 export interface StatusSnapshot {
     projectsRoot: string | null;
     sessionsDir: string | null;
     bridges: Record<string, unknown>[];
     error?: string;
+    // the rest is there when error is not
+    now?: string;
+    summary?: { count: number; kind: StateKind | ''; mark: string; text: string };
+    needs?: Need[];
+    projects?: ProjectLine[];
+    free?: (AgentLine & { more: string })[];
+    loose?: { pid: number; memory: string }[];
+    opened?: string[];
 }
+
+export interface ProjectReport {
+    title: string;
+    made: string;
+    compared: string;
+    size: string;
+    path: string;
+}
+
+export type ProjectStatus =
+    | { name: string; found: false }
+    | {
+        name: string;
+        found: true;
+        path: string;
+        parts: Record<'summary' | 'now' | 'tia' | 'preview' | 'run' | 'reports' | 'history', string>;
+        links: Record<string, { kind: 'file' | 'url'; target: string }>;
+        reports: ProjectReport[];
+    };

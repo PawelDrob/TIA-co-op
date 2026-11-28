@@ -58,6 +58,9 @@ class HerdrCli:
 
 
 class Watcher:
+    # the state files of a folder, as state.read_states gives them; a reader that keeps them between rounds gives its own
+    read_states = staticmethod(st.read_states)
+
     def __init__(self, procs, herdr, root=None, quiet_minutes=5.0, now=None):
         self.procs, self.herdr, self.root = procs, herdr, root
         self.quiet = datetime.timedelta(minutes=quiet_minutes)
@@ -120,7 +123,7 @@ class Watcher:
     def round(self):
         now = self.now()
         self.panes_read = False
-        files = st.read_states(st.sessions_dir(self.root))
+        files = self.read_states(st.sessions_dir(self.root))
         live, orphans, dead = {}, {}, []
         for path, s in files:
             if st.is_live(s, self.procs):
