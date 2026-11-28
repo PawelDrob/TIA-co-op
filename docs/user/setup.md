@@ -4,7 +4,7 @@ title: Setup
 description: How to set up this repository on a Windows PC for the AI client you use, with the setup window a person double-clicks or one command for agents, and what the window shows after the first run.
 tags: [setup, tia-portal]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:54:55-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T19:24:46-05:00 }
 sources:
   - id: setup
     resource: ../../tools/setup/
@@ -33,16 +33,16 @@ Setup adds the MCP server `tia` to each one named, in your own settings of that 
 |---|---|
 | VS Code | `%APPDATA%\Code\User\mcp.json` |
 | Cursor | `%USERPROFILE%\.cursor\mcp.json` |
-| Claude Code | `claude mcp add`, for your Windows user, or for this folder only when another clone has it for your user. Also allow rules for your project repos folder, in `~\.claude\settings.json` |
+| Claude Code | `claude mcp add`, for your Windows user. Also allow rules for your project repos folder, in `~\.claude\settings.json` |
 | Codex | `%USERPROFILE%\.codex\config.toml`, with time for the bridge's start and for long calls |
 
-A server `tia` that a client already has stays as it is. When it starts something other than this clone's bridge, setup
-says so, and how to change it. Where that server is Claude Code's for your Windows user, setup adds this clone's for this
-folder only. When Codex's server gives less time than setup would, setup warns.
+A server `tia` that a client already has stays as it is. Setup says whether it starts this clone's bridge, and how to
+change it when it does not. Where setup cannot tell, it says so. It warns when Codex's server gives less time than
+setup would. Where Claude Code's `tia` for your Windows user starts something else, setup adds this clone's for this
+folder only.
 
-Without `--client`, setup adds the server to no client. It names the clients it found, and how to add the server to them.
-Claude Code's allow rules are the exception: where Claude Code already starts this clone's bridge, setup adds the rules
-that are missing, in `~\.claude\settings.json`.
+Without `--client`, setup adds the server to no client: it names the clients it found, and how to add it. It does add
+Claude Code's missing allow rules, where Claude Code already starts this clone's bridge.
 
 For another client, add the server yourself. Setup prints it in the shape most clients take:
 
@@ -71,9 +71,8 @@ Then you do these yourself, once:
 3. At the first connect, TIA asks whether to allow access. Answer **Yes**.
 
 Run setup again at any time: it changes nothing that is already right. To move to another folder, run it with a new
-`--projects-root`. Where `~\.claude\settings.json` holds Claude Code's allow rules for the old folder, they move to the new
-one, with or without `--client`. No repository moves: those in the old folder stay there. Restart any bridge that is running, because it
-keeps the old folder until then.
+`--projects-root`. Claude Code's allow rules for the old folder move with it. No repository moves: those in the old folder
+stay there. Restart any bridge that is running, because it keeps the old folder until then.
 
 Every project repo has a `standards` folder for your own rules, a style guide or a checklist, in any file format. Agents read
 what fits the work before they edit, and follow it in what they write. To start each new repo with the same files, add

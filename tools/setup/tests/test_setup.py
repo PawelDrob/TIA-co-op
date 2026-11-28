@@ -548,6 +548,220 @@ class Codex(SetupCase):
         self.assertIn(f'found    Codex: no MCP server tia. --client codex adds it to {self.codex()}', out)
         self.assertFalse(self.codex().exists())
 
+    def write_table(self, extra):
+        self.codex().parent.mkdir(parents=True, exist_ok=True)
+        self.codex().write_text(f'[mcp_servers.tia]\ncommand = "powershell.exe"\nargs = ["-File", {json.dumps(str(self.clone / "TiaBridge" / "TiaBridge.ps1"))}]\n{extra}', encoding='utf-8')
+        return self.codex().read_text(encoding='utf-8')
+
+    def test_the_start_limit_in_milliseconds_counts_where_the_seconds_are_missing(self):
+        start = ('warning  Codex: it ends the start of tia after {} s, and the bridge loads its scripts before it answers: '
+                 f'set {{}} under [mcp_servers.tia] in {self.codex()}')
+        for extra, warned in (('startup_timeout_ms = 120000\n', []),
+                              ('startup_timeout_ms = 30000\n', [start.format(30, 'startup_timeout_ms = 60000')]),
+                              ('startup_timeout_ms = 30500\n', [start.format(30.5, 'startup_timeout_ms = 60000')]),
+                              ('startup_timeout_sec = 60\nstartup_timeout_ms = 1000\n', []),
+                              ('startup_timeout_sec = 20\nstartup_timeout_ms = 120000\n', [start.format(20, 'startup_timeout_sec = 60')]),
+                              ('startup_timeout_sec = 60.5\n', [])):
+            with self.subTest(extra):
+                text = self.write_table(extra + 'tool_timeout_sec = 3600.5\n')
+
+                code, out = self.answered()
+
+                self.assertEqual(code, 0, out)
+                self.assertEqual([line for line in out.splitlines() if line.startswith('warning  Codex')], warned)
+                self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
+
+    def test_tool_timeout_ms_is_not_a_key_of_codex(self):
+        self.write_table('startup_timeout_sec = 60\ntool_timeout_ms = 3600000\n')
+
+        _, out = self.answered()
+
+        self.assertIn('warning  Codex: it ends a call of tia after 60 s, its default', out)
+
+    def test_a_table_codex_refuses_is_named_and_stays(self):
+        # Codex 0.167 loads none of config.toml then: `codex mcp get tia --json` with CODEX_HOME in a temp folder said each
+        for extra, why in (('startup_timeout_sec = "60"\n', 'startup_timeout_sec = "60" is no number of seconds from 0'),
+                           ('startup_timeout_sec = true\n', 'startup_timeout_sec = true is no number of seconds from 0'),
+                           ('startup_timeout_sec = -5\n', 'startup_timeout_sec = -5 is no number of seconds from 0'),
+                           ('tool_timeout_sec = 1e300\n', 'tool_timeout_sec = 1e+300 is no number of seconds from 0'),
+                           ('tool_timeout_sec = nan\n', 'tool_timeout_sec = NaN is no number of seconds from 0'),
+                           ('startup_timeout_ms = 1500.5\n', 'startup_timeout_ms = 1500.5 is no whole number of milliseconds from 0'),
+                           ('startup_timeout_ms = -5\n', 'startup_timeout_ms = -5 is no whole number of milliseconds from 0'),
+                           ('enabled = "yes"\n', 'enabled is neither true nor false'),
+                           ('cwd = 1\n', 'cwd is no text')):
+            with self.subTest(extra):
+                text = self.write_table(extra)
+                for named, kind, code_wanted in (((), 'warning', 0), (('--client', 'codex'), 'missing', 1)):
+                    code, out = self.answered(*named)
+
+                    self.assertEqual(code, code_wanted, out)
+                    self.assertIn(f'{kind:9}Codex: Codex cannot load {self.codex()}: {why}; fix the file', out)
+                    self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
+
+    def test_a_table_turned_off_says_so_and_starts_no_bridge(self):
+        text = self.write_table('enabled = false\nstartup_timeout_sec = 60\ntool_timeout_sec = 3600\n')
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'warning  Codex: the MCP server tia in {self.codex()} starts the bridge of this clone, and is turned off. To turn it on: enabled = true', out)
+        self.assertNotIn('ok       Codex', out)
+        self.assertIn('starts the bridge yet', out)
+        self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
+
+
+class WhatAnEntryStarts(SetupCase):
+    """Each client's entry tia, read as that client reads it: the forms of -File that Windows PowerShell 5.1 takes, the
+    client's variables and working folder. Where setup cannot tell, it says so and the entry stays."""
+
+    TOPICS = {'vscode': 'VS Code', 'cursor': 'Cursor', 'codex': 'Codex', 'claude': 'Claude Code'}
+
+    def script(self):
+        return str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')
+
+    def put(self, client, entry):
+        """The entry as tia in the client's file, for Claude Code your Windows user's; the file's text."""
+        if client == 'codex':
+            path = self.codex()
+            text = '[mcp_servers.tia]\n' + ''.join(f'{k} = {json.dumps(v)}\n' for k, v in entry.items())
+        elif client == 'claude':
+            path, text = self.config / '.claude.json', json.dumps({'mcpServers': {'tia': entry}})
+        else:
+            path = self.vscode() if client == 'vscode' else self.cursor()
+            text = json.dumps({'servers' if client == 'vscode' else 'mcpServers': {'tia': entry}})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+        return path, text
+
+    def read(self, client, entry, *named):
+        """What setup says of the entry: its lines of the client, with their kind, but Codex's of its time limits. The file stays."""
+        path, text = self.put(client, entry)
+        code, out = self.answered(*named)
+        self.assertEqual(path.read_text(encoding='utf-8'), text)
+        path.unlink()
+        topic = self.TOPICS[client]
+        return [line for line in out.splitlines() if line[9:].startswith(topic + ':') and 'it ends' not in line]
+
+    def assert_this_clone(self, lines, client):
+        ok = {'vscode': 'VS Code: the MCP server tia, in ', 'cursor': 'Cursor: the MCP server tia, in ', 'codex': 'Codex: the MCP server tia, in ', 'claude': 'Claude Code: MCP server tia'}[client]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('ok       ' + ok), lines)
+
+    def assert_cannot_tell(self, lines, client, why):
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(f'warning  {self.TOPICS[client]}: '), lines)
+        self.assertIn('setup cannot tell what', lines[0])
+        self.assertIn(why, lines[0])
+        self.assertTrue(lines[0].endswith('It stays as it is'), lines[0])
+
+    def test_each_form_of_file_that_windows_powershell_takes_is_this_clone(self):
+        # powershell.exe 5.1 ran a script by each of these; by -File: and --File it did not
+        script = self.script()
+        for args in (['-NoProfile', '-f', script], ['/File', script], ['-FILE', script.replace('\\', '/')], ['-Fil', script.lower()], ['/f', script]):
+            for client in self.TOPICS:
+                with self.subTest(args=args, client=client):
+                    self.assert_this_clone(self.read(client, {'command': r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe', 'args': args}), client)
+
+    def test_a_script_by_a_link_is_this_clone(self):
+        link = self.temp / 'link'
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(self.clone)], check=True, capture_output=True)
+        self.addCleanup(os.rmdir, link)
+        for client in self.TOPICS:
+            with self.subTest(client):
+                self.assert_this_clone(self.read(client, {'command': 'powershell.exe', 'args': ['-File', str(link / 'TiaBridge' / 'TiaBridge.ps1')]}), client)
+
+    def test_a_script_in_a_command_is_one_setup_cannot_tell_and_nothing_is_added(self):
+        for args in (['-Command', f"& '{self.script()}'"], ['-c', f"& '{self.script()}'"], ['-NoProfile', self.script()]):
+            for client in self.TOPICS:
+                with self.subTest(args=args, client=client):
+                    named = ('--client', 'claude-code' if client == 'claude' else client)
+                    self.assert_cannot_tell(self.read(client, {'command': 'powershell.exe', 'args': args}, *named), client, 'in another way than -File')
+            self.assertEqual([c for c in self.changes() if c[:2] == ['mcp', 'add']], [])
+
+    def test_a_relative_script_goes_by_the_working_folder_where_the_client_has_one(self):
+        relative = {'command': 'powershell.exe', 'args': ['-File', r'TiaBridge\TiaBridge.ps1']}
+        for client in self.TOPICS:
+            with self.subTest(client):
+                self.assert_cannot_tell(self.read(client, relative), client, r'the script TiaBridge\TiaBridge.ps1 is a relative path')
+                with_cwd = self.read(client, {**relative, 'cwd': str(self.clone)})
+                if client in ('vscode', 'codex'):
+                    self.assert_this_clone(with_cwd, client)
+                else:   # no cwd in the docs of Cursor and Claude Code: setup takes none from their entries
+                    self.assert_cannot_tell(with_cwd, client, 'is a relative path')
+
+    def test_the_variables_of_vscode_and_cursor(self):
+        self.extra_env['TIA_TEST_CLONE'] = str(self.clone)
+        for client in ('vscode', 'cursor'):
+            for script in (r'${userHome}\..\clone\TiaBridge\TiaBridge.ps1', '${env:TIA_TEST_CLONE}${/}TiaBridge${pathSeparator}TiaBridge.ps1'):
+                with self.subTest(client=client, script=script):
+                    self.assert_this_clone(self.read(client, {'command': 'powershell.exe', 'args': ['-File', script]}), client)
+            for script, held in ((r'${workspaceFolder}\TiaBridge\TiaBridge.ps1', '${workspaceFolder}'), (r'${env:TIA_TEST_UNSET}\TiaBridge\TiaBridge.ps1', '${env:TIA_TEST_UNSET}'),
+                                 (r'${input:clone}\TiaBridge\TiaBridge.ps1', '${input:clone}')):
+                with self.subTest(client=client, script=script):
+                    self.assert_cannot_tell(self.read(client, {'command': 'powershell.exe', 'args': ['-File', script]}), client, f'it holds {held}, whose value setup does not know')
+
+    def test_the_variables_of_claude_code(self):
+        # claude mcp get started a stand-in with ${USERPROFILE} and ${UNSET:-default} made, ${UNSET}, %USERPROFILE%, $HOME and ~ as written
+        self.extra_env['TIA_TEST_CLONE'] = str(self.clone)
+        for script in (r'${TIA_TEST_CLONE}\TiaBridge\TiaBridge.ps1', '${TIA_TEST_UNSET:-%s}' % self.script()):
+            with self.subTest(script):
+                self.assert_this_clone(self.read('claude', {'command': 'powershell.exe', 'args': ['-File', script]}), 'claude')
+        # one not set stays as written, a path that powershell.exe finds from the folder it starts in
+        lines = self.read('claude', {'command': 'powershell.exe', 'args': ['-File', r'${TIA_TEST_UNSET}\TiaBridge\TiaBridge.ps1']})
+        self.assert_cannot_tell(lines, 'claude', r'the script ${TIA_TEST_UNSET}\TiaBridge\TiaBridge.ps1 is a relative path')
+
+    def test_codex_makes_nothing_of_variables(self):
+        self.extra_env['TIA_TEST_CLONE'] = str(self.clone)
+        for script in (r'%TIA_TEST_CLONE%\TiaBridge\TiaBridge.ps1', r'${TIA_TEST_CLONE}\TiaBridge\TiaBridge.ps1'):
+            with self.subTest(script):
+                # as written, a path that powershell.exe finds from the folder it starts in, as it does not make %NAME% either
+                lines = self.read('codex', {'command': 'powershell.exe', 'args': ['-File', script]})
+                self.assert_cannot_tell(lines, 'codex', f'the script {script} is a relative path')
+
+
+class ClaudeCodeScopes(SetupCase):
+    """Claude Code's entries tia as a session in the clone reads them: the folder by the key Claude Code writes for it,
+    a folder that has tia turned off, and this clone's .mcp.json."""
+
+    def state(self, here=None, key=None, user=True):
+        mine = {'command': 'powershell.exe', 'args': ['-File', str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')]}
+        state = {'mcpServers': {'tia': mine}} if user else {}
+        if here is not None:
+            state['projects'] = {key or self.clone.as_posix(): here}
+        (self.config / '.claude.json').write_text(json.dumps(state), encoding='utf-8')
+
+    def test_this_folder_is_only_the_key_claude_code_writes_for_it(self):
+        # claude mcp get found a local entry under the folder's path with forward slashes, and none with backslashes, another case or a slash at the end
+        other = {'mcpServers': {'tia': {'command': 'powershell.exe', 'args': ['-File', r'C:\Tools\tool.ps1']}}}
+        posix = self.clone.as_posix()
+        for key, read in ((posix, True), (str(self.clone), False), (posix.lower(), False), (posix + '/', False)):
+            with self.subTest(key):
+                self.state(other, key)
+
+                _, out = self.answered()
+
+                self.assertEqual('in this folder it is registered for C:\\Tools\\tool.ps1' in out, read, out)
+
+    def test_a_folder_with_tia_turned_off_says_so(self):
+        self.state({'disabledMcpServers': ['tia']})
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning  Claude Code: MCP server tia: turned off in this folder, so a session here does not start it. To turn it on: /mcp in a session here', out)
+
+    def test_another_tia_in_this_clones_mcp_json_is_named(self):
+        (self.clone / '.mcp.json').write_text(json.dumps({'mcpServers': {'tia': {'command': 'powershell.exe', 'args': ['-File', r'C:\Tools\tool.ps1']}}}), encoding='utf-8')
+        said = f'warning  Claude Code: MCP server tia: {self.clone / ".mcp.json"} has one too, which starts C:\\Tools\\tool.ps1. Once a person approves it there'
+        mine = {'mcpServers': {'tia': {'command': 'powershell.exe', 'args': ['-File', str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')]}}}
+        for here, user, warned in ((None, True, True), (None, False, True), (mine, True, False)):
+            with self.subTest(here=here, user=user):
+                self.state(here, user=user)
+
+                _, out = self.answered()
+
+                self.assertEqual(said in out, warned, out)
+
 
 class SeveralClients(SetupCase):
     def test_any_combination_in_one_run_and_one_restart_line_for_them(self):
