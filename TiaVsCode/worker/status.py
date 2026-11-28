@@ -97,13 +97,18 @@ process is let go once the process with its number is another.
   - the watcher's row of a bridge while it runs (state.is_live: its process did not start after its state file), its
     TIA's CPU over the last minute and a quiet spell while that is the same TIA process (its start time), a TIA left
     running while it runs (its start time), a state file left behind while it is there
+  - the start of the first TIA process and of the last seen with a bridge's TIA's number, while the bridge runs and
+    its state names that number (tia_starts: the key of closed in NEED_KEYS)
   - of a run's or job's record nothing but what it read as (Files): whether it runs is told each round, by its process
     or its bridge and their start (reportrun.is_running)
-  - a TIA dashboard per projects root asked for
+  - the TIA dashboard of the projects root last asked for, with all it keeps: a call for another root lets it go, and
+    a root asked for again starts afresh
 
 NEED_KEYS: what makes a need the same thing still, in the snapshots that follow, and a new thing:
   orphan  a TIA without a window left running: its process (pid and start time)
-  closed  TIA closed while its bridge runs: the bridge (pid and start) and the TIA's pid
+  closed  TIA closed while its bridge runs: the bridge (pid and start) and the TIA's pid, and the TIA's start when
+          another TIA process had its number under that bridge before, as the worker saw them (a worker started again
+          has seen none: a need still there is the same thing to it)
   asks    TIA asks a question: the bridge, and the prompt's time and words. The bridge keeps the time of the first
           when the same prompt comes again: that is the same thing still
   quiet   TIA does nothing during a call: the bridge and the call (its start). Once a call: TIA working a while and
@@ -186,11 +191,11 @@ class Logs(dashboard.Logs):
         self.listed = {}        # folder -> (its stamp, read at, its names)
         self.unread = {}        # path -> (its stamp, read at, the line of history)
         self.shown = {}         # repo -> (the names its calls are of, its calls)
-        self.asked = set()      # the folders there in the round (TiaDashboard.read)
+        self.round_folders = set()  # the folders there in the round (TiaDashboard.read)
 
     def names(self, folder):
         at = stamp(folder)
-        self.asked.add(folder)
+        self.round_folders.add(folder)
         hit = self.listed.get(folder)
         if not kept(hit, at):
             read_at = time.time_ns()
@@ -208,7 +213,7 @@ class Logs(dashboard.Logs):
     def let_go(self):
         """Let go of all that is kept of a folder not there in the round: its repo moved or removed, or no project's
         any more."""
-        gone = {f for f in self.listed if f not in self.asked}
+        gone = {f for f in self.listed if f not in self.round_folders}
         if gone:
             for known in (self.listed, self.read, self.unread):
                 for path in [p for p in known if p in gone or os.path.dirname(p) in gone]:
@@ -259,14 +264,14 @@ class ReportLists(dashboard.ReportLists):
 
     def __init__(self):
         super().__init__()
-        self.asked = set()      # the repos asked for in the round (TiaDashboard.read)
+        self.round_repos = set()    # the repos asked for in the round (TiaDashboard.read)
 
     def of(self, repo):
-        self.asked.add(repo)
+        self.round_repos.add(repo)
         return super().of(repo)
 
     def let_go(self):
-        for repo in [r for r in self.seen if r not in self.asked]:
+        for repo in [r for r in self.seen if r not in self.round_repos]:
             del self.seen[repo]
 
 
@@ -275,8 +280,8 @@ class TiaDashboard(dashboard.Dashboard):
     the last minute and the TIAs left by bridges that ended. The state files read through Files (read_states), and the
     records too (run_records, running_previews); the tool logs through Logs, the change reports listed through
     ReportLists, with a key each in a round (reports) and in full with their subjects for status_project
-    (full_reports). A preview's server asked on a thread of its own (running_previews, Ask). A round lets go of what is
-    kept of a repo it did not read (let_go)."""
+    (full_reports). A preview's server asked on a thread of its own (running_previews, Ask). A round notes which TIA
+    process a bridge's TIA's number was (tia_starts), and lets go of what is kept of a repo it did not read (let_go)."""
 
     def __init__(self, procs, root, now=None, clock=time.monotonic):
         super().__init__(procs, dashboard.NoHerdr(), root, now=now, start_run=_no_run)
@@ -288,14 +293,35 @@ class TiaDashboard(dashboard.Dashboard):
         self.asked = {}         # ((record path, its stamp), its process's start, url) -> what its server said
         self.missed = {}        # the same -> (when to ask again, the wait before it) of a server that gave no answer
         self.asking = {}        # the same -> an Ask not answered by the end of the round that made it
+        self.tias = {}          # (bridge pid, its started, TIA pid) -> the start of the first TIA seen, of the last
         self.model = None
 
     def read(self):
         self.files.round()
-        self.logs.asked, self.report_lists.asked = set(), set()
+        self.logs.round_folders, self.report_lists.round_repos = set(), set()
         self.model = super().read()
+        self.tia_starts(self.model['rows'])
         self.let_go()
         return self.model
+
+    def tia_starts(self, rows):
+        """Note on each bridge's row which TIA process its TIA's number was, as last seen running (tiaSeen): None for
+        the first seen with that number under that bridge, else its start. A gone TIA keeps the one last seen; a bridge
+        gone is let go of."""
+        kept = {}
+        for r in rows:
+            f = r['state']
+            key = (f.get('pid'), f.get('started'), (f.get('tia') or {}).get('pid'))
+            if r.get('orphan') or key[2] is None:
+                continue
+            first, last = self.tias.get(key) or (None, None)
+            made = (r.get('info') or {}).get('created')
+            if made:
+                first, last = first or made, made
+            if first:
+                kept[key] = (first, last)
+                r['tiaSeen'] = None if last == first else last.isoformat()
+        self.tias = kept
 
     def read_states(self, folder):
         """The watcher's state files, read through Files; it lets go of a file it saw left behind once that is gone."""
@@ -415,6 +441,8 @@ class Ask:
     def answered(self, wait):
         self.thread.join(wait)
         return not self.thread.is_alive()
+
+
 NO_REPORT = 'No change report yet.'
 
 
@@ -423,8 +451,8 @@ def _no_run(repo):
 
 
 class Status:
-    """The TIA dashboards of the worker, one per projects root asked for. procs: the process table (None: this
-    machine's); now: the clock of the rounds (tests)."""
+    """The TIA dashboard of the worker, of the projects root last asked for (dashboards). procs: the process table
+    (None: this machine's); now: the clock of the rounds (tests)."""
 
     def __init__(self, procs=None, now=None):
         self._procs, self.now, self.dashboards = procs, now, {}
@@ -458,16 +486,16 @@ class Status:
 
     def dashboard_of(self, projects_root):
         root = projects_root or self.projects_root()
-        if root not in self.dashboards:
-            self.dashboards[root] = TiaDashboard(self.procs(), root, self.now)
+        if root not in self.dashboards:        # the one of the root asked for before is let go of
+            self.dashboards = {root: TiaDashboard(self.procs(), root, self.now)}
         return self.dashboards[root]
 
     def snapshot(self, projects_root=None, workspace=None):
         try:
-            b = self.dashboard_of(projects_root)
+            tia_dashboard = self.dashboard_of(projects_root)
         except state.SettingsUnreadable as ex:
             return {'projectsRoot': None, 'sessionsDir': None, 'bridges': [], 'error': str(ex)}
-        m = b.read()
+        m = tia_dashboard.read()
         now = m['now']
         projects = [project_json(p, now) for p in m['found']]
         free = [free_json(a, r) for a, r in zip(m['free'], m['free_rows'])]
@@ -485,20 +513,20 @@ class Status:
                     opened.append(p['name'])
         for j in projects:
             j['open'] = j['name'] in opened
-        return {'projectsRoot': b.root, 'sessionsDir': state.sessions_dir(b.root),
+        return {'projectsRoot': tia_dashboard.root, 'sessionsDir': state.sessions_dir(tia_dashboard.root),
                 'bridges': [r['state'] for r in m['rows'] if not r.get('orphan')],
                 'now': now.astimezone().isoformat(timespec='seconds'), 'summary': summary(raw), 'needs': needs,
                 'projects': projects, 'free': free, 'loose': [dict(t, line=dashboard.loose_text(t)) for t in m['loose']],
-                'opened': opened, 'words': dict(WORDS, noneHow=dashboard.no_project_how(b.root))}
+                'opened': opened, 'words': dict(WORDS, noneHow=dashboard.no_project_how(tia_dashboard.root))}
 
     def project(self, name, projects_root=None):
-        b = self.dashboard_of(projects_root)
-        m = b.model or b.read()
+        tia_dashboard = self.dashboard_of(projects_root)
+        m = tia_dashboard.model or tia_dashboard.read()
         p = next((p for p in m['found'] if p['name'] == name), None)
         if p is None:
             return {'name': name, 'found': False}
         now = m['now']
-        listed = b.full_reports(p['name'], p['path'])
+        listed = tia_dashboard.full_reports(p['name'], p['path'])
         reports = [r for r, _ in listed]
         links = {r['href']: {'kind': 'file', 'target': path} for r, path in listed}
         preview = dashboard.previews_html(p['previews'], now)
@@ -545,7 +573,7 @@ def need_key(r, s):
         made = (r.get('info') or {}).get('created')
         parts = [tia, made.isoformat() if made else None]
     elif need == 'closed':
-        parts = bridge + [tia]
+        parts = bridge + [tia] + ([r['tiaSeen']] if r.get('tiaSeen') else [])
     elif need == 'asks':
         p = f.get('lastPrompt') or {}
         parts = bridge + [p.get('at'), p.get('kind'), p.get('caption'), p.get('text')]

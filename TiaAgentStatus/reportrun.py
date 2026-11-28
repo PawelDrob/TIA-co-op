@@ -88,7 +88,8 @@ def record_path(root, folder):
 
 
 def read_record(root, folder, load=st.load_json):
-    """The record of a repo folder, None when there is none that reads; load: what reads the file (state.read_states)."""
+    """The record of a repo folder, None when there is none that reads; load: what reads the file (state.load_json), or
+    one that keeps what it read too, as state.read_states takes it."""
     try:
         r = load(record_path(root, folder))
         return r if isinstance(r, dict) else None

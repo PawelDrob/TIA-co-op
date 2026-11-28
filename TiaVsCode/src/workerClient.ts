@@ -585,7 +585,7 @@ export interface StatusSnapshot {
     words?: Words;
 }
 
-// The words of the views that are the dashboard's, and the worker's own (status.py, WORDS)
+// The words of the views that are the TIA dashboard's, and the worker's own (status.py, WORDS)
 export interface Words {
     free: string;               // a bridge with no project, in the needs
     freeTitle: string;          // the section of the bridges with no project

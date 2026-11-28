@@ -28,7 +28,7 @@ import { StatusItem } from './statusItem';
 import { TiaStatusTabs, type TabServices } from './tiaStatus';
 import type { Log, Need, StatusSnapshot } from './workerClient';
 
-// ms between two asks: the maintainer's word for this view, a second or two (the dashboard asks every second)
+// ms between two asks: the maintainer's word for this view, a second or two (the TIA dashboard asks every second)
 export interface PollDelays {
     focused: number;
     unfocused: number;

@@ -213,6 +213,26 @@ class Watch(unittest.TestCase):
         self.w.round()
         self.assertEqual(len(self.h.notes), 2)   # it worked again, then went quiet again
 
+    def test_a_quiet_spell_starts_again_on_another_process_with_the_tias_number(self):
+        op = {'name': 'export', 'since': iso(NOW), 'part': 'blocks', 'n': 3, 'of': 9}
+        self.p.add(5150, 1, cpu=100.0)
+        self.put(tia=5150, window=False, operation=op)
+        for minute in (0, 6):
+            self.t = NOW + minute * MIN
+            self.w.round()
+        self.assertEqual(len(self.h.notes), 1)
+        self.t = NOW + 7 * MIN
+        self.p.kill(5150)
+        self.p.add(5150, 1, created=self.t, cpu=0.0)   # Windows gave the number to another TIA, as quiet
+        for minute in (7, 11):
+            self.t = NOW + minute * MIN
+            self.w.round()
+        self.assertEqual(len(self.h.notes), 1, 'its spell began with it')
+        self.t = NOW + 12 * MIN
+        self.w.round()
+        self.assertEqual(self.bodies()[1:],
+                         ['TIA used no CPU for 5 min during export blocks 3/9 (pid 5150): look for a message box'])
+
     def test_idle_tia_without_cpu_is_fine(self):
         self.p.add(5150, 1, cpu=10.0)
         self.put(tia=5150, window=False)

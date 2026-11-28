@@ -19,6 +19,7 @@ import urllib.request
 from unittest import mock
 
 from TiaAgentStatus import dashboard
+from TiaAgentStatus import reportrun
 from TiaAgentStatus import state as st
 from TiaAgentStatus.tests.fakes import FakeProcesses, NOW, iso, state, tempdir, write
 from tools.dashboard.tests import support
@@ -166,8 +167,8 @@ class TheList(Case):
     def test_with_nothing_at_all_the_page_says_so(self):
         parts = self.parts()
         self.assertIn('Nothing needs you', plain(parts['summary']))
-        self.assertIn('No project worked on yet', plain(parts['list']))
-        self.assertIn(self.root, plain(parts['list']))
+        self.assertEqual('No project worked on yet. A project shows here once an agent has made a tool call on it through '
+                         f'TiaBridge. Projects root: {self.root}', plain(parts['list']))
         self.assertEqual(parts['others'], '')
 
     def test_what_needs_you_comes_first_then_a_project_with_an_agent_then_the_newest(self):
@@ -552,6 +553,7 @@ class TheChosenProject(Case):
     def test_a_tia_with_a_window_says_so(self):
         self.held()
         self.assertIn('With a window', self.tia_part())
+        self.assertTrue(self.parts()['tia-zz-line'].startswith('<p>With a window</p><p class="plain">'))
 
     def test_an_agent_with_no_tia_says_so(self):
         self.bridge(200, project='zzPlant', repo=os.path.join(self.root, 'zz-line'))
@@ -651,6 +653,92 @@ class TheChosenProject(Case):
         self.assertNotIn('bridge', text)
         self.assertNotIn('process', text)
         self.assertNotIn('200', text)
+
+
+class WhatTheWorkerTakes(Case):
+    """What the worker of the VS Code extension (TiaVsCode\\worker\\status.py) takes of the dashboard beside its page:
+    a round's model (Dashboard.read), each need by its name, the readers it puts in place of this module's own."""
+
+    def model(self):
+        if self.d is None:
+            self.d = dashboard.Dashboard(self.procs, dashboard.NoHerdr(), self.root, now=lambda: self.now)
+        return self.d.read()
+
+    def needs(self):
+        m = self.model()
+        return {(p['name'] if p else None): a['state']['need'] for p, a in dashboard.needs_of(m['found'], m['free'])}
+
+    def test_each_need_says_which_it_is(self):
+        def on(repo, pid, tia, running=True, gone=False, **more):
+            if running:
+                self.procs.add(pid)
+            if not gone:
+                self.procs.add(tia)
+            log(self.root, repo, '20261030_120000_compile', ok=True)
+            write(st.sessions_dir(self.root), state(pid, None, repo=os.path.join(self.root, repo), tia=tia, **more))
+        on('zz-asks', 201, 301, operation=self.running(),
+           lastPrompt={'at': iso(NOW), 'kind': 'message', 'caption': 'Import', 'text': 'Overwrite?'})
+        on('zz-quiet', 202, 302, operation=self.running())
+        on('zz-failed', 203, 303, lastOperation=self.failed())
+        log(self.root, 'zz-failed', '20261030_130000_compile', ok=False)
+        on('zz-closed', 204, 304, gone=True)
+        on('zz-orphan', 205, 305, running=False, window=False)
+        on('zz-runs', 206, 306, operation=self.running())
+        on('zz-idle', 207, 307)
+        self.model()
+        self.procs.procs[306]['cpu'] += 60.0
+        self.now = NOW + datetime.timedelta(minutes=6)
+        self.assertEqual({'zz-asks': 'asks', 'zz-quiet': 'quiet', 'zz-failed': 'failed', 'zz-closed': 'closed',
+                          'zz-orphan': 'orphan'}, self.needs())
+        m = self.model()
+        self.assertEqual({'zz-runs': '', 'zz-idle': ''},
+                         {p['name']: p['agents'][0]['state']['need'] for p in m['found']
+                          if p['name'] in ('zz-runs', 'zz-idle')})
+
+    def test_a_round_reads_through_the_readers_given(self):
+        self.bridge(200)
+        read = []
+
+        class Given(dashboard.Dashboard):
+            def running_previews(self):
+                read.append('previews')
+                return []
+
+            def run_records(self):
+                read.append('runs')
+                return {}
+        self.d = Given(self.procs, dashboard.NoHerdr(), self.root, now=lambda: self.now)
+        self.d.watcher.read_states = lambda folder: read.append('states') or st.read_states(folder)
+        m = self.d.read()
+        self.assertEqual(['states', 'previews', 'runs'], read)
+        self.assertEqual(([200], [200]), ([r['state']['pid'] for r in m['rows']], [r['state']['pid'] for r in m['free_rows']]))
+
+    def test_the_readers_take_what_reads_a_file_and_asks_a_server(self):
+        loaded, asked = [], []
+
+        def load(path):
+            loaded.append(os.path.basename(path))
+            return st.load_json(path)
+        write(st.sessions_dir(self.root), state(200, None))
+        self.assertEqual([200], [s['pid'] for _, s in st.read_states(st.sessions_dir(self.root), load)])
+        os.makedirs(reportrun.runs_dir(self.root))
+        with open(reportrun.record_path(self.root, 'zz-line'), 'w', encoding='utf-8') as f:
+            json.dump({'repo': 'zz-line'}, f)
+        self.assertEqual(['zz-line'], list(reportrun.records(self.root, load)))
+        self.procs.add(7000)
+        with open(os.path.join(self.previews, '7000.json'), 'w', encoding='utf-8') as f:
+            json.dump({'repo': self.root, 'url': 'http://127.0.0.1:1/', 'pid': 7000}, f)
+
+        def ask(url):
+            asked.append(url)
+            return {'app': 'hmipreview', 'pid': 7000, 'repo': self.root}
+        self.assertEqual(['http://127.0.0.1:1/'],
+                         [p['url'] for p in dashboard.previews(self.previews, self.procs, load, ask)])
+        self.assertEqual((['200.json', 'zz-line.json', '7000.json'], ['http://127.0.0.1:1/']), (loaded, asked))
+
+    def test_a_run_in_words_says_what_its_bridge_calls(self):
+        self.assertEqual(('Making a change report', 'export blocks 3/9', ''),
+                         dashboard.run_words({'since': None, 'job': '', 'caller': '', 'doing': 'export blocks 3/9'}, NOW))
 
 
 class OtherBridges(Case):
@@ -868,6 +956,17 @@ class ChangeReports(Case):
             part = self.parts()['reports-zz-line']
         shown = re.findall(r'<span class="at">([^<]*)</span><span class="what"><a href="/report/zz-line/([^"]+)"', part)
         self.assertEqual(shown, [('2026-11-06 09:05', '2026-11-06_aaa1111.html'), ('2026-11-04', '2026-11-04_bbb2222.html')])
+
+    def test_a_report_says_what_its_newest_change_report_call_compared(self):
+        report(self.root, 'zz-line', '2026-10-30_abc1234.html')
+        page = 'changes\\reports\\2026-10-30_abc1234.html'
+        log(self.root, 'zz-line', '20261030_120000_change_report', ok=True, page=page,
+            before='zz-line @ HEAD~2 (aaa1111)', after='zz-line @ HEAD (abc1234)')
+        log(self.root, 'zz-line', '20261030_130000_change_report', ok=True, page=page,
+            before='zz-line @ HEAD~1 (bbb2222)', after='zz-line @ HEAD (abc1234)')
+        text = self.text('reports-zz-line')
+        self.assertIn('bbb2222 to abc1234', text)
+        self.assertNotIn('aaa1111', text)
 
     def test_with_no_log_the_name_tells_what_was_compared(self):
         report(self.root, 'zz-line', '2026-10-30_abc1234.html')

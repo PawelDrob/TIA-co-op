@@ -272,7 +272,8 @@ class Reads(unittest.TestCase):
             self.assertEqual(1, self.opened().count('settings.json'), 'gone: the default, the file looked for once')
             self.assertEqual([], self.opened())
         self.write_settings()
-        self.assertEqual(['settings.json'], self.opened())
+        self.assertEqual(1, self.opened().count('settings.json'), 'its root again: a TIA dashboard afresh, which reads all')
+        self.assertEqual([], self.opened())
         self.assertEqual(self.root, self.s.snapshot()['projectsRoot'])
 
     def test_settings_that_do_not_read_say_why_each_round_and_are_read_once(self):
@@ -527,6 +528,15 @@ class Kept(unittest.TestCase):
         self.assertEqual([sorted(n for n in names if '_save' in n)[6]], sorted(set(first) - set(kept())), 'the oldest let go')
         self.assertIn([n for n in names if '_change_report' in n][0], kept())
 
+    def test_a_projects_root_asked_for_no_more_is_let_go(self):
+        def quiet():
+            return [n['project'] for n in self.s.snapshot(self.root)['needs'] if n['need'] == 'quiet']
+        self.assertIn('Quiet', quiet())
+        before = self.s.dashboards[self.root]
+        self.s.snapshot(tempdir(self))
+        self.assertNotIn(self.root, self.s.dashboards)
+        self.assertNotIn('Quiet', quiet(), 'asked for again: a watcher of its own, its first round')
+        self.assertIsNot(before, self.s.dashboards[self.root])
 
     def test_what_is_kept_of_a_repo_moved_or_removed_is_let_go(self):
         d = self.s.dashboards[self.root]
@@ -689,6 +699,24 @@ class Needs(unittest.TestCase):
         self.bridge(pid=201, tia=301)
         [second] = self.keys()
         self.assertNotEqual(first, second, 'another bridge')
+
+    def test_tia_closed_twice_under_one_number(self):
+        self.bridge()
+        self.assertEqual([], self.keys())
+        self.procs.kill(300)
+        [first] = self.keys()
+        self.assertEqual(('closed', [first]), (first[0], self.keys(self.new())))
+        self.procs.add(300, memory=2 ** 30, created=self.clock[0])
+        self.assertEqual([], self.keys(), 'the bridge holds another TIA, which Windows gave the same number')
+        self.procs.kill(300)
+        [second] = self.keys()
+        self.assertNotEqual(first, second, 'that one closed too: a new thing')
+        self.assertEqual([second], self.keys())
+        self.assertEqual([first], self.keys(self.new()), 'a worker started again saw neither: one it said')
+        self.assertTrue(self.status.dashboards[self.root].tias)
+        os.remove(os.path.join(self.sessions, '200.json'))
+        self.keys()
+        self.assertEqual({}, self.status.dashboards[self.root].tias, 'the bridge gone: let go of')
 
     def test_a_tia_left_running(self):
         self.procs.kill(200)
