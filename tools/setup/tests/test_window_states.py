@@ -15,7 +15,7 @@ from tools.setup.window import model, viewer
 NEW, OLD = r'C:\Work\Repos', r'C:\Work\Old'
 OTHER_CLONE = r'C:\Work\other\TiaBridge\TiaBridge.ps1'
 COMMAND = r'C:\Tools\tool.ps1'
-REMOVE_LOCAL = 'claude mcp remove --scope local tia'
+REMOVE_LOCAL = ['cd "', 'claude mcp remove --scope local tia']    # cd to the clone first: from a terminal opened anywhere
 
 
 class Rows(SetupCase):
@@ -109,7 +109,7 @@ class Server(Rows):
     def expected(self, user, local):
         """(state, [(the start of each text, its commands' starts)])."""
         holder = {'clone': 'another clone', 'command': 'another command'}
-        before_yours = (f'In this folder, though, {holder.get(local)} is registered, and a session here starts that one.', [REMOVE_LOCAL])
+        before_yours = (f'In this folder, though, {holder.get(local)} is registered, and a session here starts that one.', REMOVE_LOCAL)
         if user == 'none' and local == 'this':      # a session here starts this clone already
             return 'todo', [('Registered for this folder only, so a session here starts this clone. Register adds it for your Windows '
                              'user too, for sessions in other folders,', ['claude mcp add --scope user tia'])]
@@ -125,7 +125,7 @@ class Server(Rows):
         if local == 'this':
             return 'ok', [(f'Registered for this folder; {holder[user]} has it for your Windows user.', ['claude mcp remove --scope user tia'])]
         return 'missing', [(f'Registered in this folder for {holder[local]}, which a session here starts; it stays as it is. To start '
-                            'this clone here, run this, then press Refresh and Register:', [REMOVE_LOCAL])]
+                            'this clone here, run these in a terminal, then press Refresh and Register:', REMOVE_LOCAL)]
 
     def test_every_combination_reads_as_written_each_text_before_its_commands(self):
         setup = self.setup_module()

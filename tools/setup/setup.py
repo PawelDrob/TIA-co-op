@@ -273,14 +273,18 @@ def uv_step():
                     shown='Not found. Install it as https://docs.astral.sh/uv/ says, then open Setup again.')]
 
 
+# a new terminal opens in a folder of its own, where the relative path to setup.ps1 leads nowhere
+IN_A_NEW_TERMINAL = f'then open a new terminal, cd "{CLONE}" and run this again'
+
+
 def git_step():
     if shutil.which('git'):
         return [Finding('ok', 'git', TOPIC_GIT, shown='On the PATH.')]
-    return [Finding('missing', 'git: install it (https://git-scm.com/downloads/win), then run this again in a new terminal', TOPIC_GIT,
+    return [Finding('missing', f'git: install it (https://git-scm.com/downloads/win), {IN_A_NEW_TERMINAL}', TOPIC_GIT,
                     shown='Not found. Install it from https://git-scm.com/downloads/win, then open Setup again.')]
 
 
-HOOK_COMMAND = f'git config core.hooksPath {HOOKS}'
+HOOK_COMMAND = f'git -C "{CLONE}" config core.hooksPath {HOOKS}'
 
 
 def hook_step(write=False):
@@ -327,21 +331,25 @@ class Start(NamedTuple):
 
 def started(entry):
     """What an entry tia starts. Setup reads the one form it writes, FORM: a type stdio or none, powershell.exe and its
-    parameters in any case, then the script by its full path. In that form, the script, which may be spelled in another
-    case, with / or by a link (same_file). Any other entry that names TiaBridge.ps1 is one setup cannot tell: a client
-    or PowerShell may read it otherwise. One that names it nowhere starts another command."""
+    parameters in any case, then the script by its full path. In that form, the script, unless its name holds
+    TiaBridge.ps1 and is not that name in some case (a stream, a dot or a space after it). Any other entry that names
+    TiaBridge.ps1 is one setup cannot tell: a client or PowerShell may read it otherwise. One that names it nowhere
+    starts another command."""
     if not isinstance(entry, dict):
         return Start('', '')
     command, args = entry.get('command'), entry.get('args')
+    name = BRIDGE_SCRIPT.name.lower()
     if (entry.get('type', 'stdio') == 'stdio' and 'url' not in entry and isinstance(command, str) and command.lower() == BRIDGE_COMMAND[0]
             and isinstance(args, list) and len(args) == len(BRIDGE_COMMAND) - 1 and all(isinstance(a, str) for a in args)
-            and [a.lower() for a in args[:-1]] == [a.lower() for a in BRIDGE_COMMAND[1:-1]] and PureWindowsPath(args[-1]).is_absolute()):
+            and [a.lower() for a in args[:-1]] == [a.lower() for a in BRIDGE_COMMAND[1:-1]] and PureWindowsPath(args[-1]).is_absolute()
+            and (PureWindowsPath(args[-1]).name.lower() == name or name not in args[-1].lower())):
         return Start(args[-1], '')
-    return Start('', NOT_THE_FORM if BRIDGE_SCRIPT.name.lower() in value_text(entry).lower() else '')
+    return Start('', NOT_THE_FORM if name in value_text(entry).lower() else '')
 
 
-def same_file(a, b):
-    """The same path but for case and slashes, or one file by two paths (a short 8.3 name, a link)."""
+def same_folder(a, b):
+    """The same folder but for case and slashes, or one folder by two paths (a short 8.3 name, a junction or a link of a
+    folder)."""
     if same_path(a, b):
         return True
     try:
@@ -351,8 +359,23 @@ def same_file(a, b):
 
 
 def is_this_clone(entry):
+    """The entry starts this clone's bridge: TiaBridge.ps1 in this clone's folder TiaBridge, which the bridge loads its
+    parts from, the folder in any spelling (same_folder). A link of the script itself in another folder is not: the
+    bridge there finds none of its parts."""
     script = started(entry).script
-    return bool(script) and same_file(script, BRIDGE_SCRIPT)
+    return (bool(script) and PureWindowsPath(script).name.lower() == BRIDGE_SCRIPT.name.lower()
+            and same_folder(str(PureWindowsPath(script).parent), BRIDGE_SCRIPT.parent))
+
+
+REMOVE_USER = 'claude mcp remove --scope user tia'
+REMOVE_LOCAL = 'claude mcp remove --scope local tia'    # of the folder it runs in
+CD_CLONE = f'cd "{CLONE}"'
+AGAIN_CLAUDE = 'then run this again with --client claude-code'
+
+
+def in_a_terminal(*commands):
+    """Commands a person runs one after the other, from wherever they stand."""
+    return 'in a terminal, ' + ', then '.join(commands)
 
 
 def add_server(claude, scope, done_text):
@@ -407,7 +430,7 @@ def claude_tia(state):
     local, off = folder_tia(projects.get(here))
     spellings = [(key, *folder_tia(folder)) for key, folder in projects.items()
                  if key != here and '\\' not in key and not key.endswith('/') and not key[:1].islower() and PureWindowsPath(key).is_absolute()
-                 and same_file(key, CLONE)]
+                 and same_folder(key, CLONE)]
     return ClaudeTia(dict_or_empty(state.get('mcpServers')).get('tia'), local, off, spellings)
 
 
@@ -462,23 +485,29 @@ def server_step(claude, write=False, chosen=True):
                         details=[str(e)])]
     tia = claude_tia(state)
     user, local, off = tia.user, tia.local, tia.off
-    unsure = [f'{where}, {why}' for where, entry in (('for your Windows user', user), ('in this folder', local)) if entry and (why := started(entry).unsure)]
+    unsure = [(where, why, removes) for where, entry, removes in (('in this folder', local, (CD_CLONE, REMOVE_LOCAL)), ('for your Windows user', user, (REMOVE_USER,)))
+              if entry and (why := started(entry).unsure)]
     if unsure:
-        return [Finding('warning', f'Claude Code: MCP server tia: setup cannot tell what it starts: {"; ".join(unsure)}. It stays as it is', TOPIC_CLAUDE,
-                        shown='Setup cannot tell what its server tia starts. It stays as it is.', details=unsure)]
+        why = [f'{where}, {why}' for where, why, _ in unsure]
+        removes = [c for _, _, commands in unsure for c in commands]
+        return [Finding('warning', f'Claude Code: MCP server tia: setup cannot tell what it starts: {"; ".join(why)}. It stays as it is. '
+                                   f"To have setup add this clone's in its place: {in_a_terminal(*removes)}, {AGAIN_CLAUDE}", TOPIC_CLAUDE,
+                        shown="Setup cannot tell what its server tia starts, so it stays as it is. To have setup add this clone's in its place, "
+                              f'run {"these" if len(removes) > 1 else "this"} in a terminal, then press Refresh and Register:',
+                        commands=removes, details=why)]
     found = registration(claude, user, local, write, chosen)
     if write:
         return found
     if off:
-        found.append(Finding('warning', 'Claude Code: MCP server tia: turned off in this folder, so a session here does not start it. To turn it on: /mcp in a session here', TOPIC_CLAUDE,
-                             shown='It is turned off in this folder, so a session here does not start it. Turn it on in /mcp of a session here.'))
+        found.append(Finding('warning', f'Claude Code: MCP server tia: turned off in this folder, so a session here does not start it. To turn it on: /mcp in a session started in {CLONE}',
+                             TOPIC_CLAUDE, shown=f'It is turned off in this folder, so a session here does not start it. Turn it on in /mcp of a session started in {CLONE}.'))
     found += spelling_findings(tia)
     project = claude_project_tia()
     if project is not None and not local and not (user and not is_this_clone(user)) and not is_this_clone(project):
         start = started(project)
         runs = start.script or (f'something setup cannot tell: {start.unsure}' if start.unsure else 'another command')
         found.append(Finding('warning', f'Claude Code: MCP server tia: {CLONE / ".mcp.json"} has one too, which starts {runs}. Once a person approves it there, a session here starts it in place '
-                                        'of the one of your Windows user. To start this clone here: take tia out of .mcp.json', TOPIC_CLAUDE,
+                                        f'of the one of your Windows user. To start this clone here: take tia out of {CLONE / ".mcp.json"}', TOPIC_CLAUDE,
                              shown=f"This clone's .mcp.json has a server tia too, which starts {'something setup cannot tell' if start.unsure else holder_of(start.script)}. "
                                    'Once approved, a session here starts that one. '
                                    'To start this clone here, take tia out of .mcp.json, then press Refresh.', details=[f'In .mcp.json tia starts {runs}.']))
@@ -491,10 +520,10 @@ def registration(claude, user, local, write, chosen):
     local_runs = started(local).script if local else ''
     # an entry of this folder comes first in a session here: with one of something else, the user's of this clone does not start here
     before_yours = [Finding('warning', f'Claude Code: MCP server tia: in this folder it is registered for {local_runs or "another command"}, which a session here starts in place of '
-                                       'the one of your Windows user. To start this clone here too: claude mcp remove --scope local tia, then run this again', TOPIC_CLAUDE,
+                                       f'the one of your Windows user. To start this clone here too: {in_a_terminal(CD_CLONE, REMOVE_LOCAL)}, then run this again', TOPIC_CLAUDE,
                             shown=f'In this folder, though, {holder_of(local_runs)} is registered, and a session here starts that one. To start this clone '
-                                  'here too, run this, then press Refresh:',
-                            commands=['claude mcp remove --scope local tia'], details=[f'In this folder tia starts {local_runs or "another command"}.'])
+                                  'here too, run these in a terminal, then press Refresh:',
+                            commands=[CD_CLONE, REMOVE_LOCAL], details=[f'In this folder tia starts {local_runs or "another command"}.'])
                     ] if local and not is_this_clone(local) and not (user and not is_this_clone(user)) else []
     if not user:
         # with this clone's entry in this folder a session here starts it already; the user's is for other folders
@@ -506,20 +535,20 @@ def registration(claude, user, local, write, chosen):
         return [Finding('ok', 'Claude Code: MCP server tia', TOPIC_CLAUDE, shown='Registered for your Windows user: it starts the bridge of this clone.')] + before_yours
     user_runs = started(user).script
     other = user_runs or 'another command'
-    elsewhere = f'in other folders tia stays {other}. To make this clone the one for all: claude mcp remove --scope user tia, then run this again'
+    elsewhere = f'in other folders tia stays {other}. To make this clone the one for all: {in_a_terminal(REMOVE_USER)}, {AGAIN_CLAUDE}'
     holder = holder_of(user_runs)
     starts = [f'For your Windows user, in other folders, tia starts {other}.']
     if not local:
         return server_change(claude, 'local', f'for this folder only, as {holder} has it for your Windows user', write,
                              f'Claude Code: MCP server tia registered for this folder; {elsewhere}', starts, chosen=chosen)
     if is_this_clone(local):
-        return [Finding('ok', f'Claude Code: MCP server tia, for this folder; {elsewhere}', TOPIC_CLAUDE, commands=['claude mcp remove --scope user tia'],
+        return [Finding('ok', f'Claude Code: MCP server tia, for this folder; {elsewhere}', TOPIC_CLAUDE, commands=[REMOVE_USER],
                         details=starts, shown=f'Registered for this folder; {holder} has it for your Windows user. To make this clone the one '
-                                              'for all folders, run this, then press Refresh and Register:')]
-    return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: in this folder it is registered for {local_runs or "another command"}; left as it is. To move it here: claude mcp remove --scope local tia, then run this again', TOPIC_CLAUDE,
+                                              'for all folders, run this in a terminal, then press Refresh and Register:')]
+    return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: in this folder it is registered for {local_runs or "another command"}; left as it is. To move it here: {in_a_terminal(CD_CLONE, REMOVE_LOCAL)}, {AGAIN_CLAUDE}', TOPIC_CLAUDE,
                     shown=f'Registered in this folder for {holder_of(local_runs)}, which a session here starts; it stays as it is. To start '
-                          'this clone here, run this, then press Refresh and Register:',
-                    commands=['claude mcp remove --scope local tia'], details=[f'In this folder tia starts {local_runs or "another command"}.'])]
+                          'this clone here, run these in a terminal, then press Refresh and Register:',
+                    commands=[CD_CLONE, REMOVE_LOCAL], details=[f'In this folder tia starts {local_runs or "another command"}.'])]
 
 
 def plugin_installed(claude):
@@ -570,7 +599,7 @@ def tracked_settings_step():
     return found
 
 
-RESTORE_TRACKED = 'git restore .claude/settings.json'
+RESTORE_TRACKED = f'git -C "{CLONE}" restore .claude/settings.json'
 
 
 def is_full_path(text):
@@ -1039,18 +1068,21 @@ def unreadable(topic, path, text, chosen):
     return [Finding('missing' if chosen else 'warning', f'{topic}: {text}', topic, shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[text])]
 
 
-def entry_findings(topic, entry, where, readd):
+def entry_findings(topic, entry, where, take_out, name):
     """What a client's entry tia says (started): this clone's bridge; something setup cannot tell, which stays; or
-    something else, which stays. readd: what to do to make it this clone's."""
+    something else, which stays. take_out: how a person takes it out, after which --client name adds this clone's."""
     start = started(entry)
     if is_this_clone(entry):
         return [Finding('ok', f'{topic}: the MCP server tia, in {where}', topic, shown=f'It starts the bridge of this clone, as tia in {short(where)}.')]
     if start.unsure:
-        return [Finding('warning', f'{topic}: setup cannot tell what the MCP server tia in {where} starts: {start.unsure}. It stays as it is', topic,
-                        shown='Setup cannot tell what its server tia starts. It stays as it is.', details=[start.unsure])]
+        return [Finding('warning', f'{topic}: setup cannot tell what the MCP server tia in {where} starts: {start.unsure}. It stays as it is. '
+                                   f'To have setup read it, put it in that form, or {take_out}, then run this again with --client {name}', topic,
+                        shown=f'Setup cannot tell what its server tia starts, so it stays as it is. To have setup read it, put it in the form below, '
+                              f'or {take_out}, then press Refresh and Add.', commands=[subprocess.list2cmdline(BRIDGE_COMMAND)], details=[start.unsure])]
     runs = start.script
-    return [Finding('warning', f'{topic}: the MCP server tia in {where} starts {runs or "another command"}, and stays. {readd}, then run this again', topic,
-                    shown=f'Its server tia starts {holder_of(runs)}, and stays. {readd}, then press Refresh and Add.',
+    return [Finding('warning', f'{topic}: the MCP server tia in {where} starts {runs or "another command"}, and stays. '
+                               f"To make it this clone's, {take_out}, then run this again with --client {name}", topic,
+                    shown=f"Its server tia starts {holder_of(runs)}, and stays. To make it this clone's, {take_out}, then press Refresh and Add.",
                     details=[f'tia starts {runs or "another command"}.'])]
 
 
@@ -1065,7 +1097,7 @@ def json_client_step(name, chosen, write=False):
     except ValueError as e:
         return unreadable(topic, path, str(e), chosen) if chosen or client.found() else []
     if 'tia' in servers:
-        return entry_findings(topic, servers['tia'], path, f'To make it this clone\'s, take tia out of {key} in {short(path)}')
+        return entry_findings(topic, servers['tia'], path, f'take tia out of {key} in {short(path)}', name)
     entry = {'tia': server_entry(with_type=True)}
     if not chosen:
         return [Finding('offer', f'{topic}: no MCP server tia. --client {name} adds it to {path}', topic)] if client.found() else []
@@ -1114,7 +1146,7 @@ def codex_step(chosen, write=False):
         refused = codex_refusal(entry)
         if refused:
             return unreadable(TOPIC_CODEX, path, f'Codex cannot load {path}: {refused}; fix the file, then run this again', chosen)
-        found = entry_findings(TOPIC_CODEX, entry, path, f'To make it this clone\'s, take [mcp_servers.tia] out of {short(path)}')
+        found = entry_findings(TOPIC_CODEX, entry, path, f'take [mcp_servers.tia] out of {short(path)}', 'codex')
         if found[0].kind != 'ok':
             return found
         if entry.get('enabled') is False:
@@ -1170,11 +1202,12 @@ def claude_turned_off():
     return bool(here) and here[1] and is_this_clone(here[0])
 
 
-NO_CLAUDE = 'claude is not on the PATH. Install Claude Code (https://code.claude.com/docs), then run this again in a new terminal'
+NO_CLAUDE = f'claude is not on the PATH. Install Claude Code (https://code.claude.com/docs), {IN_A_NEW_TERMINAL}'
 
 
 def claude_unsure():
-    """Claude Code's tia of your Windows user or of this folder is one setup cannot tell (started), which server_step leaves."""
+    """Claude Code's tia of your Windows user or of this folder is one setup cannot tell (started), which server_step leaves
+    with how to take it out."""
     try:
         tia = claude_tia(read_json(claude_state_file()))
     except ValueError:
@@ -1183,18 +1216,19 @@ def claude_unsure():
 
 
 def claude_steps(claude, chosen):
-    """Claude Code's server tia and its allow rules on the projects folder: the rules once a session here starts this
-    clone's bridge, or once chosen, but not for a tia setup cannot tell. Without claude on the PATH, a line only when chosen."""
+    """Claude Code's server tia, then its allow rules on the projects folder where a session here starts this clone's
+    bridge after the server step, and nowhere else. Without claude on the PATH, a line only when chosen."""
     if not claude:
         return [lambda: [Finding('missing', f'Claude Code: {NO_CLAUDE}', TOPIC_CLAUDE, shown='Not found. Install it from https://code.claude.com/docs, then open Setup again.')]] if chosen else []
-    return [lambda: server_step(claude, chosen=chosen), lambda: claude_rules_step() if claude_starts_this_clone() or chosen and not claude_unsure() else []]
+    return [lambda: server_step(claude, chosen=chosen), lambda: claude_rules_step() if claude_starts_this_clone() else []]
 
 
-def json_starts_this_clone(name):
+def json_tia(name):
+    """VS Code's or Cursor's entry tia, None for none or a file it cannot read."""
     try:
-        return is_this_clone(JSON_CLIENTS[name].servers()[1].get('tia'))
+        return JSON_CLIENTS[name].servers()[1].get('tia')
     except ValueError:
-        return False
+        return None
 
 
 def codex_tia():
@@ -1216,25 +1250,31 @@ def codex_turned_off():
     return entry is not None and entry.get('enabled') is False and is_this_clone(entry)
 
 
+def cannot_tell(entry):
+    return bool(started(entry).unsure)
+
+
 class Client(NamedTuple):
     """An AI client setup adds the server tia to: its topic; whether it is on this PC; its steps, given the claude command
     and whether it is chosen (steps() says when); whether its tia starts this clone's bridge now, as its settings say; and
-    whether its tia is this clone's and turned off, which starts no bridge."""
+    whether its tia is this clone's and turned off, which starts no bridge; whether setup cannot tell what its tia starts."""
     topic: str
     found: Callable[[], bool]
     steps: Callable[[str, bool], list]
     starts_this_clone: Callable[[], bool]
-    turned_off: Callable[[], bool] = lambda: False
+    turned_off: Callable[[], bool]
+    unsure: Callable[[], bool]
 
 
 # The clients, by the word --client takes, in setup's order.
 CLIENTS = {
     'vscode': Client(TOPIC_VSCODE, JSON_CLIENTS['vscode'].found, lambda claude, chosen: [lambda: json_client_step('vscode', chosen)],
-                     lambda: json_starts_this_clone('vscode')),
+                     lambda: is_this_clone(json_tia('vscode')), lambda: False, lambda: cannot_tell(json_tia('vscode'))),
     'cursor': Client(TOPIC_CURSOR, JSON_CLIENTS['cursor'].found, lambda claude, chosen: [lambda: json_client_step('cursor', chosen)],
-                     lambda: json_starts_this_clone('cursor')),
-    'claude-code': Client(TOPIC_CLAUDE, lambda: bool(shutil.which('claude')), claude_steps, claude_starts_this_clone, claude_turned_off),
-    'codex': Client(TOPIC_CODEX, codex_found, lambda claude, chosen: [lambda: codex_step(chosen)], codex_starts_this_clone, codex_turned_off),
+                     lambda: is_this_clone(json_tia('cursor')), lambda: False, lambda: cannot_tell(json_tia('cursor'))),
+    'claude-code': Client(TOPIC_CLAUDE, lambda: bool(shutil.which('claude')), claude_steps, claude_starts_this_clone, claude_turned_off, claude_unsure),
+    'codex': Client(TOPIC_CODEX, codex_found, lambda claude, chosen: [lambda: codex_step(chosen)], codex_starts_this_clone, codex_turned_off,
+                    lambda: cannot_tell(codex_tia())),
 }
 
 
@@ -1246,6 +1286,11 @@ def registered():
 def turned_off():
     """The clients, by topic, whose server tia is this clone's and turned off."""
     return [c.topic for c in CLIENTS.values() if c.turned_off()]
+
+
+def unsure():
+    """The clients, by topic, whose server tia setup cannot tell."""
+    return [c.topic for c in CLIENTS.values() if c.unsure()]
 
 
 def clients_found():
@@ -1308,14 +1353,20 @@ def turn_on_step(off):
     return f"Turn on tia in {words(off)}, as its line above says: it starts the bridge of this clone once it is on."
 
 
-def last_steps(registered, found, dev=False, off=()):
+def cannot_tell_step(unsure):
+    return f'Setup cannot tell what tia in {words(unsure)} starts. To have setup read it, do what its line above says.'
+
+
+def last_steps(registered, found, dev=False, off=(), unsure=()):
     """What a person does once, after what the steps named for a person. registered: the clients, by topic, whose server tia
-    starts this clone's bridge now; found: the clients found; off: those whose tia is this clone's and turned off."""
+    starts this clone's bridge now; found: the clients found; off: those whose tia is this clone's and turned off; unsure:
+    those whose tia setup cannot tell."""
     others = [t for t in registered if t != TOPIC_CLAUDE]
     todo = [claude_session_step(dev)] if TOPIC_CLAUDE in registered else []
     todo += [restart_step(others)] if others else []
     todo += [turn_on_step(off)] if off else []
-    todo += [] if registered or off else [none_yet_step(found)]
+    todo += [cannot_tell_step(unsure)] if unsure else []
+    todo += [] if registered or off or unsure else [none_yet_step(found)]
     return todo + [other_client_step(), FIRST_CONNECT]
 
 
@@ -1363,7 +1414,7 @@ def main(argv=None):
         for finding in step():
             report.show(finding)
     print('\nA person does these, once:')
-    for step in report.person_steps + last_steps(registered(), clients_found(), args.dev, turned_off()):
+    for step in report.person_steps + last_steps(registered(), clients_found(), args.dev, turned_off(), unsure()):
         print(f'- {step}')
     if report.question:
         print(f'\nQuestion: {report.question}')

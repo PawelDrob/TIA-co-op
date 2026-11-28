@@ -3,7 +3,7 @@
 # Its options are setup.py's: python tools\setup\setup.py --help.
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-    'missing  uv, which makes the Python environment of this repo: install it (https://docs.astral.sh/uv/), then run this again in a new terminal.'
+    "missing  uv, which makes the Python environment of this repo: install it (https://docs.astral.sh/uv/), then open a new terminal, cd `"$root`" and run this again."
     exit 1
 }
 Set-Location -LiteralPath $root

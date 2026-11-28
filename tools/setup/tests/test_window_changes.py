@@ -48,13 +48,15 @@ class TheWindowsChanges(SetupCase):
         return model.page_rows(model.with_folder(look, setup, folder) if page == 'bridge' else look, page)
 
     def press_every_change(self, setup, folder):
-        """Each button that changes something, page by page, as a person presses them; the outcomes."""
-        outcomes = []
+        """Each button that changes something, page by page, as a person presses them, the page read again after each as
+        the window does (a button can come only then: Add rules once Register is done); the outcomes."""
+        outcomes, pressed = [], set()
         for page in ('installed', 'bridge', 'clients'):
-            for row in self.page(setup, page, folder):
-                for action in row.actions:
-                    if action.kind == 'make':
-                        outcomes.append(model.outcome(action.finding.make()))
+            while button := next(((row.key, action) for row in self.page(setup, page, folder) for action in row.actions
+                                  if action.kind == 'make' and (row.key, action.label) not in pressed), None):
+                key, action = button
+                pressed.add((key, action.label))
+                outcomes.append(model.outcome(action.finding.make()))
         return outcomes
 
     def state(self):

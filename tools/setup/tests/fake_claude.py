@@ -24,6 +24,18 @@ def main(args):
         holder = state if args[args.index('--scope') + 1] == 'user' else state.setdefault('projects', {}).setdefault(Path.cwd().as_posix(), {})
         holder.setdefault('mcpServers', {})[args[args.index('--') - 1]] = {'type': 'stdio', 'command': rest[0], 'args': rest[1:]}
         state_file.write_text(json.dumps(state))
+    elif args[:2] == ['mcp', 'remove']:
+        # as the real one on a temp CLAUDE_CONFIG_DIR: local scope is the folder it runs in, user scope from anywhere
+        state_file = config / '.claude.json'
+        state = json.loads(state_file.read_text()) if state_file.exists() else {}
+        scope, name = args[args.index('--scope') + 1], args[-1]
+        cwd = Path.cwd().as_posix()
+        holder = state if scope == 'user' else state.get('projects', {}).get(cwd[0].upper() + cwd[1:], {})
+        if name not in holder.get('mcpServers', {}):
+            print(f'No MCP server named "{name}" in {scope} scope', file=sys.stderr)
+            return 1
+        del holder['mcpServers'][name]
+        state_file.write_text(json.dumps(state))
     elif args[:3] == ['plugin', 'list', '--json']:
         print(json.dumps(installed))
     elif args[:2] == ['plugin', 'install']:
