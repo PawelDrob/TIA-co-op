@@ -60,10 +60,12 @@ def _names(out):
 
 # What never changes is read once in a process that reads the same commits again and again (the VS Code worker), when
 # its caller gives the repo's state (TiaChangeReports.source.repo_state: the repo's git folder and its replacements,
-# refs/replace/, which git reads in an object's place): the files of a commit named by its full id (git ls-tree), of
-# the newest KEPT, by the state, the folder and the id, and the bytes of a blob (git cat-file --batch), the newest up
-# to KEPT_BYTES, by the state and its id. A name such as HEAD is asked each time. Not followed: git's config changed
-# while the process runs (core.useReplaceRefs), which a new process reads again.
+# refs/replace/, which git reads in an object's place): the files of a commit named by its full id (git ls-tree), by
+# the state, the folder and the id, and the bytes of a blob (git cat-file --batch), by the state and its id. A name
+# such as HEAD is asked each time. Not followed: git's config changed while the process runs (core.useReplaceRefs),
+# which a new process reads again. Each store keeps the newest up to its limit:
+#   KEPT         listings (_commit_files)
+#   KEPT_BYTES   bytes of blobs (_blob_bytes)
 KEPT, KEPT_BYTES = 64, 64 << 20
 _FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 _commit_files = Kept(KEPT)                              # (state, root, commit) -> {path: blob id}

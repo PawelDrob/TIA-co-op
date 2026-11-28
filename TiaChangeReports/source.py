@@ -348,10 +348,10 @@ LOADED = ('.s7dcl', '.s7res', '.libinfo', '.xml')       # the files load() reads
 #                                                        grep's arguments: the key; its attributes, which make a file
 #                                                        binary: none with -a, which reads every file as text
 # A commit is kept only when named by its full id: a name such as HEAD is asked each time. Not followed: git's config
-# changed while the process runs (core.useReplaceRefs, grep.*), which a new process reads again. Kept, the newest:
-# listings up to KEPT_BYTES of their output, blobs up to KEPT_BYTES of their bytes, and KEPT_GREPS entries of what a
-# grep found in a file, one for each file and grep, also where it found nothing (paths runs at most two greps of a
-# file). A grep of a revision greps the .xml files not kept for it by name when they are at most GREP_BY_NAME.
+# changed while the process runs (core.useReplaceRefs, grep.*), which a new process reads again. Each store keeps the
+# newest up to its limit:
+#   KEPT_BYTES   bytes, in each of the two stores: of listings (_of_commits) and of blobs (_blob_bytes)
+#   KEPT_GREPS   entries, one for each file and grep, also where it found nothing (_blob_greps)
 KEPT_BYTES, KEPT_GREPS, GREP_BY_NAME = 64 << 20, 1 << 16, 64
 _FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 
@@ -582,6 +582,8 @@ class GitSnapshot:
             elif got:
                 out[p] = got
         if new:
+            # With keep (a state and a full id), it greps by name the .xml files whose grep is not kept (new), if they
+            # are at most GREP_BY_NAME; else it greps *.xml.
             by_name = keep and len(new) <= GREP_BY_NAME
             r = _run_git(self.root, 'grep', '-a', '-z', '-E', *args, self.rev, '--',
                          *([':(literal)' + p for p in new] if by_name else ['*.xml']))
