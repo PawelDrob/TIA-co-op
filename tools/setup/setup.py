@@ -330,6 +330,19 @@ THIS_CLONES = subprocess.list2cmdline(BRIDGE_COMMAND)
 UNSURE = f"it names TiaBridge.ps1, and setup reads only this clone's, in the form it writes: {THIS_CLONES}"
 
 
+def there(entry):
+    """A client's entry tia is there: a value of any type, an empty one too, which is this clone's (is_this_clone) or
+    anything else, another command or one setup cannot tell (names_the_bridge). A missing key or null is none. Every
+    place that asks whether an entry is there asks this, after Claude Code's reader (claude_entry)."""
+    return entry is not None
+
+
+def claude_entry(entry):
+    """An entry tia of Claude Code's state as claude 2.1.332 reads it: "", 0 and false as null, for each of which mcp add
+    writes over it, mcp remove finds no server and mcp get starts your Windows user's; {} and [] are there."""
+    return None if isinstance(entry, (str, int, float)) and not entry else entry
+
+
 def is_this_clone(entry):
     """The entry starts this clone's bridge. Setup reads the one form it writes (BRIDGE_COMMAND): a type stdio or none,
     powershell.exe and its parameters in any case, then this clone's script as text, case and the kind of slash aside
@@ -404,7 +417,7 @@ def folder_tia(folder):
     """(the tia of a folder of Claude Code's state, None for none; whether the folder has it turned off)."""
     folder = dict_or_empty(folder)
     disabled = folder.get('disabledMcpServers')
-    return dict_or_empty(folder.get('mcpServers')).get('tia'), isinstance(disabled, list) and 'tia' in disabled
+    return claude_entry(dict_or_empty(folder.get('mcpServers')).get('tia')), isinstance(disabled, list) and 'tia' in disabled
 
 
 def claude_tia(state):
@@ -418,7 +431,7 @@ def claude_tia(state):
     local, off = folder_tia(projects.get(here))
     spellings = [(key, *folder_tia(folder)) for key, folder in projects.items()
                  if key != here and '\\' not in key and not key.endswith('/') and not key[:1].islower() and same_path(key, CLONE)]
-    return ClaudeTia(dict_or_empty(state.get('mcpServers')).get('tia'), local, off, spellings)
+    return ClaudeTia(claude_entry(dict_or_empty(state.get('mcpServers')).get('tia')), local, off, spellings)
 
 
 def spelling_findings(tia):
@@ -427,7 +440,7 @@ def spelling_findings(tia):
     folder's case from the disk, so a command run there acts on this folder's key."""
     found = []
     for key, entry, off in tia.spellings:
-        if entry is not None and not is_this_clone(entry):
+        if there(entry) and not is_this_clone(entry):
             found.append(Finding('warning', f'Claude Code: MCP server tia: a session started in {key}, this folder in another spelling, starts {what(entry)}. '
                                             'It stays as it is', TOPIC_CLAUDE,
                                  shown=f"A session started in {key}, this folder in another spelling, starts a server tia that is not this clone's. It stays as it is.",
@@ -445,7 +458,7 @@ def claude_here():
         tia = claude_tia(read_json(claude_state_file()))
     except ValueError:
         return None
-    return (tia.local if tia.local is not None else tia.user), tia.off
+    return (tia.local if there(tia.local) else tia.user), tia.off
 
 
 def claude_project_tia():
@@ -477,7 +490,7 @@ def server_step(claude, write=False, chosen=True):
                              TOPIC_CLAUDE, shown=f'It is turned off in this folder, so a session here does not start it. Turn it on in /mcp of a session started in {CLONE}.'))
     found += spelling_findings(tia)
     project = claude_project_tia()
-    if project is not None and not tia.local and not (tia.user and not is_this_clone(tia.user)) and not is_this_clone(project):
+    if there(project) and not there(tia.local) and not (there(tia.user) and not is_this_clone(tia.user)) and not is_this_clone(project):
         found.append(Finding('warning', f'Claude Code: MCP server tia: {CLONE / ".mcp.json"} has one too, which runs {what(project)}. Once a person approves it there, a session here starts it in place '
                                         f'of the one of your Windows user. To start this clone here: take tia out of {CLONE / ".mcp.json"}', TOPIC_CLAUDE,
                              shown="This clone's .mcp.json has a server tia too, which is not this clone's. Once approved, a session here starts that one. "
@@ -490,24 +503,24 @@ def registration(claude, user, local, write, chosen):
     User scope for the first clone. A second clone, or any clone whose user entry is not its own, takes the name for its
     own folder: the user's stays, and no question stops the setup. With a stand-in server, `claude mcp list` started only
     the local definition in that folder and only the user one elsewhere; a real session has not been tried."""
-    if local and not is_this_clone(local):
+    if there(local) and not is_this_clone(local):
         too = ' too' if is_this_clone(user) else ''
         return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: in this folder it runs {what(local)}, which a session here starts'
-                        + (' in place of the one of your Windows user' if user else '') + f'; left as it is. To start this clone here{too}: '
+                        + (' in place of the one of your Windows user' if there(user) else '') + f'; left as it is. To start this clone here{too}: '
                         f'{in_a_terminal(PUSHD_CLONE, REMOVE_LOCAL)}, {AGAIN_CLAUDE}', TOPIC_CLAUDE,
                         shown="In this folder a server tia is registered that is not this clone's, and a session here starts it; it stays as it is. "
                               f'To start this clone here{too}, run these in a terminal, then press Refresh and Register:',
                         commands=[PUSHD_CLONE, REMOVE_LOCAL], details=[f'In this folder tia runs {written(local)}.'])]
-    if not user:
+    if not there(user):
         # with this clone's entry in this folder a session here starts it already; the user's is for other folders
         now, plan = (('Registered for this folder only, so a session here starts this clone.', 'for your Windows user too, for sessions in other folders')
-                     if local else ('Not registered.', 'for your Windows user'))
+                     if there(local) else ('Not registered.', 'for your Windows user'))
         return server_change(claude, 'user', plan, write, 'Claude Code: MCP server tia registered, user scope', now=now, chosen=chosen)
     if is_this_clone(user):
         return [Finding('ok', 'Claude Code: MCP server tia', TOPIC_CLAUDE, shown='Registered for your Windows user: it starts the bridge of this clone.')]
     elsewhere = f'in other folders tia stays {what(user)}. To make this clone the one for all folders, in place of that one: {in_a_terminal(REMOVE_USER)}, {AGAIN_CLAUDE}'
     starts = [f'For your Windows user, in other folders, tia runs {written(user)}.']
-    if not local:
+    if not there(local):
         return server_change(claude, 'local', "for this folder only, beside the one of your Windows user, which is not this clone's", write,
                              f'Claude Code: MCP server tia registered for this folder; {elsewhere}', starts, chosen=chosen)
     return [Finding('ok', f'Claude Code: MCP server tia, for this folder; {elsewhere}', TOPIC_CLAUDE, commands=[REMOVE_USER],
@@ -1058,7 +1071,7 @@ def json_client_step(name, chosen, write=False):
         data, servers, strict = client.servers()
     except ValueError as e:
         return unreadable(topic, path, str(e), chosen) if chosen or client.found() else []
-    if 'tia' in servers:
+    if there(servers.get('tia')):
         return entry_findings(topic, servers['tia'], path, f'take tia out of {key} in {short(path)}', name)
     entry = {'tia': server_entry(with_type=True)}
     if not chosen:
@@ -1103,11 +1116,12 @@ def codex_step(chosen, write=False):
         text, servers = codex_servers()
     except ValueError as e:
         return unreadable(TOPIC_CODEX, path, f'{path} cannot be read ({e}); fix the file, then run this again', chosen) if chosen or codex_found() else []
-    if 'tia' in servers:
+    if there(servers.get('tia')):
         entry = servers['tia']
         refused = codex_refusal(entry)
         if refused:
-            return unreadable(TOPIC_CODEX, path, f'Codex cannot load {path}: {refused}; fix the file, then run this again', chosen)
+            return unreadable(TOPIC_CODEX, path, f'Codex cannot load {path}: {refused}. Fix it, or take [mcp_servers.tia] out of {short(path)}, '
+                                                 'then run this again with --client codex', chosen)
         found = entry_findings(TOPIC_CODEX, entry, path, f'take [mcp_servers.tia] out of {short(path)}', 'codex')
         if found[0].kind != 'ok':
             return found
@@ -1189,17 +1203,17 @@ def codex_tia():
         entry = codex_servers()[1].get('tia')
     except ValueError:
         return None
-    return None if entry is None or codex_refusal(entry) else entry
+    return entry if there(entry) and not codex_refusal(entry) else None
 
 
 def codex_starts_this_clone():
     entry = codex_tia()
-    return entry is not None and entry.get('enabled') is not False and is_this_clone(entry)
+    return there(entry) and entry.get('enabled') is not False and is_this_clone(entry)
 
 
 def codex_turned_off():
     entry = codex_tia()
-    return entry is not None and entry.get('enabled') is False and is_this_clone(entry)
+    return there(entry) and entry.get('enabled') is False and is_this_clone(entry)
 
 
 class Client(NamedTuple):
@@ -1218,13 +1232,13 @@ class Client(NamedTuple):
 # The clients, by the word --client takes, in setup's order.
 CLIENTS = {
     'vscode': Client(TOPIC_VSCODE, JSON_CLIENTS['vscode'].found, lambda claude, chosen: [lambda: json_client_step('vscode', chosen)],
-                     lambda: is_this_clone(json_tia('vscode')), lambda: False, lambda: json_tia('vscode') is not None),
+                     lambda: is_this_clone(json_tia('vscode')), lambda: False, lambda: there(json_tia('vscode'))),
     'cursor': Client(TOPIC_CURSOR, JSON_CLIENTS['cursor'].found, lambda claude, chosen: [lambda: json_client_step('cursor', chosen)],
-                     lambda: is_this_clone(json_tia('cursor')), lambda: False, lambda: json_tia('cursor') is not None),
+                     lambda: is_this_clone(json_tia('cursor')), lambda: False, lambda: there(json_tia('cursor'))),
     'claude-code': Client(TOPIC_CLAUDE, lambda: bool(shutil.which('claude')), claude_steps, claude_starts_this_clone, claude_turned_off,
-                          lambda: bool(claude_here()) and claude_here()[0] is not None),
+                          lambda: there((claude_here() or (None,))[0])),
     'codex': Client(TOPIC_CODEX, codex_found, lambda claude, chosen: [lambda: codex_step(chosen)], codex_starts_this_clone, codex_turned_off,
-                    lambda: codex_tia() is not None),
+                    lambda: there(codex_tia())),
 }
 
 

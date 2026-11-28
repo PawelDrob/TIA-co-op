@@ -5,6 +5,11 @@ import sys
 from pathlib import Path
 
 
+def held(holder, name):
+    """The scope holds the server, as claude 2.1.332 reads it: a value that JavaScript takes as true, {} and [] too."""
+    return name in holder.get('mcpServers', {}) and holder['mcpServers'][name] not in (None, '', 0)
+
+
 def main(args):
     config = Path(os.environ['CLAUDE_CONFIG_DIR'])
     with open(config / 'claude-calls.log', 'a', encoding='utf-8') as log:
@@ -18,20 +23,26 @@ def main(args):
     plugins = config / 'fake-plugins.json'
     installed = json.loads(plugins.read_text()) if plugins.exists() else []
     if args[:2] == ['mcp', 'add']:
+        # as the real one on a temp CLAUDE_CONFIG_DIR: it refuses a name its scope holds, and writes over "", 0, false and null
         state_file = config / '.claude.json'
         state = json.loads(state_file.read_text()) if state_file.exists() else {}
         rest = args[args.index('--') + 1:]
-        holder = state if args[args.index('--scope') + 1] == 'user' else state.setdefault('projects', {}).setdefault(Path.cwd().as_posix(), {})
-        holder.setdefault('mcpServers', {})[args[args.index('--') - 1]] = {'type': 'stdio', 'command': rest[0], 'args': rest[1:]}
+        scope, name = args[args.index('--scope') + 1], args[args.index('--') - 1]
+        holder = state if scope == 'user' else state.setdefault('projects', {}).setdefault(Path.cwd().as_posix(), {})
+        if held(holder, name):
+            print(f'MCP server {name} already exists in {scope} config', file=sys.stderr)
+            return 1
+        holder.setdefault('mcpServers', {})[name] = {'type': 'stdio', 'command': rest[0], 'args': rest[1:]}
         state_file.write_text(json.dumps(state))
     elif args[:2] == ['mcp', 'remove']:
-        # as the real one on a temp CLAUDE_CONFIG_DIR: local scope is the folder it runs in, user scope from anywhere
+        # as the real one on a temp CLAUDE_CONFIG_DIR: local scope is the folder it runs in, user scope from anywhere; "",
+        # 0, false and null it finds no server in
         state_file = config / '.claude.json'
         state = json.loads(state_file.read_text()) if state_file.exists() else {}
         scope, name = args[args.index('--scope') + 1], args[-1]
         cwd = Path.cwd().as_posix()
         holder = state if scope == 'user' else state.get('projects', {}).get(cwd[0].upper() + cwd[1:], {})
-        if name not in holder.get('mcpServers', {}):
+        if not held(holder, name):
             print(f'No MCP server named "{name}" in {scope} scope', file=sys.stderr)
             return 1
         del holder['mcpServers'][name]

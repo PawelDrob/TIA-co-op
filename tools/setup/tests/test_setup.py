@@ -355,6 +355,17 @@ class JsonClients(SetupCase):
             self.assertIn(f'ok       {topic}: the MCP server tia, in {path}', again)
             self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)
 
+    def test_a_server_tia_of_null_is_none_and_named_it_is_added(self):
+        for name, topic, path, key in self.each():
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({key: {'tia': None}}), encoding='utf-8')
+
+            code, out = self.answered('--client', name)
+
+            self.assertEqual(code, 0, out)
+            self.assertIn(f'done     {topic}: MCP server tia added to {path}', out)
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {key: {'tia': self.entry()}})
+
     def test_named_with_no_file_it_makes_one(self):
         for name, topic, path, key in self.each():
             code, out = self.answered('--client', name)
@@ -602,7 +613,7 @@ class Codex(SetupCase):
                     code, out = self.answered(*named)
 
                     self.assertEqual(code, code_wanted, out)
-                    self.assertIn(f'{kind:9}Codex: Codex cannot load {self.codex()}: {why}; fix the file', out)
+                    self.assertIn(f'{kind:9}Codex: Codex cannot load {self.codex()}: {why}. Fix it, or take [mcp_servers.tia] out of', out)
                     self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
 
     def test_a_table_turned_off_says_so_and_starts_no_bridge(self):
@@ -782,13 +793,19 @@ class WhatAnEntryStarts(SetupCase):
 
 
 class FollowedWordForWord(SetupCase):
-    """Every state of each client's entry tia, with --client and without, held by four rules whatever the words are
-    (test_every_state_holds_the_four_rules). Each step setup gives a person is done as its words say, in a terminal that
-    stands on another drive than the clone (a subst drive), and setup is run again from there as the step says."""
+    """Every state of each client's entry tia, an empty one of each JSON type too, with --client and without, held by four
+    rules whatever the words are (test_every_state_holds_the_four_rules), rule 1 but for another tia in this clone's
+    .mcp.json, which setup cannot see approved (entries). Each step setup gives a person is done as its words say, in a
+    terminal that stands on another drive than the clone (a subst drive), and setup is run again from there as the step
+    says."""
 
     TOPICS = WhatAnEntryStarts.TOPICS
     NAMES = {'vscode': 'vscode', 'cursor': 'cursor', 'codex': 'codex', 'claude': 'claude-code'}
-    STATES = ('none', 'this', 'clone', 'command', 'unsure')     # of an entry: none, this clone's, another clone's, another command, cannot tell
+    # an entry there of each JSON type, empty: Codex refuses each; claude 2.1.332 refuses mcp add over {} and [] and writes
+    # over the rest, as over null, on a temp CLAUDE_CONFIG_DIR
+    EMPTY = {'{}': {}, '""': '', '0': 0, 'false': False, '[]': []}
+    # of an entry: none, this clone's, another clone's, another command, cannot tell, and each empty one
+    STATES = ('none', 'this', 'clone', 'command', 'unsure', *EMPTY)
     LIMITS = {'startup_timeout_sec': 60, 'tool_timeout_sec': 3600}
 
     def setUp(self):
@@ -814,7 +831,7 @@ class FollowedWordForWord(SetupCase):
 
     def entry(self, state):
         return {'none': None, 'this': self.form(), 'clone': self.form(self.script(self.temp / 'other')), 'command': {'command': 'node', 'args': ['x.js']},
-                'unsure': {'command': 'powershell.exe', 'args': ['-NoProfile', '-File', self.script()]}}[state]
+                'unsure': {'command': 'powershell.exe', 'args': ['-NoProfile', '-File', self.script()]}, **self.EMPTY}[state]
 
     def setup_here(self, *flags):
         return self.run_setup('--projects-root', r'C:\Work\Repos', *flags, cwd=self.stand)[1]
@@ -862,7 +879,7 @@ class FollowedWordForWord(SetupCase):
         if m := re.search(r'take tia out of (\w+) in (.+?), then run this again', line):
             return lambda: edit(self.path_said(m.group(2)), without_tia(m.group(1))), flags
         if m := re.search(r'take \[mcp_servers\.tia\] out of (.+?), then run this again', line):
-            return lambda: edit(self.path_said(m.group(1)), lambda text: re.sub(r'(?ms)^\[mcp_servers\.tia\]\n.*?(?=^\[|\Z)', '', text)), flags
+            return lambda: edit(self.path_said(m.group(1)), lambda text: re.sub(r'(?ms)^\[mcp_servers\.tia\]\n.*?(?=^\[|\Z)|^tia = [^\n]*\n', '', text)), flags
         if m := re.search(r'To start this clone here: take tia out of (.+\.mcp\.json)$', line):
             return lambda: edit(Path(m.group(1)), without_tia('mcpServers')), flags
         if m := re.search(r'(--client \S+) adds it', line):
@@ -898,12 +915,14 @@ class FollowedWordForWord(SetupCase):
         return isinstance(entry, dict) and entry.get('type', 'stdio') == 'stdio' and entry.get('command') == 'powershell.exe' and entry.get('args') == [*SCRIPT_ARGS, self.script()]
 
     def entries(self, client):
-        """[(the entry tia, whether it starts here)] as the client's file holds them now; for Claude Code your Windows
-        user's and this folder's, the folder's first, which a session here starts."""
+        """[(the entry tia, whether it starts here)] as the client's file holds them now, None for none; for Claude Code
+        your Windows user's and this folder's, the folder's first, which a session here starts. Claude Code reads "", 0 and
+        false as null (EMPTY). This clone's .mcp.json is left out: a session here starts its tia only once a person has
+        approved it there, which no file shows, so setup cannot hold rule 1 for it and says so (the internals page)."""
         if client == 'claude':
             state = self.claude_state()
             folder = state.get('projects', {}).get(self.clone.as_posix(), {})
-            local, user = folder.get('mcpServers', {}).get('tia'), state.get('mcpServers', {}).get('tia')
+            local, user = (None if entry in ('', 0) else entry for entry in (folder.get('mcpServers', {}).get('tia'), state.get('mcpServers', {}).get('tia')))
             on = 'tia' not in folder.get('disabledMcpServers', [])
             return [(local, on), (user, on and local is None)]
         if client == 'codex':
@@ -974,7 +993,9 @@ class FollowedWordForWord(SetupCase):
     def put(self, client, entry):
         if client == 'codex':
             self.codex().parent.mkdir(parents=True, exist_ok=True)
-            self.codex().write_text('[mcp_servers.tia]\n' + ''.join(f'{k} = {json.dumps(v)}\n' for k, v in entry.items()), encoding='utf-8')
+            table = ('[mcp_servers.tia]\n' + ''.join(f'{k} = {json.dumps(v)}\n' for k, v in entry.items()) if isinstance(entry, dict)
+                     else f'[mcp_servers]\ntia = {json.dumps(entry)}\n')
+            self.codex().write_text(table, encoding='utf-8')
         elif client == 'claude':
             self.claude_state({'mcpServers': {'tia': entry}})
         else:
@@ -1011,14 +1032,16 @@ class FollowedWordForWord(SetupCase):
             self.claude_state(data)
         elif state != 'none':
             entry = self.entry('this' if state == 'off' else state)
-            self.put(client, {**entry, **self.LIMITS, **({'enabled': False} if state == 'off' else {})} if client == 'codex' else entry)
+            full = client == 'codex' and state not in self.EMPTY
+            self.put(client, {**entry, **self.LIMITS, **({'enabled': False} if state == 'off' else {})} if full else entry)
 
     def test_every_state_holds_the_four_rules(self):
         """1. ok, Claude Code's allow rules and the list's step of a client only where a session here starts this clone's
-        bridge by the form setup writes. 2. Where it does, no line gives a step that is needed, and a choice followed keeps
-        it so, and takes out an entry of another only where its words say so. 3. Where it does not, every step given, in
-        the lines and in the list, done as written from another drive, ends in ok within three runs, with one way in each
-        output. 4. The list says to name a client only where no line of a client warns."""
+        bridge by the form setup writes; but for another tia in this clone's .mcp.json, which setup cannot see approved
+        (entries). 2. Where it does, no line gives a step that is needed, and a choice followed keeps it so, and takes out
+        an entry of another only where its words say so. 3. Where it does not, every step given, in the lines and in the
+        list, done as written from another drive, ends in ok within three runs, with one way in each output. 4. The list
+        says to name a client only where no line of a client warns."""
         for client, state, local in self.cells():
             for flags in ((), ('--client', self.NAMES[client])):
                 with self.subTest(client=client, state=state, local=local, flags=flags):

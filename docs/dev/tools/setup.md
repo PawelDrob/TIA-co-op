@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T21:00:17-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T21:23:51-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -59,6 +59,11 @@ to have setup read it.
   or `\\?\` is another path. Any other entry that names `TiaBridge.ps1`, another clone's too, is one setup cannot tell
   (`names_the_bridge`): it says so, with the form of this clone, and leaves it. It says how to have setup read it: put it
   in that form, or take it out and run setup with `--client` again. An entry that names it nowhere starts another command.
+  - An entry is there (`there`) where its key holds a value of any type, an empty one too (`{}`, `""`, `0`, `false`,
+    `[]`): it is this clone's or anything else. A missing key or `null` is none. Claude Code reads `""`, `0` and `false`
+    as `null` (`claude_entry`): claude 2.1.332 writes over them with `mcp add`, finds no server in them with
+    `mcp remove`, and starts the user's in place of one of them in this folder. Codex loads none of `config.toml` for any
+    empty one, and its step says how to take it out.
   - Claude Code keeps a folder's entries under `projects`, keyed by the path a session was started in, with forward
     slashes and the drive in capitals. A session reads that key only (`claude mcp get`). This folder's entry is under
     the key of setup's spelling of the clone, where `claude mcp add` writes it. Each other key that is this folder as
@@ -110,9 +115,12 @@ to have setup read it.
   `pushd "<clone>"`, which changes the drive in cmd, Windows PowerShell and Git Bash alike; cmd's `cd` does not. git's
   steps take `git -C "<clone>"`; where setup must add something after a step, its "run this again" names the `--client`.
 - **Four rules over every state** hold this, whatever the words are: `FollowedWordForWord` in
-  `tools\setup\tests\test_setup.py` runs setup on each state of each client's `tia` (for Claude Code, each of the user's
-  against each of this folder's), with `--client` and without, from a terminal on a `subst` drive. 1. `ok`, the allow
-  rules and the list's step for a client only where a session here starts this clone's bridge by the form setup writes.
+  `tools\setup\tests\test_setup.py` runs setup on each state of each client's `tia`, an empty one of each JSON type among
+  them (for Claude Code, each of the user's against each of this folder's), with `--client` and without, from a terminal
+  on a `subst` drive. 1. `ok`, the allow rules and the list's step for a client only where a session here starts this
+  clone's bridge by the form setup writes. Setup cannot hold this in one state: with the user's `tia` this clone's and
+  another in the clone's `.mcp.json`, it says `ok`, adds the rules and warns, as no file shows whether a person has
+  approved that entry; once approved, a session here starts it. The test leaves `.mcp.json` out of rule 1 for that.
   2. There, no line gives a step that is needed, and a choice followed takes out an entry of another only where its
   words say so. 3. Elsewhere, every step given, in the lines and in the list, done as written, ends in `ok` within three
   runs, with one way in each output. 4. The list says to name a client only where no line of a client warns.
