@@ -568,6 +568,7 @@ class Codex(SetupCase):
         with self.subTest('a table Codex refuses'):
             self.codex().write_text('[mcp_servers.tia]\n', encoding='utf-8')
             code, out = self.answered('--client', 'codex')
+            self.assertEqual(code, 1, out)
             self.assertIn(f'missing  Codex: Codex cannot load {self.codex()}', out)
             self.assert_only_the_line_is_pointed_to(out, 'Codex')
 
@@ -713,7 +714,7 @@ class WhatAnEntryStarts(SetupCase):
         self.assertEqual(state['mcpServers'], {'tia': entry})
         self.assertEqual(state['projects'][self.clone.as_posix()]['mcpServers']['tia'], {'type': 'stdio', **self.form()})
         self.assertIn("done     Claude Code: MCP server tia registered for this folder. To have this clone's for all folders, in place of the tia of your "
-                      'Windows user: in a terminal, claude mcp remove --scope user tia, then run this again with --client claude-code', out)
+                      'Windows user: in a terminal, claude mcp remove --scope user tia, then claude mcp add --scope user tia -- powershell.exe', out)
         self.assertIn('         Claude Code: for your Windows user, tia runs ', out)
         self.assertIn('Read(//c/Work/Repos/**)', self.allow())
         path.unlink()
@@ -917,6 +918,27 @@ class FollowedWordForWord(SetupCase):
             return lambda: self.in_a_terminal([m.group(1)]), flags
         return None
 
+    def end(self, line):
+        """What a line's step names as there once it is done as written and setup run again, as a check, read before the
+        step is done; None for a step that names only that a session here starts this clone's bridge, which follow holds."""
+        def claude_user():
+            return self.claude_state().get('mcpServers', {}).get('tia')
+
+        user = claude_user()
+        if re.search(r"for all folders|for your Windows user too|to start this clone here too|tia of this clone for your Windows user\.", line, re.I):
+            return lambda: self.known(claude_user())       # your Windows user's tia is this clone's
+        if 'for this folder only, beside your Windows user' in line:
+            return lambda: self.known(self.entries('claude')[0][0]) and claude_user() == user     # this folder's, and yours as it was
+        if m := re.search(r'set (\w+) = (\d+) under \[mcp_servers\.tia\]', line):
+            import tomllib
+            return lambda: tomllib.loads(self.codex().read_text(encoding='utf-8'))['mcp_servers']['tia'].get(m.group(1)) == int(m.group(2))
+        return None
+
+    def assert_ends(self, ends):
+        for line, end in ends:
+            if end is not None:
+                self.assertTrue(end(), f'followed, and what its words name is not there: {line}')
+
     def do(self, line):
         """Does the step a line gives, as its words say; the options to run setup again with, None for no step."""
         given = self.step(line)
@@ -1020,18 +1042,20 @@ class FollowedWordForWord(SetupCase):
     def follow(self, client, flags, rounds=3):
         """Runs setup with flags, does every step it gives of the client, in its lines and in the person's list, and runs it
         again as they say, until a session here starts this clone's bridge, setup says so and gives no step that is needed:
-        at most rounds runs. The lines it followed."""
-        seen = []
+        at most rounds runs; there, what each step's words name is there (end). The lines it followed."""
+        seen, ends = [], []
         for _ in range(rounds):
             out = self.setup_here(*flags)
             self.assert_the_rules_of_one_output(out, client)
             todo, flagged = self.steps_given(out, client)
             needed = [line for line in flagged if self.step(line)]
             if self.starts_here(client) and self.claims_ok(out, client) and not needed:
+                self.assert_ends(ends)
                 return out, seen
             steps = out[out.index('A person does these'):]
             ways = set()
             for line in todo:
+                ends.append((line, self.end(line)))
                 given = self.do(line)
                 self.assertIsNotNone(given, f'a step that leads nowhere: {line}')
                 ways.add(given)
@@ -1104,10 +1128,11 @@ class FollowedWordForWord(SetupCase):
     def test_every_state_holds_the_four_rules(self):
         """1. ok, Claude Code's allow rules and the list's step of a client only where a session here starts this clone's
         bridge by the form setup writes; but for another tia in this clone's .mcp.json, which setup cannot see approved
-        (entries). 2. Where it does, no line gives a step that is needed, and a choice followed keeps it so, and takes out
-        an entry of another only where its words say so. 3. Where it does not, every step given, in the lines and in the
-        list, done as written from another drive, ends in ok within three runs, with one way in each output. 4. The list
-        says to name a client only where no line of a client warns."""
+        (entries). 2. Where it does, no line gives a step that is needed, and a choice followed keeps it so, reaches what
+        its words name (end), and takes out an entry of another only where its words say so. 3. Where it does not, every
+        step given, in the lines and in the list, done as written from another drive, ends in ok within three runs, with
+        one way in each output, and reaches what its words name. 4. The list says to name a client only where no line of a
+        client warns."""
         for client, state, local, beside in self.cells():
             for flags in ((), ('--client', self.NAMES[client])):
                 with self.subTest(client=client, state=state, local=local, beside=beside, flags=flags):
@@ -1126,11 +1151,12 @@ class FollowedWordForWord(SetupCase):
                     self.assertEqual([line for line in flagged if self.step(line)], [], f'rule 2: a step that is needed:\n{out}')
                     self.assertNotRegex(out[out.index('A person does these'):], r'starts the bridge yet|its line above says')
                     for line in self.lines_of(out, client):     # a choice: an offer, or how to make this clone the one for all folders
-                        before = self.others(client)
+                        before, end = self.others(client), self.end(line)
                         given = self.do(line)
                         if given is None:
                             continue
                         self.follow(client, given, rounds=2)
+                        self.assert_ends([(line, end)])
                         if self.others(client) < before:
                             self.assertIn('in place of the tia of your Windows user', line)
 
@@ -1347,7 +1373,7 @@ class EveryType(SetupCase):
         setup = self.setup_module()
         script, parent, name = str(self.clone / 'TiaBridge' / 'TiaBridge.ps1'), self.clone.parent.as_posix(), self.clone.name
         for same in (script.upper(), script.replace('\\', '/'), str(self.clone / 'x' / '..' / 'TiaBridge' / 'TiaBridge.ps1'),
-                     str(self.clone / '.' / 'TiaBridge' / 'TiaBridge.ps1'), script.replace('\\TiaBridge\\', '\\\\TiaBridge\\\\')):
+                     rf'{self.clone}\.\TiaBridge\TiaBridge.ps1', script.replace('\\TiaBridge\\', '\\\\TiaBridge\\\\')):
             with self.subTest(same):
                 self.assertTrue(setup.same_path(same, script))
                 self.assertTrue(setup.is_this_clone({**self.entry(), 'args': [*SCRIPT_ARGS, same]}))
@@ -1481,11 +1507,17 @@ class NothingOfThisPc(SetupCase):
     """Every run of these tests writes into the temp folder only: the settings files of this PC's own clients stay as they are."""
 
     def own(self):
+        """What setup could write in this PC's own files, read only: the bytes of each, and of ~\\.claude.json, which a live
+        Claude Code session rewrites, only its entries tia, as JSON."""
         home, appdata = Path(os.environ['USERPROFILE']), Path(os.environ['APPDATA'])
         codex = Path(os.environ.get('CODEX_HOME') or home / '.codex')
-        files = [appdata / 'Code' / 'User' / 'mcp.json', home / '.cursor' / 'mcp.json', codex / 'config.toml', home / '.claude.json',
+        files = [appdata / 'Code' / 'User' / 'mcp.json', home / '.cursor' / 'mcp.json', codex / 'config.toml',
                  home / '.claude' / 'settings.json', Path(os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude') / 'settings.json']
-        return {str(f): (f.stat().st_mtime_ns, f.stat().st_size) if f.exists() else None for f in files}
+        own = {str(f): f.read_bytes() if f.exists() else None for f in files}
+        state = home / '.claude.json'
+        data = json.loads(state.read_text(encoding='utf-8')) if state.exists() else {}
+        own[str(state)] = (data.get('mcpServers', {}).get('tia'), {key: folder.get('mcpServers', {}).get('tia') for key, folder in data.get('projects', {}).items()})
+        return own
 
     def test_every_client_named_and_this_repos_work_leave_this_pcs_files_alone(self):
         before = self.own()

@@ -123,8 +123,8 @@ class Server(Rows):
             return 'ok', [('Set up for this clone.', []), *facts]
         if local == 'none':
             return 'todo', [("Not registered for this folder. Register adds it for this folder only, beside your Windows user's,", ['claude mcp add --scope local tia']), *facts]
-        return 'ok', [("Set up for this clone. To have this clone's for all folders, in place of the tia of your Windows user, run this in a terminal, then press Refresh and Register:",
-                       ['claude mcp remove --scope user tia']), *facts]
+        return 'ok', [("Set up for this clone. To have this clone's for all folders, in place of the tia of your Windows user, run these in a terminal, then press Refresh:",
+                       ['claude mcp remove --scope user tia', 'claude mcp add --scope user tia']), *facts]
 
     def test_every_combination_reads_as_written_each_text_before_its_commands(self):
         setup = self.setup_module()

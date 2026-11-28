@@ -547,8 +547,8 @@ def registration(claude, user, local, write, chosen, project=None):
                         f'{in_a_terminal(PUSHD_CLONE, REMOVE_LOCAL)}, {AGAIN_CLAUDE}', TOPIC_CLAUDE,
                         shown=f"This folder's MCP server tia stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:",
                         commands=[PUSHD_CLONE, REMOVE_LOCAL])]
+    add = subprocess.list2cmdline(['claude', 'mcp', 'add', '--scope', 'user', 'tia', '--', *BRIDGE_COMMAND])
     if not there(user) and there(local):
-        add = subprocess.list2cmdline(['claude', 'mcp', 'add', '--scope', 'user', 'tia', '--', *BRIDGE_COMMAND])
         return [Finding('ok', f"Claude Code: MCP server tia. To have this clone's for your Windows user too, for sessions in other folders: {in_a_terminal(add)}",
                         TOPIC_CLAUDE, commands=[add], shown=f"{SET_UP} To have this clone's for your Windows user too, for sessions in other folders, "
                                                             'run this in a terminal, then press Refresh:')]
@@ -558,12 +558,12 @@ def registration(claude, user, local, write, chosen, project=None):
         keeps = not there(local) and there(project) and not is_this_clone(project)
         return [Finding('ok', 'Claude Code: MCP server tia' + (f'. {MCP_JSON_KEEPS}' if keeps else ''), TOPIC_CLAUDE,
                         shown=SET_UP + (f' {MCP_JSON_KEEPS_SHOWN}' if keeps else ''))]
-    choice = f"To have this clone's for all folders, in place of the tia of your Windows user: {in_a_terminal(REMOVE_USER)}, {AGAIN_CLAUDE}"
+    choice = f"To have this clone's for all folders, in place of the tia of your Windows user: {in_a_terminal(REMOVE_USER, add)}, then run this again"
     if not there(local):
         return server_change(claude, 'local', "for this folder only, beside your Windows user's", write,
                              f'Claude Code: MCP server tia registered for this folder. {choice}', now='Not registered for this folder.', chosen=chosen)
-    return [Finding('ok', f'Claude Code: MCP server tia. {choice}', TOPIC_CLAUDE, commands=[REMOVE_USER],
-                    shown=f"{SET_UP} To have this clone's for all folders, in place of the tia of your Windows user, run this in a terminal, then press Refresh and Register:")]
+    return [Finding('ok', f'Claude Code: MCP server tia. {choice}', TOPIC_CLAUDE, commands=[REMOVE_USER, add],
+                    shown=f"{SET_UP} To have this clone's for all folders, in place of the tia of your Windows user, run these in a terminal, then press Refresh:")]
 
 
 def plugin_installed(claude):

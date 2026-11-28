@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T23:09:02-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T23:38:46-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -113,7 +113,8 @@ this clone's stays as it is.
 - **A step for a person works from where a person stands:** in the window, or in a terminal opened anywhere, on any
   drive. Claude Code's `claude mcp remove --scope local tia` acts on the folder it runs in, so its step starts with
   `pushd "<clone>"`, which changes the drive in cmd, Windows PowerShell and Git Bash alike; cmd's `cd` does not. git's
-  steps take `git -C "<clone>"`; where setup must add something after a step, its "run this again" names the `--client`.
+  steps take `git -C "<clone>"`; where setup must add something after a step, its "run this again" names the `--client`;
+  where the step's commands add it, "run this again" names none.
 - **Four rules over every state** hold this, whatever the words are: `FollowedWordForWord` in
   `tools\setup\tests\test_setup.py` runs setup on each state of each client's `tia`, an empty one of each JSON type among
   them (for Claude Code, each of the user's against each of this folder's, this folder's turned off too, and some of
@@ -123,7 +124,9 @@ this clone's stays as it is.
   exception, which the test leaves out of rule 1.
   2. There, no line gives a step that is needed, and a choice followed takes out an entry of another only where its
   words say so. 3. Elsewhere, every step given, in the lines and in the list, done as written, ends in `ok` within three
-  runs, with one way in each output. 4. The list says to name a client only where no line of a client warns.
+  runs, with one way in each output. In 2 and 3, what a step's words name is there afterwards (`end`): your Windows
+  user's `tia` this clone's, this folder's this clone's with yours as it was, or Codex's setting at its value. 4. The
+  list says to name a client only where no line of a client warns.
   Over every output it runs, no line but a verdict says what starts or what comes in place of what: no fact line, no
   line of another topic, no line that says what an entry is, and in the person's list none but Claude Code's session,
   the restart and the line for no client yet. Fact lines of an entry that is no server are held by
