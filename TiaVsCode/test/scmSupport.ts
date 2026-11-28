@@ -167,19 +167,21 @@ const locked = (dir: string, name: string): Given => [[at(dir, `${name}.lock`), 
 
 // What VS Code's watcher gives for each write of TIA Changes and each thing a person, git or the bridge does that the
 // tests stand for, and nothing else. Seen on a temp repo, 2026-11-27, by the @parcel/watcher that VS Code 1.148 bundles
-// and watches with, .git/objects left out as files.watcherExclude does; a save as the fifth audit saw it in VS Code.
+// and watches with, .git/objects left out as files.watcherExclude does.
 // top: the working tree; dir: its git folder; common: the common folder (in a worktree of git; else dir); branch: as
 // refs/heads/main. give tells each watcher of the stand-in whose folder holds the file, as VS Code tells each of its.
 export const GIVES = {
     // Stage (git add -A), Unstage (git restore --staged), git reset of a file: the index alone, no file of the tree
     index: (dir: string): Given => locked(dir, 'index'),
-    // Discard: git restore --worktree, the index and each file it puts back; git rm --cached of a file added with
-    // intent, the index; git clean, each file it deletes
-    discard: (top: string, dir: string, restored: string[], deleted: string[], intent = false): Given => [
-        ...(restored.length || intent ? locked(dir, 'index') : []), ...each(top, 'changed', restored),
-        ...each(top, 'deleted', deleted)],
-    // A save in VS Code: two events of the file (the fifth audit, on VS Code); a file written again by another
-    // program (fs.writeFile, PowerShell): one
+    // Discard: git restore --worktree, the index and each file it puts back (restored, a file on disk: an update;
+    // made, the folders it makes and the files it puts back from nothing, each folder before its files: a create);
+    // git rm --cached of a file added with intent, the index; git clean, each file it deletes
+    discard: (top: string, dir: string, { restored = [], made = [], deleted = [], intent = false }:
+        { restored?: string[]; made?: string[]; deleted?: string[]; intent?: boolean }): Given => [
+        ...(restored.length || made.length || intent ? locked(dir, 'index') : []), ...each(top, 'changed', restored),
+        ...each(top, 'created', made), ...each(top, 'deleted', deleted)],
+    // A save in VS Code: two events of the file, as VS Code 1.148's watcher gave them for a save; a file written again
+    // by another program (fs.writeFile, PowerShell): one
     save: (top: string, rel: string): Given => each(top, 'changed', [rel, rel]),
     changed: (top: string, ...rels: string[]): Given => each(top, 'changed', rels),
     // A file written new, its folders made first (news: those of them that are new, the file last), or deleted
@@ -199,14 +201,24 @@ export const GIVES = {
     newBranch: (dir: string, common: string, branch: string): Given => [[at(common, `${branch}.lock`), 'created'],
         [at(dir, 'HEAD'), 'changed'], [at(dir, 'logs/HEAD'), 'changed'], [at(common, `logs/${branch}`), 'created'],
         [at(common, branch), 'created'], [at(common, `${branch}.lock`), 'deleted']],
+    // git branch (HEAD left as it is) or git tag: the ref made by its lock; a branch with its log
+    ref: (common: string, ref: string): Given => [[at(common, `${ref}.lock`), 'created'],
+        ...(ref.startsWith('refs/heads/') ? [[at(common, `logs/${ref}`), 'created'] as Given[number]] : []),
+        [at(common, ref), 'created'], [at(common, `${ref}.lock`), 'deleted']],
     // git switch to a branch at HEAD's commit: HEAD, the index, HEAD's log; no ref written
     switch: (dir: string): Given => [[at(dir, 'index.lock'), 'created'], [at(dir, 'HEAD'), 'changed'],
         [at(dir, 'index'), 'changed'], [at(dir, 'index.lock'), 'deleted'], [at(dir, 'logs/HEAD'), 'changed']],
-    // git pull of a commit, fast-forward: FETCH_HEAD, ORIG_HEAD, the index, the logs, the branch, each file it changed
-    pull: (top: string, dir: string, branch: string, changed: string[]): Given => [[at(dir, 'FETCH_HEAD'), 'created'],
-        [at(dir, 'FETCH_HEAD'), 'changed'], [at(dir, 'ORIG_HEAD'), 'created'], [at(dir, 'index'), 'changed'],
-        [at(dir, 'logs/HEAD'), 'changed'], [at(dir, `logs/${branch}`), 'changed'], [at(dir, branch), 'changed'],
+    // git pull of a commit, fast-forward: FETCH_HEAD, ORIG_HEAD (seen in a main tree, not in a worktree), the index,
+    // HEAD's log, the branch and its log, each file it changed
+    pull: (top: string, dir: string, common: string, branch: string, changed: string[]): Given => [
+        [at(dir, 'FETCH_HEAD'), 'created'], [at(dir, 'FETCH_HEAD'), 'changed'],
+        ...(dir === common ? [[at(dir, 'ORIG_HEAD'), 'created'] as Given[number]] : []), [at(dir, 'index'), 'changed'],
+        [at(dir, 'logs/HEAD'), 'changed'], [at(common, `logs/${branch}`), 'changed'], [at(common, branch), 'changed'],
         ...each(top, 'changed', changed)],
+    // An edit of info/exclude, a line appended to it: the file alone
+    exclude: (dir: string): Given => [[at(dir, 'info/exclude'), 'changed']],
+    // git config of a setting: config by its lock
+    config: (dir: string): Given => locked(dir, 'config'),
 };
 
 // The events given, each to every watcher of the stand-in whose folder holds the file

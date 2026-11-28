@@ -33,7 +33,11 @@
 //   repo that ignores changes\reports\)
 //   a file Discard put back or deleted, its       nothing: it is the write's own event. Only Discard writes files of
 //   first event after the write                   the working tree; Stage and Unstage write the index alone
+//   a folder Discard made, as it put back the     a refresh, as for a file git does not ignore: such a Discard reads
+//   files of an object whose folder was gone      once more, with the view right
 //   the index, HEAD, its branch, packed-refs      nothing
+//   info\exclude or config, of the git folder or  nothing: they say what git ignores, so git's state, which lists the
+//   the common folder                             untracked files git does not ignore, has decided
 //   a file of the git folder of a repo inside     nothing: no file of this working tree (repos.ts gives no event)
 //   the working tree (a path with a .git part)
 //   the write itself                              nothing: git ran nothing (Discard answered no or with nothing to
@@ -41,7 +45,8 @@
 // Of the extension (scm.ts): a refresh button, another tiaCoop.language, other repos found and a new worker (Restart
 // the worker, another clone) each refresh every repo.
 // Not seen until a later event: a file Discard put back or deleted before its first event, the index, or HEAD, changed
-// and changed back while the manifests are read. Git's state is then the same before and after them.
+// and changed back while the manifests are read. Git's state is then the same before and after them. Also seen only
+// at a later event: an edit of a core.excludesFile outside the repo, which no watcher of the repo sees (repos.ts).
 //
 // A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
 // later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce. Each

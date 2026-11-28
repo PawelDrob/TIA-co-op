@@ -18,6 +18,8 @@
 //                                                      While git gives the repo as read: never for a file git
 //                                                      ignores (logs\, the bridge's session files), nor for the
 //                                                      events of Discard's own files
+//   info\exclude or config of its git folders          TIA Changes as for the index: they say what git ignores
+//   a core.excludesFile outside the repo               neither: no watcher of the repo sees it (repos.ts)
 //   the tree's HEAD, the branch it names, packed-refs  TIA History, of that repo: the commits; TIA Changes as for the
 //                                                      index, as HEAD -> STAGED can differ
 //   another branch or tag                              TIA History, of that repo: the names at its commits
@@ -30,7 +32,9 @@
 //   a refresh button                                   its view, all repos
 //   Stage, Unstage, Discard                            TIA Changes, of that repo, once, when git gives it otherwise:
 //                                                      the write's own read, which its events then find read; none
-//                                                      when git ran nothing (changesView.ts)
+//                                                      when git ran nothing (changesView.ts). A Discard that makes
+//                                                      an object's folder again reads once more, by the folder's
+//                                                      event
 //   the folders changed, or a refresh button           the repos are looked for again: when others are found, both
 //                                                      views, all repos; when the same, neither (but the button's)
 //   a new worker: Restart the worker, another clone    both, all repos (readAgain, from extension.ts): a read that

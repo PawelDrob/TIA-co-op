@@ -10,7 +10,9 @@
 //   onDidChange     {top, files, head, refs, reports, paths}: what changed in a repo, `delay` ms after the last of its
 //                   events, as an export or a git command writes many files; each true when one of the events was:
 //                     files    a file of the working tree, a change report too, or the tree's index; a file git
-//                              ignores too, as TIA Changes asks git about each (changesView.ts)
+//                              ignores too, as TIA Changes asks git about each (changesView.ts). Also info/exclude
+//                              and config of the tree's git folder or the common folder, which say what git ignores
+//                              (config by core.excludesFile): git's state, with the untracked files it lists, decides
 //                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
 //                              commit may be another
 //                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is
@@ -20,7 +22,8 @@
 //                   The other files of the git folder (objects, logs, a .lock git writes before it renames it) are no
 //                   change. Nor is a path with a .git part below the top: the git folder of a repo inside the working
 //                   tree, whose writes git does not ignore (seen on git: the outer git status gives only "? inner/",
-//                   and git check-ignore inner/.git/index exits 1).
+//                   and git check-ignore inner/.git/index exits 1). Nor is an edit of a core.excludesFile outside the
+//                   repo, which no watcher of the repo sees: TIA Changes shows it at a later event of the repo's files.
 //
 // Each repo is watched by a watcher of its top folder (**), and of its git folder and common folder (git rev-parse
 // --git-dir, --git-common-dir) where they lie outside it, as in a worktree of git. A worktree's own git folder holds
@@ -184,6 +187,8 @@ export class Repos implements vscode.Disposable {
             } else if (inOwn !== undefined && (name === 'HEAD' || name === 'index')) {
                 e.head = e.refs = name === 'HEAD';
                 e.files = name === 'index';
+            } else if (name === 'info/exclude' || name === 'config') {
+                e.files = true;
             } else {
                 return;
             }

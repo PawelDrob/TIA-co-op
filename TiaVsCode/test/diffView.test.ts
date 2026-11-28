@@ -257,7 +257,7 @@ test("diffPage: the bar's buttons, the notes escaped, the fragment, the bar's sc
     assert.match(page, /<div id="tia-page" class="tia-page">/);
     assert.ok(page.indexOf(FRAGMENT) < page.lastIndexOf('<script>'),
         'the script after the fragment, whose DOM it reads');
-    // the bar's script is JavaScript a page runs (what it does, only a page shows: the audit's renders)
+    // the bar's script is JavaScript a page runs (what it does, only a page shows: the page rendered in a browser)
     const script = page.slice(page.lastIndexOf('<script>') + '<script>'.length, page.lastIndexOf('</script>'));
     assert.doesNotThrow(() => new Function(script));
     const stacked = diffPage(FRAGMENT, 'stacked', []);
