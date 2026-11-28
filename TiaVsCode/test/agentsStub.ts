@@ -1,6 +1,8 @@
 // The stand-in of the part of VS Code's API the views of the agents use (src/agents.ts and the modules it names), as
-// read from VS Code 1.148's bundle (extensionHostProcess.js, workbench.desktop.main.js); vscodeStub.ts gives it as the
-// module vscode. agents holds what the tests set and what was said and drawn.
+// read from VS Code 1.148's bundle (extensionHostProcess.js, workbench.desktop.main.js); vscodeStub.ts gives it as part
+// of the module vscode: only the two views of the TIA-co-op container (tiaCoop.agents, tiaCoop.reports) reach its
+// createTreeView and only the TIA Status tabs (tiaCoop.tiaStatus) its createWebviewPanel, the others are
+// vscodeStub.ts's. agents holds what the tests set and what was said and drawn.
 //
 //   createTreeView      a tree: VS Code asks its provider for the lines when it is first shown and after each
 //                       onDidChangeTreeData, and only then (shown() gives what the view shows: the lines asked for
@@ -16,7 +18,9 @@
 //   window.state        {focused, active}, true at the start (InitialState); onDidChangeWindowState fires with a new
 //                       state only when one of the two changed (onDidChangeWindowProperty)
 //   showWarningMessage  a notification: its text and items kept; the promise gives the item agents.reply names, or
-//   showInformationMessage  undefined (closed). showErrorMessage is vscodeStub.ts's (stub.errors, stub.reply)
+//   showInformationMessage  undefined (closed). Through the module vscode each is kept in stub.messages too, and
+//                       its promise gives the item agents.reply names, else the one stub.reply names, else undefined
+//                       (vscodeStub.ts's tail). showErrorMessage is vscodeStub.ts's (stub.errors, stub.reply)
 //   showQuickPick       the item agents.pick names, or undefined (closed)
 //   createWebviewPanel  a panel of webviewHost.ts with a title, active, viewColumn, reveal() and
 //                       onDidChangeViewState, which fires when active, visible or viewColumn changed, as
@@ -63,12 +67,16 @@ export class Tree {
         });
     }
 
-    // What the view shows: the lines asked for again when it fired since, else those drawn before
+    // What the view shows: the lines asked for again when it fired since, else those drawn before; of two asks at once,
+    // the lines of the later, though the earlier's come after them
     async shown(): Promise<Drawn[]> {
         if (this.dirty) {
             this.dirty = false;
-            this.asked++;
-            this.drawn = await this.draw(undefined);
+            const ask = ++this.asked;
+            const drawn = await this.draw(undefined);
+            if (ask === this.asked) {
+                this.drawn = drawn;
+            }
         }
         return this.drawn;
     }

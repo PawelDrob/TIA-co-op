@@ -13,7 +13,7 @@ import { CHANGES_VIEW, HISTORY_VIEW } from '../src/scm';
 import { WorkerGaveUp, WorkerStopped, type ViewResult } from '../src/workerClient';
 import { BLOCK, draw, fired, repo, tree } from './scmSupport';
 import { delay, fakeClone, tempDir } from './support';
-import { agents, memento, stub, Uri } from './vscodeStub';
+import { agents, EventEmitter, memento, stub, TreeItem, Uri, window } from './vscodeStub';
 import { host } from './webviewHost';
 
 type T = Parameters<typeof tempDir>[0];
@@ -197,6 +197,46 @@ test('a worker that is down, with a TIA Viewer and the Source Control views open
         await delay(5);
         assert.equal(stub.errors.length, 2, 'after an answer of any view, the next error is said');
     });
+
+test("the stand-in's window: two messages said in one tick are each recorded with their own items and given their own "
+    + 'reply', async () => {
+    stub.reset();
+    agents.reset();
+    stub.reply = 'Show';
+    agents.reply = 'Discard';
+    const replies = await Promise.all([window.showWarningMessage('A: needs you', 'Show'),
+        window.showWarningMessage('Discard B?', { modal: true }, 'Discard')]);
+    assert.deepEqual(agents.warnings,
+        [{ text: 'A: needs you', items: ['Show'] }, { text: 'Discard B?', items: ['Discard'] }]);
+    assert.deepEqual(stub.messages.map((m) => [m.text, m.items]),
+        [['A: needs you', ['Show']], ['Discard B?', ['Discard']]]);
+    assert.deepEqual(replies, ['Show', 'Discard'], "the first stub.reply's, as agents.reply is none of its items");
+});
+
+test("the stand-in's tree of the agents: of two asks at once, it shows the later's lines, though the earlier's come "
+    + 'after them', async () => {
+    agents.reset();
+    const changed = new EventEmitter<unknown>();
+    let lines = ['Old'];
+    const waits: Promise<void>[] = [delay(20), Promise.resolve()];
+    const view = window.createTreeView('tiaCoop.agents', { treeDataProvider: {
+        getChildren: async () => {
+            const these = lines;
+            await waits.shift();
+            return these;
+        },
+        getTreeItem: (e: unknown) => new TreeItem(e as string),
+        onDidChangeTreeData: changed.event,
+    } });
+    const tree = agents.trees.get('tiaCoop.agents')!;
+    const first = tree.shown();
+    lines = ['New'];
+    changed.fire(undefined);
+    await tree.shown();
+    await first;
+    assert.deepEqual((await tree.shown()).map((d) => d.item.label), ['New']);
+    view.dispose();
+});
 
 test('the views of the agents: their commands, and a report opened only when Change Reports lists it', async (t) => {
     const s = start(t);

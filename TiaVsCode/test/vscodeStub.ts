@@ -194,15 +194,18 @@ export const stub = {
     },
 };
 
+// A message recorded in stub.messages when it is said, in the same tick: its items, and the one stub.reply names
+function record(level: Message['level'], text: string, rest: unknown[]) {
+    const first = rest[0];
+    const options = typeof first === 'object' && first !== null && !('title' in first)
+        ? first as Message['options'] : undefined;
+    const items = (options ? rest.slice(1) : rest) as string[];
+    stub.messages.push({ level, text, options, items });
+    return { items, reply: stub.reply !== undefined && items.includes(stub.reply) ? stub.reply : undefined };
+}
+
 function message(level: Message['level']) {
-    return async (text: string, ...rest: unknown[]) => {
-        const first = rest[0];
-        const options = typeof first === 'object' && first !== null && !('title' in first)
-            ? first as Message['options'] : undefined;
-        const items = (options ? rest.slice(1) : rest) as string[];
-        stub.messages.push({ level, text, options, items });
-        return stub.reply !== undefined && items.includes(stub.reply) ? stub.reply : undefined;
-    };
+    return async (text: string, ...rest: unknown[]) => record(level, text, rest).reply;
 }
 
 export const window = {
@@ -347,22 +350,23 @@ export const extensions = {
 // so that each part's tests read theirs where they did, in agents and in stub; a message goes to both, and its reply
 // is agents.reply, else stub.reply.
 export { agents, env, memento, StatusBarAlignment } from './agentsStub';
-const own = { createTreeView: window.createTreeView, createWebviewPanel: window.createWebviewPanel };
+const stubWindow = { createTreeView: window.createTreeView, createWebviewPanel: window.createWebviewPanel };
 const AGENT_VIEWS = new Set(['tiaCoop.agents', 'tiaCoop.reports']);
-const said = (level: Message['level'], agentsSaid: (text: string, ...items: string[]) => Promise<string | undefined>) =>
+// a message to both records, each with its own items, taken when it is said
+const toBoth = (level: Message['level'], agentsShow: typeof agentsWindow.showWarningMessage) =>
     async (text: string, ...rest: unknown[]) => {
-        const reply = await message(level)(text, ...rest);
-        return await agentsSaid(text, ...stub.messages[stub.messages.length - 1].items) ?? reply;
+        const { items, reply } = record(level, text, rest);
+        return await agentsShow(text, ...items) ?? reply;
     };
 Object.defineProperties(window, Object.getOwnPropertyDescriptors(agentsWindow));      // its getters as getters
 Object.assign(window, {
-    createTreeView: (id: string, options: Parameters<typeof own.createTreeView>[1]) =>
-        AGENT_VIEWS.has(id) ? agentsWindow.createTreeView(id, options) : own.createTreeView(id, options),
+    createTreeView: (id: string, options: Parameters<typeof stubWindow.createTreeView>[1]) =>
+        AGENT_VIEWS.has(id) ? agentsWindow.createTreeView(id, options) : stubWindow.createTreeView(id, options),
     createWebviewPanel: (viewType: string, title: string, show: unknown, options?: WebviewOptions) =>
         viewType === 'tiaCoop.tiaStatus' ? agentsWindow.createWebviewPanel(viewType, title, show, options)
-            : own.createWebviewPanel(viewType, title, show, options),
-    showWarningMessage: said('warning', agentsWindow.showWarningMessage),
-    showInformationMessage: said('information', agentsWindow.showInformationMessage),
+            : stubWindow.createWebviewPanel(viewType, title, show, options),
+    showWarningMessage: toBoth('warning', agentsWindow.showWarningMessage),
+    showInformationMessage: toBoth('information', agentsWindow.showInformationMessage),
 });
 // A resource of any scheme, as Uri.parse names it: an address of the browser
 Object.assign(Uri, { parse: (s: string) => new Uri(s.split(':')[0], s) });
