@@ -17,13 +17,14 @@
 //   a file of the working tree, the tree's index       TIA Changes, of that repo, as the table of changesView.ts says.
 //                                                      While git gives the repo as read: never for a file git
 //                                                      ignores (logs\, the bridge's session files), nor for the
-//                                                      events of its own writes
+//                                                      events of Discard's own files
 //   the tree's HEAD, the branch it names, packed-refs  TIA History, of that repo: the commits; TIA Changes as for the
 //                                                      index, as HEAD -> STAGED can differ
 //   another branch or tag                              TIA History, of that repo: the names at its commits
-//   a file in changes\reports\ (a change report)       TIA History, of that repo: its count of reports. Git ignores
-//                                                      the folder, so TIA Changes cannot differ
+//   a file in changes\reports\ (a change report)       TIA History, of that repo: its count of reports; TIA Changes
+//                                                      as for a file of the working tree, as git may not ignore it
 //   in a worktree, the main tree's HEAD or index       neither (repos.ts: no event)
+//   the git folder of a repo inside the working tree   neither (repos.ts: no event)
 // Of the extension:
 //   the setting tiaCoop.language                       both, all repos, and History the objects of each commit too
 //   a refresh button                                   its view, all repos

@@ -2,11 +2,12 @@
 // from the change report's fixtures (as the worker's test_changes.py makes one): staged, changed, renamed, removed
 // and HMI objects, a file the report does not read and one it does not compare. The objects are listed, staged and
 // unstaged together with their files, drawn in the tab (side by side and stacked), a commit's objects listed, and a
-// change report written, which TIA History counts and TIA Changes does not read again for; a Stage, which TIA Changes
-// reads once for, its events a while later reading nothing; in a repo of two PLCs too, whose objects are grouped by
-// device and have the same names in each. The times, from the request to the tree drawn or the tab's html, are told as
-// the test's diagnostic: diff_manifest of each section and commit, diff_object of each object, first and again, a Stage
-// from the click to TIA Changes drawn, and TIA History drawn again after the report's event.
+// change report written, which TIA History counts and TIA Changes, as git ignores it, does not read again for; a
+// Stage, which TIA Changes reads once for, its events a while later reading nothing; in a repo of two PLCs too, whose
+// objects are grouped by device and have the same names in each. The times, from the request to the tree drawn or the
+// tab's html, are told as the test's diagnostic: diff_manifest of each section and commit, diff_object of each object,
+// first and again, a Stage from the click to TIA Changes drawn, and TIA History drawn again after the report's event.
+// The events given are those VS Code's watcher gives (scmSupport.GIVES).
 //
 // TIA_VSCODE_PAGES=<folder>: the tab's html of each object drawn is also written there (<name>-side.html,
 // <name>-stacked.html), whole pages for a browser to render, the notes of the comparison on the Changes ones.
@@ -24,9 +25,9 @@ import { Shells } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { WorkerClient } from '../src/workerClient';
 import { entryPaths, type Node } from '../src/tiaTree';
-import { checks, draw, fired, git, node, status, tree, until } from './scmSupport';
+import { checks, draw, fired, git, give, GIVES, node, put, status, tree, until } from './scmSupport';
 import { CLONE, delay, logs, PYTHON, tempDir } from './support';
-import { stub, Uri } from './vscodeStub';
+import { stub } from './vscodeStub';
 
 const MAKE_PROJECT = `
 import os, sys
@@ -80,6 +81,9 @@ const CALLER2 = ['plc/blocks/Calls/Caller2.s7dcl', 'plc/blocks/Calls/Caller2.s7r
 function realViews(t: Parameters<typeof tempDir>[0], make: string) {
     const root = path.join(tempDir(t), 'Plant');
     execFileSync(PYTHON, ['-X', 'utf8', '-c', make, root], { cwd: CLONE });
+    // as a project repo's .gitignore has it (TiaBridge\Tools\Report.ps1), with no file of the working tree more
+    fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '\nchanges/reports/\n');
+    fs.mkdirSync(path.join(root, 'changes', 'reports'), { recursive: true });       // as after a first report
     stub.reset();
     stub.config['tiaCoop.theme'] = 'tia';
     stub.folders = [{ uri: { fsPath: root } }];
@@ -171,7 +175,7 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     await draw(changes);
 
     // Stage: from the click to TIA Changes drawn, one pair of diff_manifest, the write's own; its events, a while later
-    // (the index, the screen's file), find the repo as read and read nothing
+    // (the index), find the repo as read and read nothing
     const manifests = () => l.lines.filter((x) => x.text.startsWith('diff_manifest')).length;
     const [m0, f0] = [manifests(), fired(CHANGES_VIEW)];
     // Discard answered no: git asked what it would lose, and nothing read
@@ -186,10 +190,7 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
         await draw(changes);
     });
     assert.ok(entryPaths(filler as Node).every((f) => status(root)[f] === 'M '), 'Filler staged');
-    const watched = stub.watchers.find((w) => w.pattern.base.fsPath === root && !w.disposed)!;
-    for (const f of ['.git/index.lock', '.git/index', ...entryPaths(filler as Node)]) {
-        watched.changed.fire(Uri.file(path.join(root, ...f.split('/'))));
-    }
+    give(GIVES.index(path.join(root, '.git')));         // a Stage writes the index alone
     await delay(SCM_DELAYS.refresh * 2);
     await settled();
     assert.deepEqual([manifests() - m0, fired(CHANGES_VIEW) - f0], [2, 1], "one read, the write's");
@@ -206,20 +207,21 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     await open('again', 'A');                   // another page between: the same page again leaves the tab as it is
     await open('again', 'Plant', history, all);
 
-    // A change report written: TIA History reads again, from the repo's event to the tree drawn; TIA Changes not
+    // A change report written: TIA History reads again, from the repo's event to the tree drawn; TIA Changes not, as
+    // the repo ignores the reports' folder (put in .git/info/exclude at the start)
     const short = git(root, 'rev-parse', '--short', 'HEAD').trim();
-    const report = path.join(root, 'changes', 'reports', `2026-11-27_${short}.html`);
-    fs.mkdirSync(path.dirname(report), { recursive: true });
-    fs.writeFileSync(report, '<html></html>');
+    const rel = `changes/reports/2026-11-27_${short}.html`;
+    put(root, { [rel]: '<html></html>' });
     const changesFired = fired(CHANGES_VIEW), historyFired = fired(HISTORY_VIEW);
     let event = 0;
     v.repos.onDidChange(() => { event = performance.now(); });
-    stub.watchers.find((w) => w.pattern.base.fsPath === root && !w.disposed)!.created.fire(Uri.file(report));
+    give(GIVES.created(root, rel));
     await until('TIA History asked again', () => fired(HISTORY_VIEW) > historyFired);
     const counted = await draw(history, all);
     times.push(`a change report: TIA History drawn again ${Math.round(performance.now() - event)} ms after the event`);
     assert.match(counted[0], /· 1 change report\)$/);
-    assert.equal(fired(CHANGES_VIEW), changesFired, 'TIA Changes does not read again');
+    await settled();
+    assert.equal(fired(CHANGES_VIEW), changesFired, 'TIA Changes does not read again: git ignores the report');
 
     assert.deepEqual(said, []);
     assert.deepEqual(l.lines.filter((x) => x.level !== 'info'), []);

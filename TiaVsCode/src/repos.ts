@@ -9,17 +9,18 @@
 //                   watched: an older look that ends later, its git slower, changes nothing
 //   onDidChange     {top, files, head, refs, reports, paths}: what changed in a repo, `delay` ms after the last of its
 //                   events, as an export or a git command writes many files; each true when one of the events was:
-//                     files    a file of the working tree, not a change report, or the tree's index; a file git
+//                     files    a file of the working tree, a change report too, or the tree's index; a file git
 //                              ignores too, as TIA Changes asks git about each (changesView.ts)
 //                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
 //                              commit may be another
 //                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is
 //                     reports  a file in changes\reports\ (REPORTS), of any case: the change reports TIA History
-//                              counts. TiaBridge\Tools\Report.ps1 adds the folder to .gitignore before it writes one,
-//                              so git does not see them
+//                              counts
 //                   and paths, those files of the working tree, each once, as the repo names them (with /)
 //                   The other files of the git folder (objects, logs, a .lock git writes before it renames it) are no
-//                   change.
+//                   change. Nor is a path with a .git part below the top: the git folder of a repo inside the working
+//                   tree, whose writes git does not ignore (seen on git: the outer git status gives only "? inner/",
+//                   and git check-ignore inner/.git/index exits 1).
 //
 // Each repo is watched by a watcher of its top folder (**), and of its git folder and common folder (git rev-parse
 // --git-dir, --git-common-dir) where they lie outside it, as in a worktree of git. A worktree's own git folder holds
@@ -189,9 +190,12 @@ export class Repos implements vscode.Disposable {
         } else {
             const rel = inside(top, fsPath);
             const parts = (rel ?? '').toLowerCase().split(path.sep);
+            if (parts.includes('.git')) {
+                return;
+            }
             e.reports = parts.length > REPORTS.length && REPORTS.every((p, i) => parts[i] === p);
-            e.files = !e.reports;
-            if (e.files && rel) {
+            e.files = true;
+            if (rel) {
                 w.paths.add(rel.split(path.sep).join('/'));
             }
         }

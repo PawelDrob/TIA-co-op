@@ -1,5 +1,6 @@
 // What the tests of the Source Control views share: repos made in temp folders, a worker whose answers the test gives,
-// the views registered on the stand-in of VS Code, and a tree read as VS Code draws it, when VS Code would.
+// the views registered on the stand-in of VS Code, a tree read as VS Code draws it, when VS Code would, and the events
+// VS Code's watcher gives for each thing the tests do (GIVES).
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -9,7 +10,7 @@ import { SaidOnce } from '../src/saidOnce';
 import { registerScmViews, type ScmDelays } from '../src/scm';
 import type { Commit, CommitPage, DiffResult, Manifest, ManifestObject } from '../src/workerClient';
 import { logs, tempDir } from './support';
-import { stub, type TreeItem, type Uri } from './vscodeStub';
+import { stub, type TreeItem, Uri } from './vscodeStub';
 
 export type T = Parameters<typeof tempDir>[0];
 
@@ -152,6 +153,69 @@ export function checks(changes: ChangesTree): () => Promise<void> {
     return async () => {
         await Promise.all(begun);
     };
+}
+
+// An event as VS Code's watcher gives it: the file's absolute path, and the event's kind
+export type Kind = 'changed' | 'created' | 'deleted';
+export type Given = [string, Kind][];
+
+const at = (folder: string, rel: string) => path.join(folder, ...rel.split('/'));
+const each = (folder: string, kind: Kind, rels: string[]): Given => rels.map((r) => [at(folder, r), kind]);
+// A file git writes by its .lock: VS Code gives the lock in some runs, not in others, so it is given here
+const locked = (dir: string, name: string): Given => [[at(dir, `${name}.lock`), 'created'], [at(dir, name), 'changed'],
+    [at(dir, `${name}.lock`), 'deleted']];
+
+// What VS Code's watcher gives for each write of TIA Changes and each thing a person, git or the bridge does that the
+// tests stand for, and nothing else. Seen on a temp repo, 2026-11-27, by the @parcel/watcher that VS Code 1.148 bundles
+// and watches with, .git/objects left out as files.watcherExclude does; a save as the fifth audit saw it in VS Code.
+// top: the working tree; dir: its git folder; common: the common folder (in a worktree of git; else dir); branch: as
+// refs/heads/main. give tells each watcher of the stand-in whose folder holds the file, as VS Code tells each of its.
+export const GIVES = {
+    // Stage (git add -A), Unstage (git restore --staged), git reset of a file: the index alone, no file of the tree
+    index: (dir: string): Given => locked(dir, 'index'),
+    // Discard: git restore --worktree, the index and each file it puts back; git rm --cached of a file added with
+    // intent, the index; git clean, each file it deletes
+    discard: (top: string, dir: string, restored: string[], deleted: string[], intent = false): Given => [
+        ...(restored.length || intent ? locked(dir, 'index') : []), ...each(top, 'changed', restored),
+        ...each(top, 'deleted', deleted)],
+    // A save in VS Code: two events of the file (the fifth audit, on VS Code); a file written again by another
+    // program (fs.writeFile, PowerShell): one
+    save: (top: string, rel: string): Given => each(top, 'changed', [rel, rel]),
+    changed: (top: string, ...rels: string[]): Given => each(top, 'changed', rels),
+    // A file written new, its folders made first (news: those of them that are new, the file last), or deleted
+    created: (top: string, ...news: string[]): Given => each(top, 'created', news),
+    deleted: (top: string, ...rels: string[]): Given => each(top, 'deleted', rels),
+    // An export by the bridge (Repo.ps1): its work folder <root>.<8 hex>.partial made and filled, the session file and
+    // the log written (logged: their events), the work folder removed, and each changed file put in place
+    // (File.Replace: an update); a file the export left as it was gives none
+    export: (top: string, work: string, inWork: string[], changed: string[], logged: Given): Given => [
+        ...each(top, 'created', [work, ...inWork.map((r) => `${work}/${r}`)]), ...logged,
+        ...each(top, 'deleted', [work, ...inWork.map((r) => `${work}/${r}`)]), ...each(top, 'changed', changed)],
+    // git commit on a branch: its message, the index, HEAD's log, the branch and its log
+    commit: (dir: string, common: string, branch: string): Given => [[at(dir, 'COMMIT_EDITMSG'), 'changed'],
+        [at(dir, 'index'), 'changed'], [at(dir, 'logs/HEAD'), 'changed'], [at(common, `logs/${branch}`), 'changed'],
+        [at(common, branch), 'changed']],
+    // git switch -c, a new branch at HEAD's commit: the branch made by its lock, HEAD and the logs
+    newBranch: (dir: string, common: string, branch: string): Given => [[at(common, `${branch}.lock`), 'created'],
+        [at(dir, 'HEAD'), 'changed'], [at(dir, 'logs/HEAD'), 'changed'], [at(common, `logs/${branch}`), 'created'],
+        [at(common, branch), 'created'], [at(common, `${branch}.lock`), 'deleted']],
+    // git pull of a commit, fast-forward: FETCH_HEAD, ORIG_HEAD, the index, the logs, the branch, each file it changed
+    pull: (top: string, dir: string, branch: string, changed: string[]): Given => [[at(dir, 'FETCH_HEAD'), 'created'],
+        [at(dir, 'FETCH_HEAD'), 'changed'], [at(dir, 'ORIG_HEAD'), 'created'], [at(dir, 'index'), 'changed'],
+        [at(dir, 'logs/HEAD'), 'changed'], [at(dir, `logs/${branch}`), 'changed'], [at(dir, branch), 'changed'],
+        ...each(top, 'changed', changed)],
+};
+
+// The events given, each to every watcher of the stand-in whose folder holds the file
+export function give(events: Given): void {
+    for (const [file, kind] of events) {
+        for (const w of stub.watchers.filter((x) => !x.disposed)) {
+            const rel = path.relative(w.pattern.base.fsPath, file);
+            if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+                w[kind].fire(Uri.file(file));
+            }
+        }
+    }
 }
 
 interface Provider {

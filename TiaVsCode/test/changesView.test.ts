@@ -2,7 +2,8 @@
 // made in temp folders: the sections and groups drawn, the repos listed, the git writes of a row's buttons read back
 // from the repo, what makes each view read again (TIA Changes only when git gives the repo otherwise: once after a
 // write, never for a file git ignores), which answer is shown, what a root with no rows shows; and what package.json
-// gives the two views.
+// gives the two views. The events of what a person, git or the bridge does are those VS Code's watcher gives for it
+// (scmSupport.GIVES), and nothing else.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -13,8 +14,8 @@ import { CHANGES_VIEW, HISTORY_VIEW, NO_REPO } from '../src/scm';
 import { changeUri, decoration, type Comparison } from '../src/tiaTree';
 import { WorkerError } from '../src/workerClient';
 import {
-    BLOCK, commit, DELAYS, draw, fired, git, manifest, node, obj, OTHER, put, read, repo, status, tree, until, views,
-    type Asked,
+    BLOCK, commit, DELAYS, draw, fired, git, give, GIVES, manifest, node, obj, OTHER, put, read, repo, status, tree,
+    until, views, type Asked, type Given, type Kind,
 } from './scmSupport';
 import { delay, tempDir } from './support';
 import { stub, Uri } from './vscodeStub';
@@ -194,23 +195,23 @@ for (const [write, before, where, after] of WRITE_CASES) {
         assert.equal(await asks(v, async () => command(row)),
             'Changes diffManifest diffManifest', "the write's own read");
         assert.deepEqual(status(top), after);
-        assert.equal(await events(v, top, '.git/index.lock', '.git/index', ...BLOCK), '',
+        const dir = path.join(top, '.git');
+        assert.equal(await gives(v, write === 'Discard' ? GIVES.discard(top, dir, BLOCK, []) : GIVES.index(dir)), '',
             "the write's events: read already");
-        assert.equal(await events(v, top, BLOCK[0]), READ, 'the next event of a file of the write: not its own');
+        assert.equal(await gives(v, GIVES.save(top, BLOCK[0])), READ, 'a save of a file of the write: not its own');
         put(top, { [OTHER]: 'b3\n' });
-        assert.equal(await events(v, top, OTHER), READ, 'a change after the write');
+        assert.equal(await gives(v, GIVES.save(top, OTHER)), READ, 'a change after the write');
     });
 }
 
 const READ = 'Changes diffManifest diffManifest';
+const HISTORY = 'History commits';
+const BOTH = 'Changes History diffManifest diffManifest commits';
 
-// The repo's files (rels, with /) changed, as the watcher of its top folder gives it; what that asked again, once
-// each check it began has ended (asks)
-function events(v: ReturnType<typeof views>, top: string, ...rels: string[]): Promise<string> {
+// The events given, as VS Code's watcher gives them; what that asked again, once each check it began has ended (asks)
+function gives(v: ReturnType<typeof views>, events: Given): Promise<string> {
     return asks(v, async () => {
-        for (const rel of rels) {
-            watcher(top).changed.fire(Uri.file(path.join(top, ...rel.split('/'))));
-        }
+        give(events);
         await delay(DELAYS.refresh * 3);
         await v.settled();
     });
@@ -234,7 +235,7 @@ test('a file of the working tree that git does not ignore: TIA Changes reads aga
     const top = repo(t);
     const v = views(t, [top], answers());
     await draw(tree(CHANGES_VIEW));
-    assert.equal(await events(v, top, BLOCK[0]), READ);
+    assert.equal(await gives(v, GIVES.save(top, BLOCK[0])), READ);
 });
 
 for (const back of ['before the manifests end', 'after they end']) {
@@ -254,7 +255,7 @@ for (const back of ['before the manifests end', 'after they end']) {
         if (back.startsWith('after')) {
             put(top, { [BLOCK[0]]: 'a1\n' });
         }
-        assert.equal(await events(v, top, BLOCK[0], BLOCK[0]), READ);
+        assert.equal(await gives(v, [...GIVES.deleted(top, BLOCK[0]), ...GIVES.created(top, BLOCK[0])]), READ);
     });
 }
 
@@ -273,13 +274,18 @@ for (const after of ['stays so', 'is changed back after they end']) {
         if (after.includes('back')) {
             git(top, 'reset', '-q', '--', OTHER);
         }
-        assert.equal(await events(v, top, '.git/index'), READ);
+        assert.equal(await gives(v, GIVES.index(path.join(top, '.git'))), READ);
     });
 }
 
 test('a read whose manifest failed keeps no state: the next event reads, though git gives the repo as read',
     async (t) => {
         const top = repo(t);
+        put(top, { '.git/info/exclude': 'logs/\n' });
+        const log = (n: number) => {                    // a log written, which git ignores
+            put(top, { [`logs/${n}.json`]: '{}' });
+            return GIVES.created(top, ...(n === 1 ? ['logs'] : []), `logs/${n}.json`);
+        };
         let fail = true;
         const ok = answers();
         const v = views(t, [top], (a) => (a.method === 'diffManifest' && fail
@@ -287,9 +293,9 @@ test('a read whose manifest failed keeps no state: the next event reads, though 
         const p = tree(CHANGES_VIEW);
         assert.ok((await draw(p)).includes('  Could not read the changes: boom'));
         fail = false;
-        assert.equal(await events(v, top, '.git/index'), READ);
+        assert.equal(await gives(v, log(1)), READ);
         assert.ok(!drawn.Changes.some((l) => l.includes('boom')), 'the error line gone');
-        assert.equal(await events(v, top, '.git/index'), '', 'a read that did not fail keeps its state');
+        assert.equal(await gives(v, log(2)), '', 'a read that did not fail keeps its state');
     });
 
 // A check of an event that waits for the read kept, and a refresh meanwhile, the read kept and the newer one ending
@@ -303,7 +309,7 @@ for (const first of ['the older read', 'the newer read']) {
         const older = draw(p);
         await until('the older read asks', () => v.asked.length === 1);
         put(top, { [OTHER]: 'b2\n' });                  // a change: the check would refresh
-        watcher(top).changed.fire(Uri.file(path.join(top, OTHER)));
+        give(GIVES.save(top, OTHER));
         await delay(DELAYS.refresh * 3);                // the check begun, waiting for the older read
         const before = fired(CHANGES_VIEW);
         await stub.commands.get('tiaCoop.refreshChanges')!();
@@ -343,7 +349,7 @@ test('a write that runs no git reads nothing: Discard answered no, Discard with 
     assert.equal(await run('tiaCoop.discardObject', 'B'), '', 'nothing to discard');
     assert.equal(await run('tiaCoop.stageObject', 'Z'), '', 'no path to stage');
     assert.deepEqual(status(top), { [BLOCK[0]]: ' M' });
-    assert.equal(await events(v, top, BLOCK[0]), READ, 'an event of a file Discard did not write: not its own');
+    assert.equal(await gives(v, GIVES.save(top, BLOCK[0])), READ, 'a save of a file Discard did not write');
 });
 
 test("a branch made at HEAD's commit and switched to: TIA History reads, TIA Changes does not, as git's state holds "
@@ -353,10 +359,11 @@ test("a branch made at HEAD's commit and switched to: TIA History reads, TIA Cha
     await draw(tree(CHANGES_VIEW));
     await draw(tree(HISTORY_VIEW));
     git(top, 'switch', '-q', '-c', 'other');
-    assert.equal(await events(v, top, '.git/HEAD'), 'History commits');
+    const dir = path.join(top, '.git');
+    assert.equal(await gives(v, GIVES.newBranch(dir, dir, 'refs/heads/other')), 'History commits');
 });
 
-test("a write while a read is in flight: TIA Changes reads again once that read ends", async (t) => {
+test('a write while a read is in flight: TIA Changes reads again once that read ends', async (t) => {
     const top = repo(t);
     put(top, { [BLOCK[0]]: 'a2\n' });
     const ok = answers(manifest([]), manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]));
@@ -395,7 +402,7 @@ test("a change made while the write's read is in flight: TIA Changes reads again
     await until("the write's read asks the worker", () => v.asked.length === 3);
     const before = fired(CHANGES_VIEW);
     put(top, { [OTHER]: 'b2\n' });
-    watcher(top).changed.fire(Uri.file(path.join(top, OTHER)));
+    give(GIVES.save(top, OTHER));
     await delay(DELAYS.refresh * 3);
     hold = false;
     v.asked[2].answer(ok(v.asked[2]));
@@ -416,20 +423,165 @@ test('a file git ignores does not make TIA Changes read again: logs\\, archives\
     const v = views(t, [top], answers());
     await draw(tree(CHANGES_VIEW));
     await draw(tree(HISTORY_VIEW));
-    const w = watcher(top);
-    const write = (rel: string, text: string) => asks(v, async () => {
+    const write = (rel: string, text: string, events: Given) => {
         put(top, { [rel]: text });
-        w.created.fire(Uri.file(path.join(top, ...rel.split('/'))));
-        await delay(DELAYS.refresh * 3);
-        await v.settled();
-    });
-    for (const rel of ['logs/2026-11-27_export.json', 'archives/Plant_2026-11-27.zap20', '.tiabridge-session.json',
-        '.tiabridge-export.json']) {
-        assert.equal(await write(rel, '{}'), '', rel);
+        return gives(v, events);
+    };
+    for (const [rel, news] of [['logs/2026-11-27_export.json', ['logs']], ['archives/Plant_2026-11-27.zap20',
+        ['archives']], ['.tiabridge-session.json', []], ['.tiabridge-export.json', []]] as [string, string[]][]) {
+        assert.equal(await write(rel, '{}', GIVES.created(top, ...news, rel)), '', rel);
     }
-    assert.equal(await write('logs/2026-11-27_export.json', '{"again": 1}'), '', 'written again');
-    assert.equal(await write('plc/blocks/C.s7dcl', 'c\n'), 'Changes diffManifest diffManifest',
+    const log = 'logs/2026-11-27_export.json';
+    assert.equal(await write(log, '{"again": 1}', GIVES.changed(top, log)), '', 'written again');
+    assert.equal(await write('plc/blocks/C.s7dcl', 'c\n', GIVES.created(top, 'plc/blocks/C.s7dcl')), READ,
         'a file git does not ignore');
+});
+
+for (const write of ['Stage', 'Unstage']) {
+    test(`${write} writes the index alone: a file of its row removed and written again as it was while the manifests `
+        + 'are read, after it, reads', async (t) => {
+        const top = repo(t);
+        put(top, { [BLOCK[0]]: 'a2\n', [BLOCK[1]]: 'r2\n' });
+        if (write === 'Unstage') {
+            git(top, 'add', '--', ...BLOCK);
+        }
+        const a = manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]), none = manifest([]);
+        const { v, h, answer } = holding(t, top, write === 'Unstage' ? answers(a, none) : answers(none, a));
+        h.hold = false;
+        const p = tree(CHANGES_VIEW);
+        await draw(p);
+        const row = await node(p, 'A');
+        assert.equal(await asks(v, async () => stub.commands.get(`tiaCoop.${write.toLowerCase()}Object`)!(row)), READ);
+        assert.equal(await gives(v, GIVES.index(path.join(top, '.git'))), '', 'its events, the index alone');
+        v.changes.refresh(top);
+        h.hold = true;
+        const first = v.asked.length;
+        const drawn = draw(p);
+        await until('the first manifest asked', () => v.asked.length > first);
+        fs.rmSync(path.join(top, BLOCK[0]));
+        put(top, { [BLOCK[0]]: 'a2\n' });
+        h.hold = false;
+        await answer(first);
+        await drawn;
+        assert.equal(await gives(v, [...GIVES.deleted(top, BLOCK[0]), ...GIVES.created(top, BLOCK[0])]), READ);
+    });
+}
+
+test('an event with no read kept does nothing: VS Code has not drawn the repo, or lists it again already',
+    async (t) => {
+        const top = repo(t);
+        const v = views(t, [top], answers());
+        await v.repos.list();                           // the repo watched, the view not drawn
+        put(top, { [OTHER]: 'b2\n' });
+        assert.equal(await gives(v, GIVES.save(top, OTHER)), '', 'not drawn');
+        await draw(tree(CHANGES_VIEW));
+        v.changes.refresh(top);
+        put(top, { [OTHER]: 'b3\n' });
+        assert.equal(await gives(v, GIVES.save(top, OTHER)), '', 'a refresh asked for: VS Code lists it again');
+    });
+
+test('git gives no state now, after a read that kept one: TIA Changes reads', async (t) => {
+    const top = repo(t);
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    fs.writeFileSync(path.join(top, '.git', 'index'), 'not an index');
+    assert.equal(await gives(v, GIVES.changed(top, '.git/index')), READ);
+});
+
+test('a file git cannot say whether it ignores (in a submodule, which check-ignore refuses): TIA Changes reads, though '
+    + 'git gives the repo as read', async (t) => {
+    const top = repo(t);
+    const sub = path.join(top, 'lib');
+    fs.mkdirSync(sub);
+    git(sub, 'init', '-q');
+    git(sub, 'config', 'core.autocrlf', 'false');
+    put(sub, { 'y.txt': 'y\n' });
+    git(sub, 'add', 'y.txt');
+    git(sub, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-q', '-m', 'lib');
+    git(top, '-c', 'advice.addEmbeddedRepo=false', 'add', 'lib');      // a gitlink, as git submodule add makes
+    git(top, 'commit', '-q', '-m', 'lib');
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    put(sub, { 'y.txt': 'y\n' });                       // written again as it was
+    assert.equal(await gives(v, GIVES.changed(top, 'lib/y.txt')), READ);
+});
+
+test('a repo inside the working tree: its git writes are no file of this one, and read nothing', async (t) => {
+    const top = repo(t);
+    const inner = path.join(top, 'plc', 'Inner');
+    fs.mkdirSync(inner);
+    git(inner, 'init', '-q');
+    git(inner, 'config', 'core.autocrlf', 'false');
+    put(inner, { 'y.txt': 'y\n' });
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    const dir = path.join(inner, '.git');
+    git(inner, 'add', 'y.txt');
+    assert.equal(await gives(v, GIVES.index(dir)), '', 'a stage in it');
+    git(inner, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-q', '-m', 'inner');
+    assert.equal(await gives(v, GIVES.commit(dir, dir, git(inner, 'symbolic-ref', 'HEAD').trim())), '',
+        'a commit in it');
+});
+
+for (const ignoresThem of [true, false]) {
+    test(`a change report written, in a repo that ${ignoresThem ? 'ignores' : 'does not ignore'} changes/reports/: `
+        + `TIA History reads, and TIA Changes ${ignoresThem ? 'not' : 'too, as the worker lists the report'}`,
+    async (t) => {
+        const top = repo(t);
+        put(top, { 'changes/reports/2026-11-26_0000000.html': '<html></html>' });
+        if (ignoresThem) {
+            put(top, { '.gitignore': 'changes/reports/\n' });
+            git(top, 'add', '.gitignore');
+            git(top, 'commit', '-q', '-m', 'ignore');
+        }
+        const v = views(t, [top], answers());
+        await draw(tree(CHANGES_VIEW));
+        await draw(tree(HISTORY_VIEW));
+        const report = 'changes/reports/2026-11-27_0123abc.html';
+        put(top, { [report]: '<html></html>' });
+        assert.equal(await gives(v, GIVES.created(top, report)), ignoresThem ? HISTORY : BOTH);
+    });
+}
+
+test('what a person, git or the bridge does, with the events VS Code gives for it: a save, an export, a pull, a '
+    + 'commit, a new branch; each read once', async (t) => {
+    const top = repo(t);
+    const work = '*.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].partial';
+    put(top, { '.gitignore': `logs/\n.tiabridge-session.json\n${work}\n` });   // the bridge's lines (Repo.ps1)
+    git(top, 'add', '.gitignore');
+    git(top, 'commit', '-q', '-m', 'ignore');
+    const far = path.join(tempDir(t), 'Far');
+    git(top, 'clone', '-q', '-c', 'core.autocrlf=false', top, far);
+    put(far, { [BLOCK[0]]: 'a9\n' });
+    git(far, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-q', '-am', 'far');
+    const branch = git(top, 'symbolic-ref', 'HEAD').trim(), dir = path.join(top, '.git');
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    put(top, { [OTHER]: 'b2\n' });
+    assert.equal(await gives(v, GIVES.save(top, OTHER)), READ, 'a save');
+    // An export of B: written in the work folder, put in place, the work folder removed
+    const exported = (n: number, text: string) => {
+        const partial = `plc.0123abc${n}.partial`;
+        put(top, { [`${partial}/blocks/B.s7dcl`]: text, [`logs/${n}.json`]: '{}', '.tiabridge-session.json': `${n}` });
+        const changed = read(top, OTHER) !== text;
+        if (changed) {
+            fs.copyFileSync(path.join(top, partial, 'blocks', 'B.s7dcl'), path.join(top, OTHER));
+        }
+        fs.rmSync(path.join(top, partial), { recursive: true });
+        return GIVES.export(top, partial, ['blocks', 'blocks/B.s7dcl'], changed ? [OTHER] : [],
+            n === 1 ? GIVES.created(top, '.tiabridge-session.json', 'logs', `logs/${n}.json`)
+                : [...GIVES.changed(top, '.tiabridge-session.json'), ...GIVES.created(top, `logs/${n}.json`)]);
+    };
+    assert.equal(await gives(v, exported(1, 'b3\n')), READ, 'an export of a block changed');
+    assert.equal(await gives(v, exported(2, 'b3\n')), '', 'an export that changes nothing: the bridge leaves the file');
+    git(top, 'pull', '-q', '--no-rebase', far, 'HEAD');
+    assert.equal(await gives(v, GIVES.pull(top, dir, branch, [BLOCK[0]])), BOTH, 'a pull of a commit of A');
+    git(top, 'commit', '-q', '-am', 'B');
+    assert.equal(await gives(v, GIVES.commit(dir, dir, branch)), BOTH, 'a commit');
+    git(top, 'switch', '-q', '-c', 'other');
+    assert.equal(await gives(v, GIVES.newBranch(dir, dir, 'refs/heads/other')), HISTORY, 'a new branch at HEAD');
 });
 
 test('Unstage: a staged row back to HEAD in the index, the working tree as it is', async (t) => {
@@ -525,50 +677,49 @@ async function asks(v: ReturnType<typeof views>, what: () => Promise<unknown>): 
     return [again.join(' '), ...v.asked.slice(asked).map((a) => a.method)].join(' ').trim();
 }
 
-const BOTH = 'Changes History diffManifest diffManifest commits';
-
-test('an event of a repo asks a view again only when what it shows can have changed, once, a while after the last: '
-    + 'a file or the index TIA Changes (git giving the repo otherwise); HEAD or its branch both; another branch, a tag '
-    + 'or a change report TIA History; another file of .git neither', async (t) => {
+test('what an event of a repo is, and the view it asks: a file of the working tree TIA Changes; the index or HEAD '
+    + 'TIA Changes only when git gives the repo otherwise; HEAD, its branch, another branch, a tag or packed-refs TIA '
+    + 'History; a change report both; another file of .git, or of the git folder of a repo inside, neither; once, a '
+    + 'while after the last', async (t) => {
     const top = repo(t);
     const branch = git(top, 'symbolic-ref', 'HEAD').trim();         // refs/heads/ and git's first branch
     const v = views(t, [top], answers());
     await draw(tree(CHANGES_VIEW));
     await draw(tree(HISTORY_VIEW));
-    const w = watcher(top);
-    assert.equal(w.pattern.pattern, '**');
+    assert.equal(watcher(top).pattern.pattern, '**');
     const events: RepoEvent[] = [];
     v.repos.onDidChange((e) => events.push(e));
-    let n = 0;
-    const fire = (rel: string, kind: 'changed' | 'created' | 'deleted' = 'changed') => asks(v, async () => {
-        put(top, { [OTHER]: `changed ${++n}\n` });  // a change git gives: TIA Changes reads when it is asked
-        w[kind].fire(Uri.file(path.join(top, ...rel.split('/'))));
-        await delay(DELAYS.refresh * 3);
-        await v.settled();
-    });
-    w.changed.fire(Uri.file(path.join(top, 'plc', 'x.s7dcl')));
+    // One event of a file, nothing on disk changed: git gives the repo as read
+    const one = (rel: string, kind: Kind = 'changed') => gives(v, [[path.join(top, ...rel.split('/')), kind]]);
+    give(GIVES.changed(top, 'plc/x.s7dcl'));
     await delay(DELAYS.refresh / 2);
-    assert.equal(await fire('plc/y.s7dcl', 'created'), 'Changes diffManifest diffManifest', 'two events, one read');
+    assert.equal(await one('plc/y.s7dcl', 'created'), READ, 'two events, one read');
     assert.deepEqual(events,
         [{ top, files: true, head: false, refs: false, reports: false, paths: ['plc/x.s7dcl', 'plc/y.s7dcl'] }]);
-    assert.equal(await fire('.git/index'), 'Changes diffManifest diffManifest');
-    assert.equal(await fire('.git/objects/ab/cdef'), '');
-    assert.equal(await fire('.git/logs/HEAD'), '');
-    assert.equal(await fire('.git/index.lock', 'created'), '');
-    assert.equal(await fire(`.git/${branch}`), BOTH, 'the branch HEAD names: a commit');
-    assert.equal(await fire(`.git/${branch}.lock`, 'created'), '', 'its lock, before git renames it');
-    assert.equal(await fire('.git/refs/heads/other'), 'History commits', 'another branch');
-    assert.equal(await fire('.git/refs/tags/v1', 'created'), 'History commits', 'a tag');
-    assert.equal(await fire('.git/HEAD'), BOTH, 'a checkout');
-    assert.equal(await fire('.git/packed-refs', 'deleted'), BOTH, 'which may hold the branch HEAD names');
-    assert.equal(await fire('changes/reports/2026-11-27_0123abc.html', 'created'), 'History commits',
-        'a change report, which git ignores');
-    assert.equal(await fire('Changes/Reports/old.html', 'deleted'), 'History commits', 'of any case, as on Windows');
-    assert.equal(await fire('changes/notes.txt'), 'Changes diffManifest diffManifest',
-        'beside the reports: a file of the working tree');
-    assert.deepEqual(events.slice(1).map((e) => [e.files, e.head, e.refs, e.reports].map(Number).join('')), [
-        '1000', '0110', '0010', '0010', '0110', '0110', '0001', '0001', '1000',
-    ]);
+    // the file, its event's kind, what was asked again, and the event: files, head, refs, reports; none for no event
+    const cases: [string, Kind, string, string][] = [
+        ['.git/index', 'changed', '', '1000'],
+        ['.git/objects/ab/cdef', 'changed', '', 'none'],
+        ['.git/logs/HEAD', 'changed', '', 'none'],
+        ['.git/index.lock', 'created', '', 'none'],
+        [`.git/${branch}`, 'changed', HISTORY, '0110'],                 // the branch HEAD names
+        [`.git/${branch}.lock`, 'created', '', 'none'],                 // its lock, before git renames it
+        ['.git/refs/heads/other', 'changed', HISTORY, '0010'],
+        ['.git/refs/tags/v1', 'created', HISTORY, '0010'],
+        ['.git/HEAD', 'changed', HISTORY, '0110'],
+        ['.git/packed-refs', 'deleted', HISTORY, '0110'],               // which may hold the branch HEAD names
+        ['changes/reports/2026-11-27_0123abc.html', 'created', BOTH, '1001'],   // this repo does not ignore them
+        ['Changes/Reports/old.html', 'deleted', BOTH, '1001'],          // of any case, as on Windows
+        ['changes/notes.txt', 'changed', READ, '1000'],                 // beside the reports
+        ['plc/Inner/.git/index', 'changed', '', 'none'],                // a repo inside the working tree
+        ['plc/Inner/.GIT/HEAD', 'changed', '', 'none'],
+    ];
+    for (const [rel, kind, asked, event] of cases) {
+        const had = events.length;
+        assert.equal(await one(rel, kind), asked, rel);
+        assert.equal(events.slice(had).map((e) => [e.files, e.head, e.refs, e.reports].map(Number).join('')).join()
+            || 'none', event, rel);
+    }
 });
 
 test('the repos found are others: both views asked again, all repos; the folders changed with the same repos found: '
@@ -683,8 +834,8 @@ test('the first read not back yet: NO_REPO is false, so VS Code shows no welcome
         assert.deepEqual(noRepo(), [false, true], 'the folder closed');
     });
 
-test('a worktree of git: its git folder and the common one, outside the tree, are watched too; of the common one only '
-    + 'the refs are its own, not the main tree\'s HEAD and index', async (t) => {
+test('a worktree of git: its git folder and the common one, outside the tree, are watched too; what git writes in '
+    + 'the common folder for the main tree is no change of the worktree but its branches', async (t) => {
     const top = repo(t);
     const main = git(top, 'symbolic-ref', 'HEAD').trim();
     const wt = path.join(tempDir(t), 'Plant-wt');
@@ -694,24 +845,24 @@ test('a worktree of git: its git folder and the common one, outside the tree, ar
     await draw(tree(HISTORY_VIEW));
     const common = path.join(top, '.git'), own = path.join(common, 'worktrees', 'Plant-wt');
     assert.ok(watcher(own) && watcher(common), stub.watchers.map((x) => x.pattern.base.fsPath).join(', '));
-    // as VS Code's watcher of the common folder sees the files of the worktree's own too, both are told
-    let n = 0;
-    const fire = (folder: string, rel: string) => asks(v, async () => {
-        put(wt, { [OTHER]: `changed ${++n}\n` });   // a change git gives: TIA Changes reads when it is asked
-        for (const w of [watcher(common), ...(folder === own ? [watcher(own)] : [])]) {
-            w.changed.fire(Uri.file(path.join(folder, ...rel.split('/'))));
-        }
-        await delay(DELAYS.refresh * 3);
-        await v.settled();
-    });
-    assert.equal(await fire(own, 'index'), 'Changes diffManifest diffManifest', 'a stage in the worktree');
-    assert.equal(await fire(own, 'HEAD'), BOTH, 'a checkout in the worktree');
-    assert.equal(await fire(common, 'refs/heads/Plant-wt'), BOTH, 'a commit in the worktree');
-    assert.equal(await fire(common, 'index'), '', 'a stage in the main tree');
-    assert.equal(await fire(common, 'HEAD'), '', 'a checkout in the main tree');
-    assert.equal(await fire(common, main), 'History commits', 'a commit in the main tree');
-    assert.equal(await fire(common, 'packed-refs'), BOTH);
-    assert.equal(await fire(own, 'logs/HEAD'), '');
+    put(wt, { [OTHER]: 'w2\n' });
+    assert.equal(await gives(v, GIVES.save(wt, OTHER)), READ, 'a save in the worktree');
+    git(wt, 'add', '--', OTHER);
+    assert.equal(await gives(v, GIVES.index(own)), READ, 'a stage in the worktree');
+    git(wt, 'commit', '-q', '-m', 'wt');
+    assert.equal(await gives(v, GIVES.commit(own, common, 'refs/heads/Plant-wt')), BOTH, 'a commit in the worktree');
+    git(wt, 'switch', '-q', '-c', 'wt2');
+    assert.equal(await gives(v, GIVES.newBranch(own, common, 'refs/heads/wt2')), HISTORY,
+        'a new branch in the worktree');
+    put(top, { [OTHER]: 'm2\n' });
+    git(top, 'add', '--', OTHER);
+    assert.equal(await gives(v, [...GIVES.save(top, OTHER), ...GIVES.index(common)]), '',
+        'a save and a stage in the main tree');
+    git(top, 'commit', '-q', '-m', 'main');
+    assert.equal(await gives(v, GIVES.commit(common, common, main)), HISTORY, 'a commit in the main tree');
+    git(top, 'switch', '-q', '-c', 'm2');
+    assert.equal(await gives(v, GIVES.newBranch(common, common, 'refs/heads/m2')), HISTORY,
+        'a new branch in the main tree');
 });
 
 test('the open folders changed: the repos looked for again, and the old ones no longer watched', async (t) => {
