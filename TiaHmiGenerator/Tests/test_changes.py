@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from unittest import mock
 
 from hmipreview import changes, diff, geometry, jsbundle, sides
+from hmipreview.kept import Kept
 from Tests.fixture import FULL_SETTING, FixtureRepo, cycle, document, group, item, rect
 
 PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # TiaHmiGenerator
@@ -176,6 +177,70 @@ class SidesTest(RepoCase):
         self.repo.commit()
         with self.assertRaises(ValueError):
             sides.side(self.repo.path, 'nosuchrev')
+
+
+class KeptTest(RepoCase):
+    """What never changes is read once in a process that compares again and again (the VS Code worker)."""
+
+    def two_commits(self):
+        self.repo.export('screen', 'Kept', document('screen', 'Kept', [rect('r1')], Number=1))
+        self.repo.export('screen', 'Edited', document('screen', 'Edited', [rect('r1')], Number=2))
+        self.repo.commit()
+        self.repo.export('screen', 'Edited', document('screen', 'Edited', [rect('r1', left=50)], Number=2))
+        self.repo.commit()
+
+    def test_a_second_comparison_parses_only_what_changed(self):
+        self.two_commits()
+        first = self.compare('HEAD~1', 'HEAD')
+        with mock.patch.object(changes.ET, 'fromstring', wraps=ET.fromstring) as parsed:
+            again = self.compare('HEAD~1', 'HEAD')
+        self.assertEqual(2, parsed.call_count)          # the edited screen's two sides; every screen's: 4
+        self.assertEqual((first.objects, first.docs), (again.objects, again.docs))
+
+    def test_a_commit_by_its_full_id_is_listed_and_read_once(self):
+        self.two_commits()
+        head = self.head()
+        sides.GitSide(self.repo.path, head).read('hmi/screens/Kept.xml')
+        with mock.patch.object(sides, '_git', wraps=sides._git) as git:
+            again = sides.GitSide(self.repo.path, head)
+            again.read('hmi/screens/Kept.xml')
+        self.assertEqual(['rev-parse'], [c.args[1] for c in git.call_args_list])   # its label's: a short id grows
+
+    def test_a_name_is_listed_each_time(self):
+        self.two_commits()
+        sides.GitSide(self.repo.path, 'HEAD').files()
+        self.repo.export('screen', 'New', document('screen', 'New', [rect('r1')], Number=3))
+        self.repo.commit()
+        self.assertIn('hmi/screens/New.xml', sides.GitSide(self.repo.path, 'HEAD').files())
+
+    def test_the_working_tree_as_a_caller_listed_and_hashed_it(self):
+        self.two_commits()
+        self.repo.export('screen', 'Edited', document('screen', 'Edited', [rect('r1', left=70)], Number=2))
+        self.repo.write('hmi/references/other/screens/Copy.xml', document('screen', 'Copy'))
+        self.repo.write('hmi2/screens/Other.xml', document('screen', 'Other'))
+        self.repo.write('project/graphics/Logo.xml', '<Document />')
+        top = sides.toplevel(self.repo.path)
+        listed = sides._names(sides._git(top, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'))
+        hashed = [p for p in listed if p.startswith(('hmi/', 'project/graphics/'))]
+        ids = dict(zip(hashed, sides._git(top, 'hash-object', '--stdin-paths', input=''.join(
+            p + '\n' for p in hashed).encode()).decode().split()))
+        with mock.patch.object(sides, '_git', wraps=sides._git) as git:
+            given = sides.WorktreeSide(top, (listed, ids)).files()
+        self.assertEqual([], git.call_args_list)
+        self.assertEqual(sides.WorktreeSide(self.repo.path).files(), given)
+        missing = dict(ids)
+        del missing['hmi/screens/Kept.xml']
+        self.assertEqual(given, sides.WorktreeSide(top, (listed, missing)).files())     # hashed here
+
+    def test_the_newest_are_kept_up_to_their_size(self):
+        kept = Kept(10, lambda k, v: len(v))
+        kept.put('a', 'xxxx')
+        kept.put('b', 'xxxx')
+        kept.get('a')
+        kept.put('c', 'xxxx')                           # 12 over 10: the least used goes
+        self.assertEqual(('xxxx', None, 'xxxx'), (kept.get('a'), kept.get('b'), kept.get('c')))
+        kept.put('d', 'x' * 20)                         # alone over: kept, the others go
+        self.assertEqual((None, 'x' * 20, 20), (kept.get('a'), kept.get('d'), kept.held))
 
 
 class ScreenChangesTest(RepoCase):

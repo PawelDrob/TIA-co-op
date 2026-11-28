@@ -22,11 +22,11 @@ that reads otherwise is no tag, also where the same unit holds a field the repor
 beside its name). Two units that differ only together (a wire and the pin it reaches) are not tried together: one of
 them alone reads otherwise, so they are no tag."""
 import copy
-import difflib
 import re
 from collections import Counter, namedtuple
 
 from . import s7dcl, simaticml
+from .seqmatch import SequenceMatcher
 from .simaticml import _NUMBERS, _blank, _held, _local, _plain, _unnumbered
 
 # key: what it holds; code: an .s7dcl statement's lines, without its pragmas; shape: its kind; alone: tried also where
@@ -71,7 +71,7 @@ def align(xs, ys, *levels):
     if not levels or not xs or not ys:
         return []
     out, i0, j0 = [], 0, 0
-    for i, j, n in difflib.SequenceMatcher(None, [levels[0](x) for x in xs], [levels[0](y) for y in ys],
+    for i, j, n in SequenceMatcher(None, [levels[0](x) for x in xs], [levels[0](y) for y in ys],
                                            autojunk=False).get_matching_blocks():
         out += [(i0 + a, j0 + b) for a, b in align(xs[i0:i], ys[j0:j], *levels[1:])]
         out += [(i + k, j + k) for k in range(n)]

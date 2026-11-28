@@ -2,7 +2,6 @@
 Self-contained (inline CSS/JS, no fetches). fragment=True gives one <div class="ldiff"> with its own <style> and
 <script>, scoped to .ldiff, to paste into a change-log page."""
 import collections
-import difflib
 import os
 import re
 import sys
@@ -12,6 +11,7 @@ from urllib.parse import quote
 from . import render_lad, scl_colours, theme as themes
 from .render_lad import Layout
 from .s7dcl import scl_lines
+from .seqmatch import SequenceMatcher
 from .source import LEFT_OUT, UNREADABLE
 
 WINCC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'TiaHmiGenerator')
@@ -358,7 +358,7 @@ def _word_marks(a, b):
     never; a number with points (1.5, 0.2.1) one word."""
     ta = WORD.findall(a)
     tb = WORD.findall(b)
-    sm = difflib.SequenceMatcher(None, ta, tb, autojunk=False)
+    sm = SequenceMatcher(None, ta, tb, autojunk=False)
 
     def ranges(toks):
         out, pos = [], 0
@@ -401,7 +401,7 @@ def _pair_lines(bl, al, i1, i2, j1, j2, minratio=0.5):
     sim = {}
     for i in xs:
         for j in ys:
-            r = difflib.SequenceMatcher(None, bl[i].strip(), al[j].strip(), autojunk=False).ratio()
+            r = SequenceMatcher(None, bl[i].strip(), al[j].strip(), autojunk=False).ratio()
             if r >= minratio:
                 sim[i, j] = r
     best = {}
@@ -433,7 +433,7 @@ def scl_table(bl, al, context=3, kb=None, ka=None):
     number. kb, ka: the SCL tokens of each line of a side (scl_colours.lines; None for a side or a line without
     colours)."""
     rows = []                                   # (ctx?, lnb, cls_b, html_b, lna, cls_a, html_a)
-    sm = difflib.SequenceMatcher(None, [l.rstrip() for l in bl], [l.rstrip() for l in al], autojunk=False)
+    sm = SequenceMatcher(None, [l.rstrip() for l in bl], [l.rstrip() for l in al], autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == 'equal':
             for i, j in zip(range(i1, i2), range(j1, j2)):

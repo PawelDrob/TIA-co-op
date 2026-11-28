@@ -41,6 +41,10 @@ A document that does not parse is left out and named in skipped [(path, 'unreada
 
 The drawn documents and text lists of both sides are kept for the page (docs: {id: SimaticML without DocumentInfo
 and indentation}, equal ones once); an object names its ids in bdoc / adoc.
+
+What is read of a document whether it changed or not (its Number, its links, its text for the page) is kept by its
+bytes in the process (_read, KEPT_BYTES): a document both sides hold the same is parsed once, a changed one again for
+its changes.
 """
 import base64
 import collections
@@ -53,6 +57,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
 from . import diff as hdiff
+from .kept import Kept
 from .model import attribute
 from .rules.text import told_lines
 from .sides import DRAWN, GRAPHICS, KIND_DIRS, FolderStamps, data_files, documents, graphic_folder, graphics
@@ -332,6 +337,33 @@ def uses(tree):
 
 # --- compare --------------------------------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class _Read:
+    """What compare reads of a document whether it changed or not: its Number, its links (uses, field_uses) and its
+    text for the page (strip)."""
+    number: object
+    uses: frozenset
+    field_uses: frozenset
+    stripped: str
+
+
+# A document is read once per content in a process that compares the same documents again and again (the VS Code
+# worker), the newest up to KEPT_BYTES of their bytes and texts: most of a comparison's time went to parsing every
+# screen of both sides, changed or not.
+KEPT_BYTES = 48 << 20
+_reads = Kept(KEPT_BYTES, lambda raw, read: len(raw) + len(read.stripped))     # bytes -> _Read
+
+
+def _read(raw):
+    """The _Read of a document's bytes; ET.ParseError for bytes that do not parse (nothing kept)."""
+    got = _reads.get(raw)
+    if got is None:
+        tree = ET.fromstring(raw)
+        got = _reads.put(raw, _Read(attribute(root_of(tree), 'Number'), frozenset(uses(tree)),
+                                    frozenset(field_uses(tree)), strip(raw)))
+    return got
+
+
 def _set_label(sd, which):
     return '%s, %s' % (sd.label, 'generated' if which == 'generated' else 'TIA')
 
@@ -355,10 +387,17 @@ def compare(before, after, before_set='tia', after_set='tia', devices=None, all_
     after.prefetch([adocs[k].path for k in keys if needed(adocs, bdocs, k)])
     raw, trees = {}, {}
 
+    def read(sd, e):
+        """What is read of a document whatever changed (_Read)."""
+        key = (id(sd), e.path)
+        if key not in raw:
+            raw[key] = sd.read(e.path)
+        return _read(raw[key])
+
     def tree(sd, e):
         key = (id(sd), e.path)
         if key not in trees:
-            raw[key] = sd.read(e.path)
+            read(sd, e)
             trees[key] = ET.fromstring(raw[key])
         return trees[key]
 
@@ -366,14 +405,13 @@ def compare(before, after, before_set='tia', after_set='tia', devices=None, all_
     for sd, own, other in ((before, bdocs, adocs), (after, adocs, bdocs)):
         for k in [k for k in keys if needed(own, other, k)]:
             try:
-                tree(sd, own[k])
+                read(sd, own[k])
             except ET.ParseError as ex:             # left out on both sides, named; the rest is compared
                 skipped.append((own.pop(k).path, 'unreadable: %s' % ex))
                 other.pop(k, None)
     pairs = [(k, k) for k in keys if k in bdocs and k in adocs]
     pairs += _renamed([k for k in bdocs if k not in adocs], [k for k in adocs if k not in bdocs],
-                      lambda k: attribute(root_of(tree(before, bdocs[k])), 'Number'),
-                      lambda k: attribute(root_of(tree(after, adocs[k])), 'Number'))
+                      lambda k: read(before, bdocs[k]).number, lambda k: read(after, adocs[k]).number)
     paired_b = {b for b, _ in pairs}
     paired_a = {a for _, a in pairs}
     pairs += [(k, None) for k in bdocs if k not in paired_b] + [(None, k) for k in adocs if k not in paired_a]
@@ -381,7 +419,7 @@ def compare(before, after, before_set='tia', after_set='tia', devices=None, all_
     docs, by_text = {}, {}
 
     def doc_id(sd, e):
-        text = strip(raw[(id(sd), e.path)])
+        text = read(sd, e).stripped
         if text not in by_text:                         # equal documents (both sides, sister devices) stored once
             by_text[text] = 'd%d' % len(by_text)
             docs[by_text[text]] = text
@@ -397,20 +435,19 @@ def compare(before, after, before_set='tia', after_set='tia', devices=None, all_
         if b and a and (b.name, b.folder) != (a.name, a.folder):
             o['from'] = {'name': b.name, 'folder': b.folder}
         same = b is not None and a is not None and b.id == a.id and 'from' not in o
-        bt = tree(before, b) if b and (e.kind in EMBEDDED or not same) else None
-        at = tree(after, a) if a and (e.kind in EMBEDDED or not same) else None
+        bt = tree(before, b) if b and not same else None      # what only a change is read from
+        at = tree(after, a) if a and not same else None
         if e.kind in EMBEDDED:
-            if bt is not None:
+            if b:
                 o['bdoc'] = doc_id(before, b)
-            if at is not None:
+            if a:
                 o['adoc'] = doc_id(after, a)
-            links_of = uses if e.kind in DRAWN else field_uses
-            for t, side, k in ((bt, 'before', b), (at, 'after', a)):
-                if t is not None:
-                    for u in links_of(t):
+            for sd, side, k in ((before, 'before', b), (after, 'after', a)):
+                if k is not None:
+                    for u in read(sd, k).uses if e.kind in DRAWN else read(sd, k).field_uses:
                         refs[side][(e.device,) + u].add((k.kind, k.name))
-        if e.kind in DRAWN:
-            num = attribute(root_of(at if at is not None else bt), 'Number')
+        if e.kind in DRAWN:                             # a part of EMBEDDED: read on the side it is on
+            num = read(after, a).number if a else read(before, b).number
             if num:
                 o['number'] = num
         if b is None or a is None:

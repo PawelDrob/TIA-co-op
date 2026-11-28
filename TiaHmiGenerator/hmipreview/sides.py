@@ -2,9 +2,10 @@
 
 A side lists the files under hmi/ and project/graphics/ (GRAPHICS: the project graphics, an image each in
 '<name> files/' beside its .xml) as {path: id} (repo-relative, '/'-separated; equal ids = equal contents) and reads
-one as bytes. GitSide reads a revision through one git ls-tree and one git cat-file --batch per prefetch;
+one as bytes. GitSide reads a revision through one git ls-tree and one git cat-file --batch per prefetch; in one
+process a commit named by its full id is listed once, and a blob read once by its id (KEPT, KEPT_BYTES).
 WorktreeSide gives the git blob id of each file (git hash-object of its bytes), so a document equal to the other
-side's is never parsed. FolderSide hashes every file. FolderStamps breaks the rule on ids: they are size and time, for
+side's is never parsed; it takes the listing and the ids of a caller that read the working tree already (work). FolderSide hashes every file. FolderStamps breaks the rule on ids: they are size and time, for
 one folder watched over time, so changes.compare refuses it.
 
 documents(side, set) -> {(device, kind, name): Entry}, the documents of one set:
@@ -17,10 +18,12 @@ graphics(side) -> {name: path} of the project graphics' .xml files (name: the fi
 """
 import hashlib
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 
 from .gitenv import NO_WINDOW, git_env
+from .kept import Kept
 
 KIND_DIRS = {'screens': 'screen', 'templates': 'template', 'popups': 'popup', 'slideins': 'slidein',
              'global': 'global', 'textlists': 'textlist', 'graphiclists': 'graphiclist', 'tags': 'tagtable',
@@ -51,6 +54,46 @@ def _git(root, *args, input=None):
 
 def _names(out):
     return [p for p in out.decode('utf-8').split('\0') if p]
+
+
+# What never changes is read once in a process that reads the same commits again and again (the VS Code worker): the
+# files of a commit named by its full id, of the newest KEPT, and the bytes of a blob by its id, the newest up to
+# KEPT_BYTES. A name such as HEAD is asked each time.
+KEPT, KEPT_BYTES = 64, 64 << 20
+_FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
+_commit_files = Kept(KEPT)                              # (root, commit) -> {path: blob id}
+_blob_bytes = Kept(KEPT_BYTES, lambda oid, data: len(data))  # blob id -> bytes
+
+
+def _files_of(root, rev):
+    """{path: blob id} of the files of revision rev under ROOTS."""
+    kept = _commit_files.get((root, rev))
+    if kept is not None:
+        return dict(kept)
+    out = {}
+    for rec in _names(_git(root, 'ls-tree', '-r', '-z', rev, '--', *ROOTS)):
+        meta, path = rec.split('\t', 1)                     # <mode> <type> <id>\t<path>
+        _, kind, oid = meta.split(' ')
+        if kind == 'blob':
+            out[path] = oid
+    if _FULL_ID.fullmatch(rev):
+        _commit_files.put((root, rev), dict(out))
+    return out
+
+
+def _blobs(root, oids):
+    """{blob id: bytes} of those of oids root's repo holds: those read before from memory, the others in one git
+    cat-file --batch."""
+    out = {o: b for o in oids for b in (_blob_bytes.get(o),) if b is not None}
+    missing = [o for o in oids if o not in out]
+    if missing:
+        data, at = _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in missing).encode()), 0
+        for o in missing:                                   # <id> blob <size>\n<bytes>\n
+            eol = data.index(b'\n', at)
+            head, at = data[at:eol].split(b' '), eol + 1
+            if len(head) == 3:
+                out[o], at = _blob_bytes.put(o, data[at:at + int(head[2])]), at + int(head[2]) + 1
+    return out
 
 
 def toplevel(repo):
@@ -128,11 +171,17 @@ class FolderStamps(FolderSide):
 
 
 class GitSide:
-    """Revision rev of the repo holding the folder repo; ids are git blob ids."""
+    """Revision rev of the repo holding the folder repo; ids are git blob ids. label: what the page calls a commit rev
+    that a caller resolved, repo being the top of its repo, so that git is asked nothing of it here."""
 
-    def __init__(self, repo, rev):
+    def __init__(self, repo, rev, label=None):
         if not os.path.isdir(repo):
             raise ValueError('not a folder: %s' % repo)
+        if label is not None:
+            self.root, self.rev, self.label = os.path.normpath(repo), rev, label
+            self._files = _files_of(self.root, rev)
+            self._data = {}
+            return
         try:
             top, short = _git(repo, 'rev-parse', '--show-toplevel', '--verify', '--short',
                               rev + '^{commit}').decode('utf-8').splitlines()
@@ -144,12 +193,7 @@ class GitSide:
         short = short.strip()
         self.label = '%s @ %s' % (os.path.basename(self.root), rev if rev.startswith(short) else
                                   '%s (%s)' % (rev, short))
-        self._files = {}
-        for rec in _names(_git(self.root, 'ls-tree', '-r', '-z', rev, '--', *ROOTS)):
-            meta, path = rec.split('\t', 1)                 # <mode> <type> <id>\t<path>
-            _, kind, oid = meta.split(' ')
-            if kind == 'blob':
-                self._files[path] = oid
+        self._files = _files_of(self.root, rev)
         self._data = {}
 
     def files(self):
@@ -160,14 +204,7 @@ class GitSide:
         want = [p for p in dict.fromkeys(paths) if p in self._files and p not in self._data]
         if not want:
             return
-        oids = list(dict.fromkeys(self._files[p] for p in want))
-        out = _git(self.root, 'cat-file', '--batch', input=''.join(o + '\n' for o in oids).encode())
-        blobs, at = {}, 0
-        for o in oids:                                      # <id> blob <size>\n<bytes>\n
-            eol = out.index(b'\n', at)
-            head, at = out[at:eol].split(b' '), eol + 1
-            if len(head) == 3:
-                blobs[o], at = out[at:at + int(head[2])], at + int(head[2]) + 1
+        blobs = _blobs(self.root, list(dict.fromkeys(self._files[p] for p in want)))
         self._data.update((p, blobs.get(self._files[p])) for p in want)
 
     def read(self, path):
@@ -183,19 +220,29 @@ class WorktreeSide(FolderSide):
     """The working tree of the repo holding the folder repo: tracked and untracked files under ROOTS (not the
     ignored ones, not hmi/references/). ids are git blob ids of the bytes there, comparable with a GitSide's. Git's own
     word that a file is unchanged rests on its size and time, which an edit with the time restored passes, so every
-    file is hashed."""
+    file is hashed. work: (files, ids) of a caller that read the working tree already, repo being its top: its files
+    from the top as git ls-files -c -o --exclude-standard lists them, and the blob ids it hashed of them; those under
+    ROOTS are this side's, as the pathspecs take them, and one without an id is hashed here."""
 
-    def __init__(self, repo):
-        super().__init__(toplevel(repo))
+    def __init__(self, repo, work=None):
+        super().__init__(toplevel(repo) if work is None else repo)
         self.label = '%s (working tree)' % os.path.basename(self.root)
+        self._work = work
 
     def files(self):
         if self._files is None:
-            excludes = [':(exclude)hmi/%s' % top for top in SKIP_TOP]
-            listed = _names(_git(self.root, 'ls-files', '-c', '-o', '-z', '--exclude-standard', '--',
-                                 *ROOTS, *excludes))
+            if self._work is None:
+                excludes = [':(exclude)hmi/%s' % top for top in SKIP_TOP]
+                listed = _names(_git(self.root, 'ls-files', '-c', '-o', '-z', '--exclude-standard', '--',
+                                     *ROOTS, *excludes))
+                ids = {}
+            else:
+                listed = [p for p in self._work[0] if _under(p, ROOTS) and not _under(p, SKIPPED)]
+                ids = self._work[1]
             present = sorted(p for p in set(listed) if os.path.isfile(os.path.join(self.root, p)))
-            self._files = dict(zip(present, self._blob_ids(present)))
+            unknown = [p for p in present if p not in ids]
+            ids = {**ids, **dict(zip(unknown, self._blob_ids(unknown)))}
+            self._files = {p: ids[p] for p in present}
         return self._files
 
     def _blob_ids(self, paths):
@@ -211,9 +258,18 @@ class WorktreeSide(FolderSide):
             raise
 
 
-def side(repo, rev=None):
-    """A revision of the repo holding the folder repo, or its working tree when rev is None."""
-    return WorktreeSide(repo) if rev is None else GitSide(repo, rev)
+SKIPPED = tuple('hmi/' + top for top in SKIP_TOP)
+
+
+def _under(path, roots):
+    """Is path one of roots or in one, as a pathspec of git takes it (by case)."""
+    return any(path == r or path.startswith(r + '/') for r in roots)
+
+
+def side(repo, rev=None, work=None, label=None):
+    """A revision of the repo holding the folder repo, or its working tree when rev is None (work: WorktreeSide's,
+    label: GitSide's)."""
+    return WorktreeSide(repo, work) if rev is None else GitSide(repo, rev, label)
 
 
 @dataclass

@@ -1,7 +1,7 @@
 """Pair the networks of two block versions by title (numbers shift when networks are inserted) and decide
 which pairs changed."""
 import copy
-import difflib
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -12,6 +12,7 @@ from .diff import Graph, NetDiff, out_of_order
 from .names import decl_name, decl_type, file_safe
 from .s7dcl import (Network, _norm, lad_lines as _lad_lines, numbered as _numbered, pin_key, scl_lines, texts_for_keys,
                     wire_of)
+from .seqmatch import SequenceMatcher
 from .simaticml import rungs_text, same_export
 from .source import UNREADABLE, stem
 
@@ -155,8 +156,8 @@ def similarity(b, a, atleast=0.0):
     la = [l.strip() for l in scl_lines(a.body) if l.strip()]
     if not lb or not la:
         return 0.0
-    lines = difflib.SequenceMatcher(None, lb, la, autojunk=False).ratio()
-    sm = difflib.SequenceMatcher(None, _words(lb), _words(la), autojunk=False)
+    lines = SequenceMatcher(None, lb, la, autojunk=False).ratio()
+    sm = SequenceMatcher(None, _words(lb), _words(la), autojunk=False)
     if (lines + sm.real_quick_ratio()) / 2 < atleast or (lines + sm.quick_ratio()) / 2 < atleast:
         return 0.0
     return (lines + sm.ratio()) / 2
@@ -220,11 +221,77 @@ def _cost(b, a, minsim):
     return _STEP if similarity(b, a, minsim) >= minsim else 2 * _STEP
 
 
+def _frozen(x):
+    """A key for x, the same for any two equal values (lists and tuples as tuples, anything else that holds no hash
+    as one key): for counting the equal ones, at most too many."""
+    if isinstance(x, (list, tuple)):
+        return tuple(_frozen(v) for v in x)
+    try:
+        hash(x)
+    except TypeError:
+        return None
+    return x
+
+
+class _Cells(dict):
+    """A row of _band's table: a cell it did not fill costs more than any path."""
+
+    def __missing__(self, j):
+        return math.inf
+
+
+def _band(bn, an, xs, ys, cost, free):
+    """The table of _untitled_pairs: best[i][j] the least cost of aligning xs[i:] with ys[j:] (a network new or
+    deleted a step, a pair cost(xs[i], ys[j]), None for two that do not pair; free: cost == 0), exact in each cell
+    of a path of least cost from (0, 0) and on the last row and column, at least that elsewhere, so that the traces,
+    which read only those cells and their neighbours, go as on the whole table.
+    A path through a cell of diagonal d = j - i costs at least lower(d) steps: those to reach d and leave it,
+    |d| + |na - nb - d|; and as each network not paired at no cost is a step, max(i, j) + max(nb - i, na - j) less the
+    pairs of equal networks there can be. lower grows away from its least, so the cells of a path of least cost lie
+    in the diagonals where lower is at most that cost. The table is filled within the diagonals of a limit, from one
+    every path reaches: a least cost found within the limit is the least of all, and every path of it lies there;
+    else again for twice the limit, or the cost found when that is less (it is at least the least of all), so that
+    what is filled grows with the networks times the least cost."""
+    nb, na, dn = len(xs), len(ys), len(ys) - len(xs)
+    equal = Counter((bn[i].lang, _frozen(bn[i].source)) for i in xs if not bn[i].title) & Counter(
+        (an[j].lang, _frozen(an[j].source)) for j in ys if not an[j].title)
+    most_free = sum(equal.values())
+
+    def lower(d):
+        return max(abs(d) + abs(dn - d), nb + max(0, d) + max(0, dn - d) - most_free)
+    limit = max(lower(0), lower(dn))
+    while True:
+        band = [d for d in range(-nb, na + 1) if lower(d) <= limit]
+        lo, hi = band[0], band[-1]
+        best = [_Cells() for _ in range(nb + 1)]
+        best[nb].update((j, _STEP * (na - j)) for j in range(na + 1))
+        for i in range(nb + 1):
+            best[i][na] = _STEP * (nb - i)
+        for i in range(nb - 1, -1, -1):
+            row, below = best[i], best[i + 1]
+            for j in range(min(na - 1, i + hi), max(0, i + lo) - 1, -1):
+                side = min(below[j], row[j + 1]) + _STEP
+                diag = below[j + 1]
+                if diag >= side:                        # no pair goes below a step: cost(i, j) decides nothing
+                    row[j] = side
+                elif diag + _STEP >= side:              # only a pair at no cost does
+                    row[j] = diag if free(xs[i], ys[j]) else side
+                else:
+                    c = cost(xs[i], ys[j])
+                    row[j] = side if c is None else min(side, diag + c)
+        if best[0][0] <= _STEP * limit or limit >= nb + na:
+            return best
+        limit = min(nb + na, 2 * limit + 1, best[0][0] // _STEP if best[0][0] < math.inf else nb + na)
+
+
 def _untitled_pairs(bn, an, xs, ys, minsim):
     """([(i, j)], [(i, j)]) of xs (indices of bn) and ys (of an), in order: the untitled networks of one language
     aligned at least cost, each a network the report lists: a new or deleted network one step, a pair as _cost. So an
     edit stays in place among alike copies, and one added or deleted shifts no other. At a tie of cost the earlier ones
-    pair in the first, the later ones in the second."""
+    pair in the first, the later ones in the second.
+    The table of least costs (best) holds only what the two traces read, so it grows with the networks times the
+    least cost, not with their square: best[i][j] only within a band of diagonals that holds every path of least cost
+    (_band), a pair's cost only where it decides a cell (a pair of two networks alike is the costly one to tell)."""
     memo, parts = {}, {}
 
     def bound(n):
@@ -252,16 +319,13 @@ def _untitled_pairs(bn, an, xs, ys, minsim):
                 else:
                     memo[i, j] = _STEP if b.lang == 'LAD' else _cost(b, a, minsim)
         return memo[i, j]
+
+    def free(i, j):
+        """Does the pair cost nothing (cost(i, j) == 0), told without similarity()."""
+        b, a = bn[i], an[j]
+        return not (b.title or a.title or b.lang != a.lang) and b.source == a.source
     nb, na = len(xs), len(ys)
-    best = [[0] * (na + 1) for _ in range(nb + 1)]
-    for i in range(nb, -1, -1):
-        for j in range(na, -1, -1):
-            if i == nb or j == na:
-                best[i][j] = _STEP * (nb - i + na - j)
-                continue
-            c = cost(xs[i], ys[j])
-            best[i][j] = min([best[i + 1][j] + _STEP, best[i][j + 1] + _STEP]
-                             + ([best[i + 1][j + 1] + c] if c is not None else []))
+    best = _band(bn, an, xs, ys, cost, free)
     traces = []
     for late in (False, True):
         out, i, j = [], 0, 0
@@ -359,7 +423,7 @@ def _reading(pairs, minsim):
 
 def _by_title(bn, an):
     """([(i, j)] the pairs, [(is, js)] the stretches between them): aligned by title and language."""
-    sm = difflib.SequenceMatcher(None, [(n.title, n.lang) for n in bn], [(n.title, n.lang) for n in an], autojunk=False)
+    sm = SequenceMatcher(None, [(n.title, n.lang) for n in bn], [(n.title, n.lang) for n in an], autojunk=False)
     pairs, spans = [], []
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == 'equal':
@@ -813,7 +877,7 @@ def _around_networks_differ(bsrc, asrc, pairs):
                 rest += run + [x]
             run = []
         return Counter(rest + run), own
-    sm = difflib.SequenceMatcher(None, [x[:2] for x in sb], [x[:2] for x in sa], autojunk=False)
+    sm = SequenceMatcher(None, [x[:2] for x in sb], [x[:2] for x in sa], autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == 'equal':
             continue
@@ -1012,7 +1076,7 @@ def _change(d, srcs):
     lb, la = ([] if blk is None else content_lines(s, blk, syntax=True)
               for s, blk in zip(srcs[id(d)], (d.before, d.after)))
     return [(i1, lb[i1:i2], la[j1:j2])
-            for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, lb, la, autojunk=False).get_opcodes() if op != 'equal']
+            for op, i1, i2, j1, j2 in SequenceMatcher(None, lb, la, autojunk=False).get_opcodes() if op != 'equal']
 
 
 def link_library_types(diffs, srcs):

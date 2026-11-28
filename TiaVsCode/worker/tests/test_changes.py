@@ -670,6 +670,57 @@ class Manifests(Repo):
                 self.manifest('HEAD~%d' % (n + 1), 'HEAD~%d' % n)
         self.assertEqual(2, len(self.w.changes._rev_ids))
 
+    def asked(self, call):
+        """The git commands call starts, each [command, its arguments], with git's own options left out."""
+        run, seen = subprocess.run, []
+
+        def counted(args, *a, **k):
+            if args[0] == 'git':
+                seen.append(args[args.index('core.quotepath=off') + 1:] if 'core.quotepath=off' in args else args[1:])
+            return run(args, *a, **k)
+        with mock.patch('subprocess.run', counted):
+            call()
+        return seen
+
+    def test_a_manifest_of_the_working_tree_lists_and_hashes_it_once(self):
+        """For the worker's check, the report's blocks and the HMI part alike."""
+        _put(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
+        seen = self.asked(self.manifest)
+        self.assertEqual(1, sum(c[0] == 'hash-object' for c in seen), seen)                # each its own: 3
+        self.assertEqual(1, sum(c[0] == 'ls-files' and '--cached' in c for c in seen), seen)
+
+    def test_a_draw_of_the_working_tree_hashes_it_once(self):
+        """After drawing, before storing: a write before the draw or while it runs is told by that one."""
+        _put(self.repo, {A: CHANGED_A})
+        m = self.manifest()
+        seen = self.asked(lambda: self.diff(m, A))
+        self.assertEqual(1, sum(c[0] == 'hash-object' for c in seen), seen)                # before and after: 2
+
+    def test_two_commits_read_before_are_not_read_again(self):
+        commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
+        first = self.manifest('HEAD~1', 'HEAD')
+        with mock.patch.object(changes, 'git_snapshots', wraps=changes.git_snapshots) as read:
+            again = self.manifest('HEAD~1', 'HEAD')
+        self.assertEqual(0, read.call_count)
+        self.assertNotEqual(first['manifest'], again['manifest'])
+        self.assertEqual({**first, 'manifest': ''}, {**again, 'manifest': ''})
+        self.assertEqual(self.diff(first, FILLER)['html'], self.diff(again, FILLER)['html'])
+        with mock.patch.object(changes, 'git_snapshots', wraps=changes.git_snapshots) as read:
+            self.manifest('HEAD~1', 'HEAD', lang='de-DE')
+        self.assertEqual(1, read.call_count)                       # another language is another reading
+
+    def test_a_manifest_resolves_its_commits_once(self):
+        """The worker's top, its two commits and their labels; the report and the HMI part ask nothing of them."""
+        commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
+        seen = self.asked(lambda: self.manifest('HEAD~1', 'HEAD'))
+        self.assertEqual(5, sum(c[0] == 'rev-parse' for c in seen), seen)                 # each asking: 9
+
+    def test_another_reading_of_the_same_commits_lists_and_reads_nothing_of_them(self):
+        commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
+        self.diff(self.manifest('HEAD~1', 'HEAD'), A)
+        seen = self.asked(lambda: self.diff(self.manifest('HEAD~1', 'HEAD', lang='de-DE'), A))
+        self.assertEqual([], [c for c in seen if c[0] in ('ls-tree', 'grep', 'cat-file')], seen)
+
     def test_named_revisions_are_drawn_as_they_named_when_the_manifest_was_made(self):
         commit(self.repo, {MAIN: MAIN_XML})                    # SimaticML: its kind is read by the revision
         commit(self.repo, {MAIN: MAIN_XML.replace('<Text>Seal-in</Text>', '<Text>Hold</Text>')})

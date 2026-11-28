@@ -40,9 +40,9 @@ table every .xml but the HMI's, as a table is drawn with the others; an HMI obje
 is drawn with that the files changed choose (Manifest.drawn_together: a block's blocks of its name as paired, a
 table's tables compared); and cache.RENDERER. A cached fragment is answered from memory and the cache, with no git.
 The manifest reads each side by its commit, resolved when it is made, and hashes the working tree before it reads it;
-before drawing an object of WORKTREE and before storing it the worker hashes the working tree again: a file the object
-is drawn with that changed since the manifest, or a pair no longer read as it was, is STALE_MANIFEST, so no fragment is
-stored under a key of another state.
+after drawing an object of WORKTREE, before storing it, the worker hashes the working tree again: a file the object is
+drawn with that changed since the manifest (before the draw or while it ran), or a pair no longer read as it was, is
+STALE_MANIFEST, so no fragment is stored under a key of another state, nor answered.
 """
 import collections
 import copy
@@ -56,8 +56,8 @@ from TiaChangeReports import hmi, plctags, s7dcl
 from TiaChangeReports.compare import compare_snapshots
 from TiaChangeReports.otherfiles import other_files
 from TiaChangeReports.page import _folders, across_names, render
-from TiaChangeReports.source import (GIT_CONTEXT, LOADED, _in_layout, git_snapshots, not_compared, pair_blocks,
-                                     skipped, stem)
+from TiaChangeReports.source import (GIT_CONTEXT, LOADED, _in_layout, commit_tree, git_snapshots, not_compared,
+                                     pair_blocks, skipped, stem)
 
 from . import cache as cache_code
 from .objects import DRAWN_WITH, TIA
@@ -125,27 +125,23 @@ def drawn(path):
 
 
 def rev_ids(top, commit):
-    """{path: blob id} of the files of a commit that a drawing reads."""
-    out = {}
-    for rec in _names(git(top, 'ls-tree', '-r', '-z', commit)):
-        meta, path = rec.split('\t', 1)
-        _, kind, oid = meta.split(' ')
-        if kind == 'blob' and drawn(path):
-            out[path] = oid
-    return out
+    """{path: blob id} of the files of a commit that a drawing reads, from the report's listing of it, which it keeps
+    for the snapshots of that commit (source.commit_tree)."""
+    return {path: oid for path, oid in commit_tree(top, commit).items() if drawn(path)}
 
 
 def worktree(top):
-    """({path: blob id}, laid out) of the working tree: the ids of the files a drawing reads, as git would store them
-    (its filters applied), and whether its files are a project repo's (source._in_layout); its files as the report
-    lists them: tracked and untracked, not the ignored ones, a file gone left out."""
+    """({path: blob id}, laid_out, files) of the working tree: the ids of the files a drawing reads, as git would
+    store them (its filters applied), whether its files are a project repo's (source._in_layout), and its files as the
+    report lists them (source._working_files): tracked and untracked, not the ignored ones, a file gone left out. A
+    manifest gives files and ids to the report and the HMI part, which then neither list nor hash it again."""
     listed = _names(git(top, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'))
-    files = [p for p in dict.fromkeys(listed) if os.path.isfile(os.path.join(top, p))]
-    paths = [p for p in files if drawn(p)]
+    files = [p for p in listed if os.path.isfile(os.path.join(top, p))]
+    paths = [p for p in dict.fromkeys(files) if drawn(p)]
     ids = b''
     if paths:
         ids = git(top, 'hash-object', '--stdin-paths', input=''.join(p + '\n' for p in paths).encode('utf-8'))
-    return dict(zip(paths, ids.decode().split())), _in_layout(files)
+    return dict(zip(paths, ids.decode().split())), _in_layout(files), files
 
 
 def drawn_with_hash(ids, drawn_with):
@@ -158,7 +154,9 @@ class Manifest:
     commits (None: the working tree), the blob ids of their files (ids_b, ids_a), whether the pair is read as a project
     repo (laid_out, as git_snapshots decided it for both; before_laid_out the before side's own), the blocks as paired,
     the tag tables the sides list (tables), the HMI part's comparison (hmi_changes, None without), the files not
-    compared, and the objects: {id: (what the answer holds, what drawing it takes)}."""
+    compared, and the objects: {id: (what the answer holds, what drawing it takes)}; once made, what it was read from
+    (reading: the top, the two commits, the language and the labels) and its answer but its id (answer). A manifest
+    of two commits read before is a copy of the one kept, with an id of its own: nothing of it changes."""
 
     def __init__(self, top, rev2, lang, before, after, commits, ids_b, ids_a, blocks, tables, hmi_changes,
                  files_not_compared):
@@ -220,8 +218,6 @@ class Changes:
         self._rev_ids = collections.OrderedDict()   # (top, commit) -> rev_ids, of the newest 2 * KEPT commits used
 
     def _ids(self, top, commit):
-        if commit is None:
-            return worktree(top)[0]
         k = (top, commit)
         if k not in self._rev_ids:
             self._rev_ids[k] = rev_ids(top, commit)     # a commit never changes
@@ -235,15 +231,27 @@ class Changes:
             raise ValueError('rev1 is a commit or STAGED: the working tree is only ever the after side (rev2)')
         top = toplevel(repo)
         c1, c2 = commit_of(top, rev1), None if rev2 == WORKTREE else commit_of(top, rev2)
-        ids_b, ids_a = self._ids(top, c1), self._ids(top, c2)  # before reading: a write after it is STALE_MANIFEST
+        ids_b, work = self._ids(top, c1), None           # before reading: a write after it is STALE_MANIFEST
+        if c2 is None:
+            ids_a, _, files = worktree(top)
+            work = (files, ids_a)
+        else:
+            ids_a = self._ids(top, c2)
         s7dcl.LANG = lang
-        before, after = git_snapshots(top, c1, c2)       # by commit: a name may name another one when a block is drawn
-        pair = hmi.sides_of(top, c1, c2) if hmi.has_files(before.found(), after.found()) else None
-        for rev, c, snap, side in ((rev1, c1, before, pair and pair[0]), (rev2, c2, after, pair and pair[1])):
-            if c is not None:                            # the working tree keeps its own
-                snap.label = '%s (staged)' % os.path.basename(top) if rev == STAGED else label(top, rev, c)
-                if side:
-                    side.label = snap.label
+        labels = [None if c is None else '%s (staged)' % os.path.basename(top) if rev == STAGED else label(top, rev, c)
+                  for rev, c in ((rev1, c1), (rev2, c2))]       # the working tree keeps its own
+        reading = (top, c1, c2, lang, tuple(labels))
+        if c2 is not None:                               # two commits read before: that answer, as a manifest of its own
+            kept = next((k for k in reversed(self._manifests.values()) if k.reading == reading), None)
+            if kept is not None:
+                m = copy.copy(kept)
+                m.id = uuid.uuid4().hex
+                self._keep(m)
+                return {'manifest': m.id, **m.answer}
+        # by commit: a name may name another one when a block is drawn
+        before, after = git_snapshots(top, c1, c2, work, labels)
+        pair = (hmi.sides_of(top, c1, c2, work=work, labels=labels) if hmi.has_files(before.found(), after.found())
+                else None)
         blocks = pair_blocks(before, after)
         tables = plctags.compare(before, after)
         hmi_changes = hmi.compare([pair])[0] if pair else None
@@ -268,12 +276,17 @@ class Changes:
                 continue
             self._add(m, 'hmi', o['name'], o['state'], hmi.Item(o, '', False).folders,
                       [pb] if pb else None, [pa] if pa else None, o, hmiKind=o['kind'])
+        m.reading, m.answer = reading, {
+            'before': before.label, 'after': after.label, 'objects': [shown for shown, _ in m.objects.values()],
+            'otherFiles': [p for p in others if p not in named],
+            'notCompared': [{'path': path, 'reason': why} for path, why in m.not_compared]}
+        self._keep(m)
+        return {'manifest': m.id, **m.answer}
+
+    def _keep(self, m):
         self._manifests[m.id] = m
         while len(self._manifests) > KEPT:
             self._manifests.popitem(last=False)
-        return {'manifest': m.id, 'before': before.label, 'after': after.label,
-                'objects': [shown for shown, _ in m.objects.values()], 'otherFiles': [p for p in others if p not in named],
-                'notCompared': [{'path': path, 'reason': why} for path, why in m.not_compared]}
 
     def _add(self, m, kind, name, state, folder, files_b, files_a, source, **more):
         oid = '%s:%s>%s' % (kind, files_b[0] if files_b else '', files_a[0] if files_a else '')
@@ -297,10 +310,9 @@ class Changes:
         html = self.cache.get(k)
         if html is not None:
             return {'html': html, 'cached': True}
-        _same_working_tree(m, kind)
         s7dcl.LANG = m.lang
         html = getattr(self, '_draw_' + kind)(m, source)
-        _same_working_tree(m, kind)                      # a write while it was drawn
+        _same_working_tree(m, kind)                      # a write since the manifest, while it was drawn too
         self.cache.put_drawn(k, html)                    # the HMI part reads its scripts as it draws
         return {'html': html, 'cached': False}
 
@@ -360,7 +372,7 @@ def _same_working_tree(m, kind):
     is no longer read as it was (a project repo or a folder of exports)."""
     if m.rev2 != WORKTREE:
         return
-    ids, laid_out = worktree(m.top)
+    ids, laid_out, _ = worktree(m.top)
     if (drawn_with_hash(ids, lambda p: m.drawn_with(kind, p)) != m.drawn_with_hashes(kind)[1]
             or (m.before_laid_out and laid_out) != m.laid_out):
         raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest again' % m.id)

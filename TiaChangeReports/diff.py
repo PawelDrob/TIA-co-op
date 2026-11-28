@@ -18,6 +18,7 @@ import re
 from collections import Counter
 
 from .s7dcl import _norm, norm_expression, pin_key, wire_of
+from .seqmatch import rising
 
 RAIL, SINK = 'powerrail', '#sink'
 PAIRS = 12          # NetDiff._reconnected tries any two of at most this many items, or exchanges, at once
@@ -348,13 +349,11 @@ def out_of_order(places):
     longest common order, i.e. not in every longest run in the same order on both sides? Moved past others, both of two
     swapped, not those whose numbers only shift."""
     n = len(places)
-    up, down = [1] * n, [1] * n                               # longest run ending at k, ... starting at k
-    for k in range(n):
-        up[k] += max((up[i] for i in range(k) if places[i] < places[k]), default=0)
-    for k in range(n - 1, -1, -1):
-        down[k] += max((down[i] for i in range(k + 1, n) if places[i] > places[k]), default=0)
+    rank = {p: r for r, p in enumerate(sorted(set(places)), 1)}
+    up = rising([rank[p] for p in places])                                   # longest run ending at k
+    down = rising([len(rank) + 1 - rank[p] for p in reversed(places)])[::-1]   # ... starting at k
     longest = max(up, default=0)
-    on = [k for k in range(n) if up[k] + down[k] - 1 == longest]       # in some longest run
+    on = {k for k in range(n) if up[k] + down[k] - 1 == longest}       # in some longest run
     at = Counter(up[k] for k in on)
     return [not (k in on and at[up[k]] == 1) for k in range(n)]
 

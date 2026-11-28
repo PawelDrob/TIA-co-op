@@ -28,6 +28,7 @@ from typing import Optional
 from .names import decl_name, decl_type
 from .render_lad import default_value
 from .s7dcl import Interface, Member, SET_IN_IDB, f_block, type_name
+from .seqmatch import rising
 
 SECTIONS = [('INPUT', 'Input'), ('OUTPUT', 'Output'), ('IN_OUT', 'InOut'), ('STAT', 'Static'), ('TEMP', 'Temp'),
             ('CONSTANT', 'Constant'), ('RETURN', 'Return'), ('UDT', 'Members')]
@@ -465,7 +466,11 @@ def _levels(fb, fa, db, da, to_a):
 
 
 def _common(x, y):
-    """The items of a longest common subsequence of x and y."""
+    """The items of a longest common subsequence of x and y: of those, the one a table of all x against all y gives
+    when read from the start, an item of x passed over where that loses nothing. Two orders of the same items, each
+    once (the members of _gaps and _moves), take the same one by _common_order, in n log n steps."""
+    if len(set(x)) == len(x) == len(y) and set(x) == set(y):
+        return _common_order(x, y)
     n, m = len(x), len(y)
     ln = [[0] * (m + 1) for _ in range(n + 1)]
     for i in range(n - 1, -1, -1):
@@ -480,6 +485,46 @@ def _common(x, y):
             i += 1
         else:
             j += 1
+    return out
+
+
+def _common_order(x, y):
+    """_common of two orders of the same items, each once. With p[i] the place of x[i] in y, the table's longest
+    common subsequences are the longest rising runs of p; read from the start, it takes x[i] when its place is not
+    passed (p[i] >= j, j one past the last place taken) and passing it would lose: the longest run starting at it
+    (run[i]) is longer than any of an item after it at a place from j on (a tree of the best per place, the items
+    passed taken out)."""
+    at = {q: k for k, q in enumerate(y)}
+    p = [at[q] for q in x]
+    n = len(p)
+    run = rising([n - v for v in reversed(p)])[::-1]          # rising in p from i on = falling in reverse
+    size = 1
+    while size < n:
+        size *= 2
+    tree = [0] * (2 * size)
+    for k, v in enumerate(p):
+        tree[size + v] = run[k]
+    for k in range(size - 1, 0, -1):
+        tree[k] = max(tree[2 * k], tree[2 * k + 1])
+    out, j = set(), 0
+    for i, v in enumerate(p):
+        k = size + v                                            # item i is passed: out of the tree
+        tree[k] = 0
+        while k > 1:
+            k //= 2
+            tree[k] = max(tree[2 * k], tree[2 * k + 1])
+        if v < j:
+            continue
+        lo, hi, after = j + size, 2 * size - 1, 0               # the best from place j on
+        while lo <= hi:
+            if lo % 2:
+                after, lo = max(after, tree[lo]), lo + 1
+            if not hi % 2:
+                after, hi = max(after, tree[hi]), hi - 1
+            lo, hi = lo // 2, hi // 2
+        if run[i] > after:
+            out.add(x[i])
+            j = v + 1
     return out
 
 

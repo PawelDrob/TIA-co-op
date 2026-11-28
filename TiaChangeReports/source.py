@@ -23,7 +23,7 @@ changed_paths(before, after): the files of any kind that differ between two snap
 
 git_snapshots(repo, rev1, rev2) -> two GitSnapshots restricted to the blocks with a file in
 git diff --name-only rev1 rev2, so that unchanged blocks are not read; rev2 None = the working tree, every file load() reads
-hashed (git's size and time are no proof).
+hashed (git's size and time are no proof), or the listing and ids of a caller that read it already taken (work).
 
 pair_blocks(before, after) -> [(path_before | None, path_after | None)]: same relative path first, then the same
 file name where it is unique on both sides (a block moved between folders, or a project block vs. its library type);
@@ -33,7 +33,7 @@ similar content.
 
 Not built yet, the seam for it: a patch on its own = PatchedSnapshot(base snapshot, unified diff).
 """
-import difflib
+import collections
 import filecmp
 import os
 import re
@@ -45,6 +45,7 @@ import yaml
 
 from .names import decl_name, decl_type
 from .s7dcl import parse_block, parse_res, texts_for_keys
+from .seqmatch import SequenceMatcher
 from .simaticml import BLOCK_RE, ELEMENT_RE, element_kind, export_kind, same_export
 
 # Where a project repo holds exports, from its root, and what marks a repo as laid out so (test_export_roots holds the
@@ -313,17 +314,22 @@ GIT_CONTEXT = ('GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CONFIG', 'GIT_CONFIG_PAR
 
 
 def _git(cwd, *args, input=None):
+    r = _run_git(cwd, *args, input=input)
+    if r.returncode:
+        raise ValueError('git %s in %s: %s' % (args[0], cwd, r.stderr.decode('utf-8', 'replace').strip()))
+    return r.stdout
+
+
+def _run_git(cwd, *args, input=None):
+    """git args in cwd, its exit code what it is (subprocess.CompletedProcess)."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_CONTEXT}
     # stdin is never inherited: a thread blocked reading it (the archive compare runner's) would hold this start; no
     # console either, for the window that runs without one
     try:
-        r = subprocess.run(['git', '-C', cwd, '-c', 'core.quotepath=off'] + list(args), input=input or b'',
-                           capture_output=True, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return subprocess.run(['git', '-C', cwd, '-c', 'core.quotepath=off'] + list(args), input=input or b'',
+                              capture_output=True, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except OSError as ex:
         raise ValueError('git: %s' % ex)
-    if r.returncode:
-        raise ValueError('git %s in %s: %s' % (args[0], cwd, r.stderr.decode('utf-8', 'replace').strip()))
-    return r.stdout
 
 
 def _names(out):
@@ -332,6 +338,78 @@ def _names(out):
 
 
 LOADED = ('.s7dcl', '.s7res', '.libinfo', '.xml')       # the files load() reads of a block
+
+# What never changes is read once in a process that reads the same commits again and again (the VS Code worker): the
+# tree of a commit named by its full id, of the newest KEPT; the bytes of a blob by its id, the newest up to
+# KEPT_BYTES; what the greps of paths() find in a blob, by its id, of the newest KEPT_GREPS. A name such as HEAD is
+# asked each time. A revision whose .xml files are all but GREP_BY_NAME of them grepped before greps those by name.
+KEPT, KEPT_BYTES, KEPT_GREPS, GREP_BY_NAME = 128, 64 << 20, 1 << 16, 64
+_FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
+
+
+class _Kept:
+    """Values by key, the newest up to most, each of size(key, value); the newest is kept whatever its size. The twin
+    of hmipreview.kept.Kept, as this module does not import that package."""
+
+    def __init__(self, most, size=lambda k, v: 1):
+        self.most, self.size = most, size
+        self._items = collections.OrderedDict()
+        self.held = 0
+
+    def get(self, k):
+        """The value of k, None when none is kept."""
+        v = self._items.get(k)
+        if v is not None:
+            self._items.move_to_end(k)
+        return v
+
+    def put(self, k, v):
+        if k in self._items:
+            self.held -= self.size(k, self._items.pop(k))
+        self._items[k] = v
+        self.held += self.size(k, v)
+        while self.held > self.most and len(self._items) > 1:
+            self.held -= self.size(*self._items.popitem(last=False))
+        return v
+
+
+_of_commits = _Kept(KEPT)                                   # (folder, git's arguments) -> its output
+_blob_bytes = _Kept(KEPT_BYTES, lambda oid, data: len(data))  # blob id -> bytes
+_blob_greps = _Kept(KEPT_GREPS)                             # (grep's arguments, blob id) -> what it prints of it
+
+
+def _of_commit(root, rev, *args):
+    """git args in root, which read nothing but commit rev: kept when rev is a full id."""
+    if not _FULL_ID.fullmatch(rev):
+        return _git(root, *args)
+    out = _of_commits.get((root, args))
+    return out if out is not None else _of_commits.put((root, args), _git(root, *args))
+
+
+def commit_tree(root, rev):
+    """{path: blob id} of the files of revision rev, the paths from root."""
+    out = {}
+    for rec in _names(_of_commit(root, rev, 'ls-tree', '-r', '-z', rev)):
+        meta, path = rec.split('\t', 1)                         # <mode> <type> <id>\t<path>
+        _, kind, oid = meta.split(' ')
+        if kind == 'blob':
+            out[path] = oid
+    return out
+
+
+def _blob_contents(root, oids):
+    """{blob id: bytes} of those of oids root's repo holds: those read before from memory, the others in one git
+    cat-file --batch."""
+    out = {o: b for o in oids for b in (_blob_bytes.get(o),) if b is not None}
+    missing = [o for o in oids if o not in out]
+    if missing:
+        data, at = _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in missing).encode()), 0
+        for o in missing:                                       # <id> blob <size>\n<bytes>\n, or <id> missing\n
+            eol = data.index(b'\n', at)
+            head, at = data[at:eol].split(b' '), eol + 1
+            if len(head) == 3:
+                out[o], at = _blob_bytes.put(o, data[at:at + int(head[2])]), at + int(head[2]) + 1
+    return out
 
 
 class _Blobs:
@@ -346,12 +424,7 @@ class _Blobs:
 
     def tree(self):
         if self._tree is None:
-            self._tree = {}
-            for rec in _names(_git(self.root, 'ls-tree', '-r', '-z', self.rev)):
-                meta, path = rec.split('\t', 1)                 # <mode> <type> <id>\t<path>
-                _, kind, oid = meta.split(' ')
-                if kind == 'blob':
-                    self._tree[path] = oid
+            self._tree = commit_tree(self.root, self.rev)
         return self._tree
 
     def get(self, rel, more):
@@ -362,14 +435,7 @@ class _Blobs:
             return None
         if rel not in self._data:
             want = [p for p in dict.fromkeys([rel] + more()) if p in tree and p not in self._data]
-            oids = list(dict.fromkeys(tree[p] for p in want))
-            out = _git(self.root, 'cat-file', '--batch', input=''.join(o + '\n' for o in oids).encode())
-            blobs, at = {}, 0
-            for o in oids:                                      # <id> blob <size>\n<bytes>\n, or <id> missing\n
-                eol = out.index(b'\n', at)
-                head, at = out[at:eol].split(b' '), eol + 1
-                if len(head) == 3:
-                    blobs[o], at = out[at:at + int(head[2])], at + int(head[2]) + 1
+            blobs = _blob_contents(self.root, list(dict.fromkeys(tree[p] for p in want)))
             self._data.update((p, blobs.get(tree[p])) for p in want)
         return self._data[rel]
 
@@ -383,9 +449,10 @@ def _working_files(root):
 class GitSnapshot:
     """A revision of a git repo, or its working tree (rev None: tracked and untracked files, not the ignored ones).
     repo may be a folder inside the repo: paths are relative to it. only: the stems (path without extension) to
-    keep, e.g. the blocks changed between two revisions."""
+    keep, e.g. the blocks changed between two revisions. label, with _repo_info: what the page calls a commit rev that
+    a caller resolved, so that git is asked nothing of it here."""
 
-    def __init__(self, repo, rev=None, only=None, _repo_info=None):
+    def __init__(self, repo, rev=None, only=None, _repo_info=None, label=None):
         self.root = os.path.abspath(repo)
         self.rev = rev
         self.only = only
@@ -401,6 +468,11 @@ class GitSnapshot:
             self._top, self.prefix = _repo_info or tuple(
                 _git(self.root, 'rev-parse', '--show-toplevel', '--show-prefix').decode('utf-8').splitlines())
             self.label = '%s (working tree)' % name_of(self.root)
+            return
+        if _repo_info is not None and label is not None:
+            self._top, self.prefix = _repo_info
+            self.label = label
+            self._blobs = _Blobs(self.root, rev)
             return
         if _repo_info is not None:
             self._top, self.prefix = _repo_info
@@ -463,22 +535,44 @@ class GitSnapshot:
             return ps
         first, holds = {}, set()
         if any(p.endswith('.xml') for p in ps):                 # the first SW. element of each SimaticML export
-            for rec in self._grep('-o', '-m', '1', ELEMENT_RE).decode('utf-8').split('\n'):
-                if '\0' in rec:
-                    p, el = rec.split('\0', 1)
-                    first.setdefault(p.split(':', 1)[1], el)
+            first = {p: found[0] for p, found in self._grep('-o', '-m', '1', ELEMENT_RE).items()}
             if any(element_kind(first.get(p), False) != 'block' for p in ps if p in first):   # does it hold one?
-                holds = {p.split(':', 1)[1] for p in _names(self._grep('-l', BLOCK_RE))}
+                holds = set(self._grep('-l', BLOCK_RE))
         ps, self.skipped, self._tables = _exports(
             ps, lambda p: _table_or(first.get(p), lambda: element_kind(first.get(p), p in holds)), self._reads)
         return ps
 
     def _grep(self, *args):
-        """git grep -z -E args in the .xml files of the revision."""
-        try:
-            return _git(self.root, 'grep', '-z', '-E', *args, self.rev, '--', '*.xml')
-        except ValueError:                                      # git grep exits 1 when nothing matches
-            return b''
+        """{path: [what git grep -z -E args prints of it, in order]} of the .xml files of the revision it matches
+        (with -l: ['']); what it found in a file of a commit named by its full id is kept by the file's blob id
+        (_blob_greps): a name may name another commit between the listing and the grep."""
+        xmls = {p: oid for p, oid in self._blobs.tree().items() if p.endswith('.xml')}
+        out, new, keep = {}, [], bool(_FULL_ID.fullmatch(self.rev))
+        for p, oid in xmls.items():
+            got = _blob_greps.get((args, oid)) if keep else None
+            if got is None:
+                new.append(p)
+            elif got:
+                out[p] = got
+        if new:
+            by_name = keep and len(new) <= GREP_BY_NAME
+            r = _run_git(self.root, 'grep', '-z', '-E', *args, self.rev, '--',
+                         *([':(literal)' + p for p in new] if by_name else ['*.xml']))
+            found = {}
+            if '-l' in args:
+                for name in _names(r.stdout):
+                    found[name.split(':', 1)[1]] = ['']
+            else:
+                for rec in r.stdout.decode('utf-8').split('\n'):
+                    if '\0' in rec:
+                        p, match = rec.split('\0', 1)
+                        found.setdefault(p.split(':', 1)[1], []).append(match)
+            for p in new if by_name else xmls:
+                if keep and r.returncode in (0, 1):             # 1: nothing matches; else git failed: kept nothing
+                    _blob_greps.put((args, xmls[p]), tuple(found.get(p, ())))
+                if p in found:
+                    out[p] = found[p]
+        return out
 
     def read(self, rel):
         if self.rev is None:
@@ -571,17 +665,19 @@ def skipped(snaps):
     return list(dict.fromkeys(x for s in snaps for x in getattr(s, 'skipped', ())))
 
 
-def _changed_in_working_tree(snap, work_files):
+def _changed_in_working_tree(snap, work_files, known=None):
     """The files load() reads whose bytes in the working tree are not those of the revision snap; work_files are the
-    working tree's files. By the blob id of every file: git's own word that a file is unchanged rests on its size and
-    time, which an edit with the time restored passes. git hash-object applies git's filters, so a checkout's line ends
-    differ from nothing; a blob that itself holds CRLF under core.autocrlf does differ here, which costs a read and
-    shows nothing.
+    working tree's files, known the blob ids a caller hashed of them ({path: id}), if it did. By the blob id of every
+    file: git's own word that a file is unchanged rests on its size and time, which an edit with the time restored
+    passes. git hash-object applies git's filters, so a checkout's line ends differ from nothing; a blob that itself
+    holds CRLF under core.autocrlf does differ here, which costs a read and shows nothing.
     A file it cannot read has no id and may differ: then all of them, and the comparison names that one."""
     tree = {p: oid for p, oid in snap._blobs.tree().items() if p.endswith(LOADED)}
     files = [p for p in work_files if p.endswith(LOADED)]
     if not files:
         ids = []
+    elif known is not None and all(p in known for p in files):
+        ids = [known[p] for p in files]
     else:
         try:
             # takes its paths from the repo's root, wherever run
@@ -592,15 +688,22 @@ def _changed_in_working_tree(snap, work_files):
     return (set(tree) | set(files)) - {p for p, oid in zip(files, ids) if tree.get(p) == oid}
 
 
-def git_snapshots(repo, rev1, rev2=None):
+def git_snapshots(repo, rev1, rev2=None, work=None, labels=None):
     """Two revisions of a repo (rev2 None: its working tree), each restricted to the blocks with a changed file, read
-    alike: a file one side leaves out and the other reads would be a block deleted or new that nobody touched."""
-    before = GitSnapshot(repo, rev1)
-    after = GitSnapshot(repo, rev2, _repo_info=(before._top, before.prefix))
+    alike: a file one side leaves out and the other reads would be a block deleted or new that nobody touched.
+    work: (files, ids) of a caller that read the working tree already, repo being the top of its repo: its files as
+    _working_files lists them and the blob ids it hashed of them, so that it is listed and hashed once. labels:
+    (before, after) of a caller that resolved rev1 and rev2 to commits, repo being the top of its repo: what the page
+    calls them (after's None for the working tree), so that git is asked nothing more of them."""
+    before = GitSnapshot(repo, rev1, _repo_info=(os.path.abspath(repo), '') if labels else None,
+                         label=labels and labels[0])
+    after = GitSnapshot(repo, rev2, _repo_info=(before._top, before.prefix), label=labels and labels[1])
+    if rev2 is None and work is not None:
+        after._work = list(work[0])
     before._laid_out = after._laid_out = before.laid_out() and after.laid_out()
     diff = ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--relative', '-z', rev1]
     if rev2 is None:
-        changed = _changed_in_working_tree(before, after._work_files())
+        changed = _changed_in_working_tree(before, after._work_files(), work and work[1])
         others = _names(_git(before.root, *diff)) + _names(_git(before.root, 'ls-files', '-z', '--others',
                                                                 '--exclude-standard'))
         changed |= {p for p in others if not p.endswith(LOADED)}    # by git's word: what no block reads
@@ -776,7 +879,7 @@ def _left(snap, path):
 
 def _name_similarity(pb, pa):
     nb, na = (stem(p).rsplit('/', 1)[-1].lower() for p in (pb, pa))
-    return difflib.SequenceMatcher(None, nb, na, autojunk=False).ratio()
+    return SequenceMatcher(None, nb, na, autojunk=False).ratio()
 
 
 def block_similarity(lb, la, atleast=0.0):
@@ -784,7 +887,7 @@ def block_similarity(lb, la, atleast=0.0):
     atleast (not computed to the end) or one has none."""
     if not lb or not la:
         return 0.0
-    sm = difflib.SequenceMatcher(None, lb, la, autojunk=False)
+    sm = SequenceMatcher(None, lb, la, autojunk=False)
     if sm.real_quick_ratio() < atleast or sm.quick_ratio() < atleast:
         return 0.0
     return sm.ratio()

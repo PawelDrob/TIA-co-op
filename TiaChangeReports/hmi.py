@@ -33,14 +33,16 @@ GRAPHICS = ['Languages & resources', 'Project graphics']     # TIA's folders of 
 ROOTS = tuple(root + '/' for root in sides.ROOTS)            # where the HMI part reads, from the repo's root
 
 
-def sides_of(before, after=None, rev2=None, folders=False):
+def sides_of(before, after=None, rev2=None, folders=False, work=None, labels=None):
     """The two sides of the HMI part, or None when neither has an hmi/ folder: two folders (folders=True), else a
-    repo and two revisions (rev2 None: the working tree)."""
+    repo and two revisions (rev2 None: the working tree; work: what a caller read of it, sides.WorktreeSide's;
+    labels: (before, after) of a caller that resolved the revisions to commits, sides.GitSide's)."""
     if folders:
         if not any(os.path.isdir(os.path.join(p, 'hmi')) for p in (before, after)):
             return None
         return sides.FolderSide(before), sides.FolderSide(after)
-    b, a = sides.side(before, after), sides.side(before, rev2)
+    b, a = (sides.side(before, rev, w, label) for rev, w, label in ((after, None, labels and labels[0]),
+                                                                       (rev2, work, labels and labels[1])))
     return (b, a) if b.files() or a.files() else None
 
 

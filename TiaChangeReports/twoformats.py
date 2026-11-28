@@ -14,7 +14,6 @@ Two checks:
 Each difference gets its causes (CAUSES), each named from what differs. What no rule names is 'unknown: ...', or a
 field by its path ('SimaticML field: ...'), whose kind is unknown."""
 import argparse
-import difflib
 import json
 import os
 import re
@@ -33,6 +32,7 @@ from TiaChangeReports.iface import FIELDS, _value, block_rows, props_rows       
 from TiaChangeReports.scl_colours import of_network                                  # noqa: E402
 from TiaChangeReports.render_lad import Layout                                       # noqa: E402
 from TiaChangeReports.s7dcl import scl_lines                                         # noqa: E402
+from TiaChangeReports.seqmatch import SequenceMatcher                               # noqa: E402
 from TiaChangeReports.source import GitSnapshot, _git, git_snapshots, stem           # noqa: E402
 
 ROOTS = ('plc/blocks/', 'plc/types/', 'library/types/')     # the folders both formats hold, from a side's root
@@ -251,7 +251,7 @@ def _lines(p, d=None):
     network. The tokens: the words of an SCL line with the kind of each (scl_colours.lines), with the block's interface
     when d is given; None for a line of another language."""
     (bl, kb), (al, ka) = (_side_lines(x, blk) for x, blk in ((p.before, d and d.before), (p.after, d and d.after)))
-    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, bl, al, autojunk=False).get_opcodes():
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, bl, al, autojunk=False).get_opcodes():
         if op == 'equal':
             continue
         yield from (('-', bl[i], kb[i]) for i in range(i1, i2))
@@ -274,7 +274,7 @@ def scl_colours_differ(d):
         if nb.lang != 'SCL' or na.lang != 'SCL':
             continue
         (bl, kb), (al, ka) = _side_lines(nb, d.before), _side_lines(na, d.after)
-        same = difflib.SequenceMatcher(None, bl, al, autojunk=False).get_matching_blocks()
+        same = SequenceMatcher(None, bl, al, autojunk=False).get_matching_blocks()
         if any(kb[i + k] != ka[j + k] for i, j, n in same for k in range(n)):
             out.append((nb.index, na.index, na.title))
     return out
@@ -386,7 +386,7 @@ def sd_moved(tb, ta):
     """The pragmas (S7_...) of the lines that differ between two .s7dcl texts, else 'lines'."""
     lb, la = (t.splitlines() if t else [] for t in (tb, ta))
     out = set()
-    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, lb, la, autojunk=False).get_opcodes():
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, lb, la, autojunk=False).get_opcodes():
         if op == 'equal':
             continue
         for line in lb[i1:i2] + la[j1:j2]:

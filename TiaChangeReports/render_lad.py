@@ -1064,13 +1064,23 @@ class Layout:
             for c in sorted(set(cands)):
                 if c < ymin:
                     continue
-                if all(not _hit(bd, i, k, c, verts, own_box, strict) for bd in bands):
+                boxes = self._row_boxes(i, c)             # once per row tried, not per band it is tried against
+                spans = [(n, vx, min(y0, c), max(y0, c)) for n, vx, y0 in verts] if strict else []
+                top = min([t for _, _, t, _, _ in boxes] + [t for _, _, t, _ in spans])
+                low = max([b for _, _, _, b, _ in boxes] + [b for _, _, _, b in spans])
+                left = min([x1 for x1, _, _, _, _ in boxes] + [vx for _, vx, _, _ in spans]) - 2
+                right = max([x2 for _, x2, _, _, _ in boxes] + [vx for _, vx, _, _ in spans]) + 2
+                # a band wholly above, below or beside them all hits nothing (_hit asks an overlap of both)
+                if all(bd[3] <= top or bd[2] >= low or bd[1] < left or bd[0] > right
+                       or not _hit(bd, i, own_box, boxes, spans) for bd in bands):
                     return c
             return None
 
-        def _hit(bd, i, k, c, verts, own_box, strict):
+        def _hit(bd, i, own_box, boxes, spans):
+            """Does band bd hit rung i drawn where its rectangles are boxes, its vertical connectors spans (strict:
+            (node, x, top, bottom); else none)."""
             bx1, bx2, bt, bb, tag = bd
-            for (x1, x2, t, b, kind) in self._row_boxes(i, c):
+            for (x1, x2, t, b, kind) in boxes:
                 if kind == 'line':
                     if tag is not None and tag[0] == 'v' and tag[1] in (i['s'], i['e']):
                         continue
@@ -1090,14 +1100,12 @@ class Layout:
 
                     if bx1 < x2 and x1 < bx2 and t < bb and bt < b:
                         return True
-            if strict:                                    # its vertical connectors: no false junction, no text hit
-                for n, vx, y0 in verts:
-                    t, b = min(y0, c), max(y0, c)
-                    if tag is not None and ((tag[0] == 'v' and tag[1] == n) or (tag[0] == 'line' and n in tag[2])):
-                        continue
-                    inside = (bx1 < vx < bx2) if (tag is not None and tag[0] == 'el') else (bx1 <= vx <= bx2)
-                    if inside and t < bb - 1 and bt + 1 < b:
-                        return True
+            for n, vx, t, b in spans:                     # its vertical connectors: no false junction, no text hit
+                if tag is not None and ((tag[0] == 'v' and tag[1] == n) or (tag[0] == 'line' and n in tag[2])):
+                    continue
+                inside = (bx1 < vx < bx2) if (tag is not None and tag[0] == 'el') else (bx1 <= vx <= bx2)
+                if inside and t < bb - 1 and bt + 1 < b:
+                    return True
             return False
 
         todo = list(range(len(info)))

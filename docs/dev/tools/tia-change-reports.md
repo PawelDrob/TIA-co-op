@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T18:06:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T04:32:46-05:00 }
 ---
 
 # TiaChangeReports internals
@@ -21,7 +21,7 @@ Two states of a project go in, and one self-contained HTML page of what changed 
 | `plc\tags\*.xml` | `plctags.py` | PLC tag tables |
 | `hmi\`, `project\graphics\` | `hmi.py`, through `hmipreview` | Screens, templates, pop-ups, slide-ins, global elements, tag tables, lists, cycles, connections, scripts, graphics |
 
-Both block formats read into one model, so an OB compares and draws like any other block. Sides come as two files, two folders or two git revisions (`source.py`: a revision through one `git ls-tree` and `git cat-file --batch`).
+Both block formats read into one model, so an OB compares and draws like any other block. Sides come as two files, two folders or two git revisions (`source.py`: a revision through one `git ls-tree` and `git cat-file --batch`; what git says of a commit named by its full id, and a blob by its id, is kept for the next snapshot of it in the same process, as the VS Code worker reads the same commits again and again, `source.KEPT`).
 
 **What counts in a project repo** is in [the Archive Compare README](../../../TiaArchiveCompare/README.md#what-it-does-not), Export folders; `source.py` holds it (`EXPORT_ROOTS`). `library\changes\` goes unnamed, as it holds a review's working copies.
 
@@ -58,6 +58,8 @@ Not coloured: STL, a LAD or FBD network shown as text, the interface, and the ti
 
 **Self-check** (`verify.py`). `Layout.wiring()` returns the drawn lines. `verify` rebuilds the nets from them and requires a one-to-one match with the parsed network, and reports crossings without a junction, loose lines, overlaps and lines through elements. TIA's end mark at a rung's end (`Layout.ends()`) is drawing, not a line: `verify` reports one that stands where no wire ends, touches any line but the end of the one it closes, or stands in an element of another rung. It shows the drawing holds the logic of the code, however close it looks to TIA.
 
+**Large inputs.** Each comparison takes steps that grow with what it compares, not with its square, and gives the answer of the whole table or visit it replaced; `tests\test_large_inputs.py` holds each to that answer and counts its steps. Untitled networks align on a band of the table of least costs (`compare._band`): the diagonals a path of least cost can take, a pair's similarity asked only where it decides a cell, so a block of 1000 networks of one template costs what its changes cost. A list with many equal items, the lines and words of a long SCL network above all, is aligned by `seqmatch.SequenceMatcher`, which gives difflib's answers and finds a longest matching run through a suffix automaton where difflib would visit every equal item. The longest rising runs of `diff.out_of_order` and of the members' common order (`iface._common_order`) take a tree of the best per rank (`seqmatch.rising`). The drawing builds a rung's rectangles once per row tried, and tries against it only the rungs that overlap it. The HMI part keeps what it reads of a document, its Number, links and text, by its bytes, so that a document both sides hold is parsed once in a process (`hmipreview.changes._read`).
+
 ## What it leaves out
 
 **Ignored as the export's own doing:** [the Archive Compare README, What it does not](../../../TiaArchiveCompare/README.md#what-it-does-not), the last row of its table.
@@ -93,6 +95,7 @@ Each cause prints with its kind: a reader that reads a format otherwise, a field
 | `names.py` | An object's name as declared, and its file-safe form |
 | `instructions.py`, `instructions_*.py` | The system instructions the report knows |
 | `compare.py`, `diff.py`, `iface.py` | Networks and blocks, the LAD diff, interface and properties |
+| `seqmatch.py` | Orders compared in steps that grow with them: difflib's matcher where items repeat, the longest rising runs |
 | `beside.py` | What a network's file holds and the report does not read, beside a change it shows |
 | `render_lad.py`, `verify.py` | The drawing and its self-check |
 | `page.py` | The page or fragment: summary, block sections, project tree, script |
