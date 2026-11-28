@@ -101,8 +101,10 @@ class Grid(unittest.TestCase):
 
     def test_a_run_shows_on_the_row_only_where_nothing_needs_a_person(self):
         p = self.projects()
-        self.assertEqual({'what': 'editor-a runs the job full-export', 'doing': 'export blocks 5/40', 'time': '3:00'},
-                         p['Job']['job'])
+        self.assertEqual({'what': 'editor-a runs the job full-export', 'doing': 'export blocks 5/40', 'time': '3:00',
+                          'name': 'full-export', 'caller': 'editor-a', 'started': grid.at(3), 'step': 'export',
+                          'progress': None}, p['Job']['job'])
+        self.assertEqual(('report-run', None), (p['ReportRun']['job']['name'], p['ReportRun']['job']['caller']))
         self.assertEqual(('run', 'editor-a runs the job archive: checks 3:00'), (p['JobStarting']['row']['kind'], p['JobStarting']['row']['text']))
         self.assertEqual('No bridge connected', p['JobStarting']['state']['short'])
         self.assertIsNone(p['Calling']['job'])
@@ -764,6 +766,77 @@ class Needs(unittest.TestCase):
         self.bridge(lastOperation={'name': 'save', 'ok': False, 'ended': iso(NOW)})
         self.bridge(pid=201, tia=302)
         self.assertEqual(['closed', 'failed'], sorted(n for n, _ in self.keys()))
+
+
+class JobsOfAProject(unittest.TestCase):
+    """What the extension starts a job by and follows it with, of each project: the job that runs with its step and
+    progress, how the last one ended (lastJob), and why a job that attaches to TIA cannot start now (waits)."""
+
+    def setUp(self):
+        self.root = tempdir(self)
+        self.g = grid.Grid(self.root)
+        self.g.log('zzLine', 'export', 30, ok=True, durationMs=900)
+        self.g.log('zzOther', 'export', 30, ok=True, durationMs=900)
+        self.folder = os.path.join(self.root, '_bridge', 'report-runs')
+        os.makedirs(self.folder)
+        self.s = status.Status(self.g.procs, lambda: NOW)
+
+    def projects(self):
+        return {p['name']: p for p in self.s.snapshot(self.root)['projects']}
+
+    def record(self, name='zzLine', **r):
+        r.setdefault('repo', os.path.join(self.root, name))
+        with open(os.path.join(self.folder, name + '.json'), 'w', encoding='utf-8') as f:
+            json.dump(r, f)
+
+    def test_nothing_runs_and_no_bridge_is_on_the_repo(self):
+        p = self.projects()['zzLine']
+        self.assertEqual((None, None, ''), (p['job'], p['lastJob'], p['waits']))
+
+    def test_a_job_that_runs_with_its_step_and_progress_waits_every_project(self):
+        self.g.procs.add(400)
+        progress = {'parts': 1, 'part': 'blocks', 'n': 31, 'of': 115, 'skipped': 2, 'failed': 0, 'since': grid.at(1)}
+        self.record(pid=400, job='full-export', caller='VS Code', started=grid.at(2), step='full_export', progress=progress)
+        p = self.projects()
+        self.assertEqual(('full-export', 'VS Code', grid.at(2), 'full_export', progress),
+                         tuple(p['zzLine']['job'][k] for k in ('name', 'caller', 'started', 'step', 'progress')))
+        self.assertIsNone(p['zzLine']['lastJob'])
+        for name in ('zzLine', 'zzOther'):
+            self.assertEqual('Not now: VS Code runs the job full-export of zzLine.', p[name]['waits'], name)
+
+    def test_a_report_run_that_runs_waits_in_its_words(self):
+        self.g.procs.add(400)
+        self.record('zzOther', pid=400, started=grid.at(1), step='export')
+        p = self.projects()
+        self.assertEqual(('report-run', None), (p['zzOther']['job']['name'], p['zzOther']['job']['caller']))
+        self.assertEqual('Not now: a report run of zzOther is going on.', p['zzLine']['waits'])
+
+    def test_an_agents_bridge_on_the_repo_waits_that_project_only(self):
+        self.g.bridge('zzLine', self.g.tia())
+        p = self.projects()
+        self.assertEqual(('Not now: a bridge is connected to this TIA.', ''), (p['zzLine']['waits'], p['zzOther']['waits']))
+
+    def test_a_job_that_ended_is_the_last_job_with_what_it_left_and_waits_no_more(self):
+        self.record(pid=400, job='full-export', caller='VS Code', started=grid.at(5), ended=grid.at(1), outcome='warnings',
+                    text='Exported into the working tree, with warnings: 1 object failed.', warnings=['1 object failed'],
+                    failed=['Pump: TIA said no'], keptUncommitted=['plc/blocks/Old.s7dcl'], export={'exported': 3},
+                    bridge=401, tia={'pid': 402}, reportRun={'outcome': 'done'})
+        p = self.projects()['zzLine']
+        self.assertIsNone(p['job'])
+        self.assertEqual('', p['waits'])
+        self.assertEqual({'job': 'full-export', 'caller': 'VS Code', 'started': grid.at(5), 'ended': grid.at(1),
+                          'outcome': 'warnings', 'text': 'Exported into the working tree, with warnings: 1 object failed.',
+                          'warnings': ['1 object failed'], 'failed': ['Pump: TIA said no'],
+                          'keptUncommitted': ['plc/blocks/Old.s7dcl'], 'export': {'exported': 3}}, p['lastJob'])
+
+    def test_a_job_whose_process_is_gone_unended_is_neither_running_nor_the_last_job(self):
+        self.record(pid=400, job='archive', caller='VS Code', started=grid.at(5), step='archive')
+        p = self.projects()['zzLine']
+        self.assertEqual((None, None, ''), (p['job'], p['lastJob'], p['waits']))
+
+    def test_a_report_runs_end_is_no_last_job(self):
+        self.record(pid=400, started=grid.at(5), ended=grid.at(1), outcome='done', text='Done.')
+        self.assertIsNone(self.projects()['zzLine']['lastJob'])
 
 
 class ClientNames(unittest.TestCase):

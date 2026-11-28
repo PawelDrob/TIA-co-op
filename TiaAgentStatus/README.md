@@ -99,9 +99,10 @@ printed as plain text).
 <repo>\.venv\Scripts\python.exe -X utf8 <repo>\TiaAgentStatus vc-job full-export --repo <project repo>
 ```
 
-The jobs are `full-export`, `snapshot-report`, `selective-export`, `archive` and `change-report`. `vc-job <job> --help`
-says what a job does and lists its options; [the internals](../docs/dev/tools/tia-agent-status.md#version-control-jobs)
+The jobs are `full-export`, `snapshot-report`, `selective-export`, `archive`, `list` and `change-report`.
+`vc-job <job> --help` says what a job does and lists its options; [the internals](../docs/dev/tools/tia-agent-status.md#version-control-jobs)
 have more. The jobs on TIA take `--caller "<name>"`, the name the dashboard shows for who runs the job (default `vc-job`).
+`--detach` lets the job run on after the command, and the program that ran it, have ended.
 
 TiaBridge has to run for anything live; history and change reports show without one. herdr is needed only for the watcher:
 the dashboard uses it when it is there, works without it, and renames and notifies nothing. git gives the commit subjects of

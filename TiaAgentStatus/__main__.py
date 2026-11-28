@@ -24,9 +24,10 @@ report-run  the change report of the project of repo R as the user's TIA holds i
             dashboard's button starts. Attaches through TiaBridge, exports, commits and runs change_report; its record
             in <root>\\_bridge\\report-runs\\ says how it went. Refuses while a bridge is on that TIA or repo.
 vc-job      a job on the project of repo R, for a program that starts it (vcjob.py): full-export, snapshot-report,
-            selective-export, archive or change-report. All but change-report attach through TiaBridge -ClientMode
-            vc-ui and keep a record as a report run does, with who runs the job (--caller). Exits 0 when done, 2 with
-            warnings, 1 when refused or failed. vc-job --help says what each job does, vc-job <job> --help its options.
+            selective-export, archive, list or change-report. All but change-report attach through TiaBridge
+            -ClientMode vc-ui and keep a record as a report run does, with who runs the job (--caller). Exits 0 when
+            done, 2 with warnings, 1 when refused or failed; with --detach the job runs on as a process of its own.
+            vc-job --help says what each job does, vc-job <job> --help its options.
 --root      the projects root (default: projectsRoot of TiaBridge\\settings.json, in any case of the name, else
             %USERPROFILE%\\TIA-Projects). The settings are read as strict JSON: the bridge takes more (single quotes,
             names without quotes), and a file only it can read stops a command that has no --root, with the file named.
@@ -66,6 +67,8 @@ VC_JOBS = {      # what each job does, as vc-job --help lists them
     'snapshot-report': "the report run's export, commit and change report, in a repo with every file committed",
     'selective-export': 'export of objects of one kind by name, of one device or library, into the working tree',
     'archive': 'an archive of the project (.zap20) in archives\\ of the repo',
+    'list': "the names of the objects of one kind in TIA, with their folders, in the job's record: what to pick from for "
+            'a selective-export',
     'change-report': 'the change report of two commits, or of a commit and the working tree: git only, no TIA',
 }
 
@@ -88,6 +91,9 @@ def add_vc_job(sub):
                                             '(default: vc-job)')
         p.add_argument('--jsonl', action='store_true', help='the result as a JSON line on stdout' if name == 'change-report' else
                        'each step and progress event as a JSON line on stdout as it happens, then the result')
+        p.add_argument('--detach', action='store_true', help='start the job as a process of its own that outlives this '
+                       'command and its caller, with its stdout and stderr, and end this command at once; with --jsonl '
+                       'after the line {"type": "started", "pid": <the job\'s process>}')
     parsers['full-export'].add_argument('--full', action='store_true', help="pass full: true to the bridge's full_export, "
                                                                             'as for an edit an export may miss')
     s = parsers['selective-export']
@@ -96,6 +102,11 @@ def add_vc_job(sub):
     s.add_argument('--names', required=True, nargs='+', help='exact names, or wildcards with * and ?')
     s.add_argument('--device', help='the PLC or HMI device; needed when the project has several')
     s.add_argument('--library', help='for a library kind: a global library open in TIA (default: the project library)')
+    n = parsers['list']
+    n.add_argument('--kind', required=True, help="the kind of the objects, one of the bridge's list kinds (block, db, "
+                                                 'plc_tag_table, hmi_screen, ...)')
+    n.add_argument('--device', help='the PLC or HMI device; needed when the project has several')
+    n.add_argument('--library', help='for a library kind: a global library open in TIA (default: the project library)')
     parsers['archive'].add_argument('--reason', help='a word in the archive\'s file name (default: vc-job)')
     c = parsers['change-report']
     c.add_argument('--rev1', help='the commit before (default: the one before --rev2, or HEAD with --working-tree)')

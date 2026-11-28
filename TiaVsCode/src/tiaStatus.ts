@@ -6,12 +6,15 @@
 //                       gone or has ended
 //   TIA                 with or without a window, memory, CPU, the project open in it, the last thing it asked
 //   HMI preview         while one runs: a link per device
-//   Change reports      the report run or job that runs, else how the last report run ended; the reports
+//   Change reports      the buttons of the version-control jobs (jobCommands.ts), the report run or job that runs,
+//                       else how the last report run ended; the reports
 //   History             the newest 100 calls, by day
 //
 // The headings of the parts are the worker's (the dashboard's, status_project's titles); the part "What needs you"
-// has none, as on the dashboard. The dashboard's button "Make a change report of TIA now", and the buttons of the
-// version-control jobs, are not here.
+// has none, as on the dashboard. The dashboard's button "Make a change report of TIA now" is not here: Snapshot &
+// change report is its job. The buttons are the tab's own part (jobs): a click runs the job's command on the tab's
+// project; a job that attaches to TIA is disabled while it cannot start, with why under the buttons, in the words of
+// its own refusal (Jobs.waits), drawn again as that changes. Create change report reads git only and never waits.
 //
 //   new TiaStatusTabs(services)   open(name) shows the tab of that project, made when there is none; a tab each
 //
@@ -34,6 +37,8 @@
 import * as vscode from 'vscode';
 import type { Agents } from './agents';
 import { notRead } from './agentsTree';
+import { ARCHIVE, CHANGE_REPORT, FULL_EXPORT, FULL_EXPORT_EVERY, SELECTIVE, SNAPSHOT } from './jobCommands';
+import type { JobName } from './jobs';
 import { notice } from './objectViewer';
 import { Shells, type ShellHost } from './shells';
 import { escapeHtml } from './webview';
@@ -42,10 +47,31 @@ import type { Log, ProjectStatus } from './workerClient';
 export const TIA_STATUS = 'tiaCoop.tiaStatus';
 export const OPEN = 'tia-status-open';          // the page's message: a link clicked, {href}
 export const PARTS = 'tia-status-parts';        // the tab's message: {parts: {part: html}}
-export const SLOTS = ['summary', 'now', 'tia', 'preview', 'run', 'reports', 'history'] as const;
+export const JOB = 'tia-status-job';            // the page's message: a job's button clicked, {command}
+export const SLOTS = ['summary', 'now', 'tia', 'preview', 'jobs', 'run', 'reports', 'history'] as const;
+
+// The buttons of the jobs, in their order: the command each runs, and the job whose wait disables it
+export const BUTTONS: readonly { command: string; job: JobName; label: string; what: string }[] = [
+    { command: FULL_EXPORT, job: 'full-export', label: 'Full export', what: 'Export what changed in TIA into the working tree' },
+    { command: FULL_EXPORT_EVERY, job: 'full-export', label: 'Full export, every object',
+        what: 'Export every object of TIA into the working tree' },
+    { command: SNAPSHOT, job: 'snapshot-report', label: 'Snapshot & change report',
+        what: 'Export, commit and make a change report' },
+    { command: SELECTIVE, job: 'selective-export', label: 'Selective export', what: 'Export objects of one kind by name' },
+    { command: ARCHIVE, job: 'archive', label: 'Archive (.zap20)', what: 'An archive of the project in archives\\' },
+    { command: CHANGE_REPORT, job: 'change-report', label: 'Create change report',
+        what: 'A change report of two commits, or of one and the working tree, from git alone' },
+];
+
+export interface TabJobs {
+    waits(project: string, job: JobName): string;
+    onDidChange: vscode.Event<void>;
+    run(command: string, project: string): void;
+}
 
 export interface TabServices {
     agents: Pick<Agents, 'onDidChange' | 'latest' | 'error'>;
+    jobs?: TabJobs;                             // none: no buttons
     worker: { statusProject(name: string): Promise<ProjectStatus> };
     shells: { show(host: ShellHost, title: string, body: string): Promise<void> };
     log: Log;
@@ -54,6 +80,7 @@ export interface TabServices {
 }
 
 type Parts = Record<(typeof SLOTS)[number], string>;
+type WorkerParts = Omit<Parts, 'jobs'>;
 type Titles = Record<'now' | 'tia' | 'reports' | 'history', string>;
 
 const CSS = '.tia-status{--ink:var(--vscode-foreground);--muted:var(--vscode-descriptionForeground);'
@@ -81,6 +108,12 @@ const CSS = '.tia-status{--ink:var(--vscode-foreground);--muted:var(--vscode-des
     + '.call .ms,.report .ms{margin-left:auto;color:var(--muted);font-size:.8125em}.call .tool{font-weight:700}'
     + '.call.fail .what{color:var(--fail)}.call.quiet .what{color:var(--muted)}.call.quiet .tool{font-weight:400}'
     + '.day{color:var(--muted);font-weight:700;margin-top:.75rem}.goal{color:var(--muted)}'
+    + '.jobs{display:flex;flex-wrap:wrap;gap:.4rem;margin:.25rem 0 .4rem}.act{font:inherit;padding:.25rem .75rem;'
+    + 'color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground);'
+    + 'border:1px solid var(--vscode-button-border,transparent);border-radius:2px;cursor:pointer}'
+    + '.act:hover{background:var(--vscode-button-secondaryHoverBackground)}.act.main{color:var(--vscode-button-'
+    + 'foreground);background:var(--vscode-button-background)}.act.main:hover{background:var(--vscode-button-'
+    + 'hoverBackground)}.act:disabled{opacity:.5;cursor:default}.why{margin:0 0 .5rem}.why:empty{display:none}'
     + '@media (max-width:40rem){.columns{grid-template-columns:minmax(0,1fr)}}';
 
 // The page's script: the parts that come by message, and a click on a link posted to the tab
@@ -94,6 +127,11 @@ const SCRIPT = `(function () {
     }
   });
   document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('button[data-job]');
+    if (b) {
+      if (!b.disabled) window.tiaVsCode.postMessage({ type: ${JSON.stringify(JOB)}, command: b.getAttribute('data-job') });
+      return;
+    }
     var a = e.target.closest && e.target.closest('a[href]');
     if (!a) return;
     e.preventDefault();
@@ -109,8 +147,23 @@ export function page(name: string, parts: Parts, titles: Titles): string {
         + `<div id="part-summary">${parts.summary}</div>`
         + `<div class="columns">${part(titles.now, 'now')}${part(titles.tia, 'tia')}</div>`
         + `<section class="part optional" id="part-preview">${parts.preview}</section>`
-        + part(titles.reports, 'run', 'reports') + part(titles.history, 'history')
+        + part(titles.reports, 'jobs', 'run', 'reports') + part(titles.history, 'history')
         + `</main><script>${SCRIPT}</script>`;
+}
+
+// The buttons of the jobs on a project (BUTTONS), those that wait disabled, and why under them; '' with no jobs
+export function jobsHtml(name: string, jobs: TabJobs | undefined): string {
+    if (!jobs) {
+        return '';
+    }
+    let why = '';
+    const buttons = BUTTONS.map((b, i) => {
+        const waits = jobs.waits(name, b.job);
+        why ||= waits;
+        return `<button class="act${i === 2 ? ' main' : ''}" type="button" data-job="${escapeHtml(b.command)}"`
+            + ` title="${escapeHtml(b.what)}"${waits ? ' disabled' : ''}>${escapeHtml(b.label)}</button>`;
+    }).join('');
+    return `<div class="jobs">${buttons}</div><p class="run plain why" role="status">${escapeHtml(why)}</p>`;
 }
 
 export class TiaStatusTabs implements vscode.Disposable {
@@ -140,6 +193,7 @@ class Tab {
     private asking = false;
     private again = false;
     private shown?: Parts;              // the parts the page has, as last written or posted
+    private answer?: ProjectStatus & { found: true };     // the last answer drawn, drawn again as the jobs change
     private whole = true;               // the page is to be written whole at the next answer
     private body?: string;              // the html written last, set or being set
     private writes = 0;                 // the writes so far: only the last one's end counts
@@ -173,6 +227,11 @@ class Tab {
                 }
             }),
             services.agents.onDidChange(() => this.ask()),
+            ...services.jobs ? [services.jobs.onDidChange(() => {
+                if (this.answer && this.shown && this.panel.visible && !this.disposed) {
+                    this.draw(this.answer);
+                }
+            })] : [],
         ];
         this.ask();
     }
@@ -213,24 +272,26 @@ class Tab {
             return;
         }
         if (!p.found) {
-            this.shown = undefined;
+            this.shown = this.answer = undefined;
             this.links = {};
             this.write(notice(`There is no project ${this.name} now: no bridge, tool log or change report of it.`, false));
             return;
         }
         this.links = p.links;
+        this.answer = p;
+        const parts: Parts = { ...p.parts as WorkerParts, jobs: jobsHtml(this.name, this.services.jobs) };
         if (this.whole || !this.shown) {
-            this.shown = p.parts;
-            this.write(page(this.name, p.parts, p.titles));
+            this.shown = parts;
+            this.write(page(this.name, parts, p.titles));
             return;
         }
-        const changed = SLOTS.filter((s) => p.parts[s] !== this.shown![s]);
+        const changed = SLOTS.filter((s) => parts[s] !== this.shown![s]);
         if (!changed.length) {
             return;
         }
-        this.shown = p.parts;
+        this.shown = parts;
         // one hidden meanwhile drops it: shown again, it is written whole
-        void this.panel.webview.postMessage({ type: PARTS, parts: Object.fromEntries(changed.map((s) => [s, p.parts[s]])) });
+        void this.panel.webview.postMessage({ type: PARTS, parts: Object.fromEntries(changed.map((s) => [s, parts[s]])) });
     }
 
     private write(body: string): void {
@@ -256,6 +317,14 @@ class Tab {
     }
 
     private clicked(m: unknown): void {
+        const job = (m as { type?: unknown; command?: unknown } | undefined)?.type === JOB
+            ? (m as { command: unknown }).command : undefined;
+        if (typeof job === 'string') {
+            if (BUTTONS.some((b) => b.command === job)) {
+                this.services.jobs?.run(job, this.name);
+            }
+            return;
+        }
         const href = (m as { type?: unknown; href?: unknown } | undefined)?.type === OPEN
             ? (m as { href: unknown }).href : undefined;
         if (typeof href !== 'string') {

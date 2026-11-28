@@ -566,8 +566,63 @@ export interface ProjectLine {
     reportsKey: string;
     previews: number;
     agents: AgentLine[];
-    job: { what: string; doing: string; time: string } | null;
+    job: RunningJob | null;
+    lastJob: JobRecord | null;  // a job of a program that ended, until the next run or job of the repo
+    waits: string;              // why a job that attaches to TIA cannot start now, '' when it can
     memory: string[];           // of each TIA its bridges hold: "2.4 GB"
+}
+
+// A report run or a job that runs: its words, and its record's job (report-run for the dashboard's run, whose caller
+// is null), start, step and progress
+export interface RunningJob {
+    what: string;
+    doing: string;
+    time: string;
+    name: string;
+    caller: string | null;
+    started?: string;
+    step?: string;
+    progress?: JobProgress | null;
+}
+
+// The progress of a job so far, as its record and its JSON lines hold it (TiaAgentStatus\reportrun.py,
+// fold_progress): the part that runs and its objects, the parts ended and the last of them, a background step
+export interface JobProgress {
+    part?: string;
+    device?: string;
+    since?: string;
+    n?: number;
+    of?: number;
+    kind?: string;
+    name?: string;
+    skipped?: number;
+    failed?: number;
+    parts?: number;
+    last?: { part?: string; device?: string; state?: string; exported?: number; count?: number; failed?: number; ms?: number };
+    step?: string;
+}
+
+// A job's record as it ends, or the result line of vc-job --jsonl (TiaAgentStatus\vcjob.py): outcome done, same,
+// warnings, failed or refused, and what the job left
+export interface JobRecord {
+    job?: string;
+    caller?: string;
+    started?: string;
+    ended?: string;
+    outcome?: string;
+    text?: string;
+    warnings?: string[];
+    failed?: string[];
+    keptUncommitted?: string[];
+    export?: Record<string, number>;
+    exported?: number;
+    archive?: string;
+    removed?: string[];
+    kind?: string;
+    names?: { name: string; folder: string }[];
+    commit?: string;
+    page?: string;
+    unsaved?: boolean;
 }
 
 export interface StatusSnapshot {

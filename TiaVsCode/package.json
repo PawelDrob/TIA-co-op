@@ -101,6 +101,39 @@
         "command": "tiaCoop.moreHistory",
         "title": "Load more commits",
         "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.fullExport",
+        "title": "Full Export to Working Tree",
+        "category": "TIA",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "tiaCoop.fullExportEvery",
+        "title": "Full Export to Working Tree, Every Object",
+        "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.snapshotReport",
+        "title": "Snapshot & Change Report",
+        "category": "TIA",
+        "icon": "$(device-camera)"
+      },
+      {
+        "command": "tiaCoop.createChangeReport",
+        "title": "Create Change Report",
+        "category": "TIA",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "tiaCoop.selectiveExport",
+        "title": "Selective Export",
+        "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.archiveProject",
+        "title": "Archive Project (.zap20)",
+        "category": "TIA"
       }
     ],
     "viewsContainers": {
@@ -183,6 +216,46 @@
           "command": "tiaCoop.refreshHistory",
           "when": "view == tiaCoop.history",
           "group": "navigation"
+        },
+        {
+          "command": "tiaCoop.snapshotReport",
+          "when": "view == tiaCoop.changes",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaCoop.fullExport",
+          "when": "view == tiaCoop.changes",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tiaCoop.fullExport",
+          "when": "view == tiaCoop.changes",
+          "group": "1_jobs@1"
+        },
+        {
+          "command": "tiaCoop.fullExportEvery",
+          "when": "view == tiaCoop.changes",
+          "group": "1_jobs@2"
+        },
+        {
+          "command": "tiaCoop.snapshotReport",
+          "when": "view == tiaCoop.changes",
+          "group": "1_jobs@3"
+        },
+        {
+          "command": "tiaCoop.createChangeReport",
+          "when": "view == tiaCoop.changes",
+          "group": "1_jobs@4"
+        },
+        {
+          "command": "tiaCoop.selectiveExport",
+          "when": "view == tiaCoop.changes",
+          "group": "1_jobs@5"
+        },
+        {
+          "command": "tiaCoop.archiveProject",
+          "when": "view == tiaCoop.changes",
+          "group": "1_jobs@6"
         }
       ],
       "editor/title": [

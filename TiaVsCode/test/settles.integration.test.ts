@@ -6,7 +6,8 @@
 // that make git's reads write, with each (core.splitIndex, core.fsmonitor, core.untrackedCache, feature.manyFiles,
 // index.version 4) and with them together (two ways, SETTINGS): TIA Changes drawn, the reads git runs (repoState's
 // git status, check-ignore of an edit, the worker's two diff_manifest with their git calls) let settle, with a few
-// checks from the edit on (EDIT_CHECKS), and then a while with no check and no read.
+// checks from the edit on (EDIT_CHECKS), and then a while with no check and no read; then a job's end on each tree
+// (Repos.wrote): a check each, no read, and settled again.
 //
 // VS Code's watcher: the @parcel/watcher that the VS Code installed on this PC bundles (its watcher.node, the newest
 // install's), subscribed to each folder the stand-in is asked to watch, as VS Code subscribes for each, .git/objects
@@ -218,6 +219,22 @@ test('a repo left alone settles: no check of git\'s state after the reads, with 
                 await c.settled();
                 assert.deepEqual([c.checks() - checksBefore, reads.n - readsBefore], [0, 0],
                     `checks and reads in ${LEFT_ALONE} ms left alone`);
+                // a job's end on each tree (Repos.wrote, as jobCommands.ts calls it): one check each, no read, as
+                // nothing changed, and settled again
+                const [eachJob, readsJob] = [ofEach(), reads.n];
+                v.repos.wrote(top);
+                v.repos.wrote(wt);
+                quiet = false;
+                for (let i = 0; i < TRIES && !quiet; i++) {
+                    const before = c.checks() + fired(CHANGES_VIEW) + reads.n;
+                    await delay(QUIET);
+                    await c.settled();
+                    await drawing;
+                    quiet = c.checks() + fired(CHANGES_VIEW) + reads.n === before;
+                }
+                assert.ok(quiet, "never settles after a job's end");
+                assert.deepEqual([ofEach().map((n, i) => n - eachJob[i]), reads.n - readsJob], [[1, 1], 0],
+                    "a job's end: a check of each tree, and no read");
                 assert.ok(first >= 4, `TIA Changes read each tree: ${first} manifests`);
                 assert.ok(reads.n > first, "the edit's events, as VS Code's watcher gave them, read again");
                 tt.diagnostic(`checks: ${checksFirst} to the first draw, ${edit.join(' and ')} after the edit; `

@@ -22,6 +22,8 @@
 // every second; the focus got and the folders changed do not ask before.
 import * as vscode from 'vscode';
 import { AGENTS_VIEW, AgentsTree, notRead, OPEN_STATUS, READING } from './agentsTree';
+import { registerJobCommands, type JobCommandServices } from './jobCommands';
+import type { JobName } from './jobs';
 import { NeedsYou, type Memento } from './needsYou';
 import { CHOOSE, OPEN_REPORT, ReportsTree } from './reportsTree';
 import { StatusItem } from './statusItem';
@@ -131,6 +133,8 @@ export class Agents implements vscode.Disposable {
 //                                  else of one chosen from the projects
 //   tiaCoop.chooseReportsProject   the project Change Reports shows, chosen from the projects
 //   tiaCoop.openReport             a report Change Reports lists, in the browser
+// and, given jobs, the commands of the version-control jobs (jobCommands.ts) and their buttons on each TIA Status tab,
+// each snapshot passed to the jobs (Jobs.seen) and a job's end asking for one at once;
 // and a notification for each new thing that needs a person (needsYou.ts), with "Show": that project's TIA Status
 // tab, or TIA Agents for a bridge with no project. A need waiting for a person is a warning, a failure an error. The
 // needs are looked at with each answer, and never after an error, so the window getting the focus says what the
@@ -142,6 +146,7 @@ export interface AgentsServices {
     log: Log;
     memento: Memento;                           // the extension's globalState
     delays?: PollDelays;
+    jobs?: Omit<JobCommandServices, 'agents' | 'openExternal' | 'log'>;
 }
 
 export const SHOW = 'Show';
@@ -154,7 +159,14 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     });
     const showAgents = () => void vscode.commands.executeCommand(`${AGENTS_VIEW}.focus`);
     const openExternal = (u: vscode.Uri) => vscode.env.openExternal(u);
-    const tabs = new TiaStatusTabs({ agents, worker: s.worker, shells: s.shells, log: s.log, openExternal, showAgents });
+    const jobs = s.jobs;
+    const tabJobs = jobs && {
+        waits: (name: string, job: JobName) => jobs.jobs.waits(name, job),
+        onDidChange: jobs.jobs.onDidChange,
+        run: (command: string, name: string) => void vscode.commands.executeCommand(command, name),
+    };
+    const tabs = new TiaStatusTabs({ agents, worker: s.worker, shells: s.shells, log: s.log, openExternal, showAgents,
+        jobs: tabJobs });
     const reports = new ReportsTree({ agents, worker: s.worker });
     const pick = async (placeHolder: string) => {
         const names = reports.projects();
@@ -189,9 +201,15 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     // after an error there is no snapshot, and so nothing to say
     const needs = () => said.seen(agents.latest?.needs ?? [], vscode.window.state.focused,
         settings().get<boolean>('notifyOnNeedsYou', true));
+    const jobCommands = jobs ? [
+        agents.onDidChange(() => jobs.jobs.seen(agents.latest
+            ?? { projectsRoot: null, sessionsDir: null, bridges: [], error: agents.error })),
+        ...registerJobCommands({ ...jobs, agents, openExternal, log: s.log,
+            wrote: (repo) => { jobs.wrote(repo); agents.ask(); } }),
+    ] : [];
     return [
         agents, new AgentsTree(agents), new StatusItem(agents), reports, tabs,
-        agents.onDidChange(needs),
+        agents.onDidChange(needs), ...jobCommands,
         vscode.commands.registerCommand(OPEN_STATUS, openStatus),
         vscode.commands.registerCommand(CHOOSE, async () => {
             const name = await pick('The project whose change reports to show');

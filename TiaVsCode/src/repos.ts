@@ -5,6 +5,8 @@
 //                      while an older look ran waits for the newer one
 //   foldersChanged() the workspace's folders changed: the next list() asks again, and the repos no longer listed are
 //                   no longer watched
+//   wrote(repo)     a program wrote the repo and is done (a job ended): onDidChange of every kind at once, with the
+//                   events that wait
 //   onDidFind       the repos found, once each is watched. Only the newest look for them fires it and changes what is
 //                   watched: an older look that ends later, its git slower, changes nothing
 //   onDidChange     {top, files, head, refs, reports, paths}: what changed in a repo, `delay` ms after the last of its
@@ -54,6 +56,7 @@ export interface RepoEvent {
 const NONE = { files: false, head: false, refs: false, reports: false };
 
 interface Watched {
+    top: string;
     disposables: vscode.Disposable[];
     gitDirs: string[];              // the git folder and the common folder
     timer?: NodeJS.Timeout;
@@ -177,7 +180,7 @@ export class Repos implements vscode.Disposable {
         if (!this.newest(look) || this.watched.has(key(top))) {
             return;
         }
-        const w: Watched = { disposables: [], gitDirs, waiting: { ...NONE }, refsChanged: new Set(),
+        const w: Watched = { top, disposables: [], gitDirs, waiting: { ...NONE }, refsChanged: new Set(),
             paths: new Set() };
         this.watched.set(key(top), w);
         for (const folder of [top, ...new Set(gitDirs.filter((d) => !inside(top, d)))]) {
@@ -230,19 +233,35 @@ export class Repos implements vscode.Disposable {
                 w.paths.add(rel.split(path.sep).join('/'));
             }
         }
+        this.fire(top, w, e);
+    }
+
+    // An event of the kinds e, with those that wait: fired `wait` ms after the last
+    private fire(top: string, w: Watched, e: typeof NONE, wait = this.delay): void {
         for (const k of Object.keys(NONE) as (keyof typeof NONE)[]) {
             w.waiting[k] ||= e[k];
         }
         clearTimeout(w.timer);
         w.timer = setTimeout(() => {
             const fired = { top, ...w.waiting, paths: [...w.paths] };
-            const ref = headRef(own);
+            const ref = headRef(w.gitDirs[0] ?? path.join(top, '.git'));
             fired.head ||= ref !== undefined && w.refsChanged.has(ref);
             w.waiting = { ...NONE };
             w.refsChanged.clear();
             w.paths.clear();
             this.changed.fire(fired);
-        }, this.delay);
+        }, wait);
+    }
+
+    // A program wrote the repo whose folder is repo, in any case, and is done with it (a job ended, jobCommands.ts):
+    // an event of each kind at once, with those that wait; nothing for a repo not watched. The views then read only
+    // what git gives otherwise, and a write whose events the watcher missed is read all the same. An event of the
+    // job's last writes that comes after it is fired as any is
+    wrote(repo: string): void {
+        const w = this.watched.get(key(repo));
+        if (w) {
+            this.fire(w.top, w, { files: true, head: true, refs: true, reports: true }, 0);
+        }
     }
 
     private unwatch(k: string): void {

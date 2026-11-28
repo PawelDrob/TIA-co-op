@@ -1,7 +1,9 @@
 // The extension's start: the TIA Bridge output, the worker, the theme and the webview shells, for the views and editors
 // that show TIA objects, and those: the TIA Viewer (objectViewer.ts); TIA Changes, TIA History and the TIA Diff tab in
 // the Source Control sidebar (scm.ts); and the views of what the agents do in TIA across the projects (agents.ts): TIA
-// Agents, Change Reports, the status bar's item, the TIA Status tabs and the notifications. It starts when VS Code has
+// Agents, Change Reports, the status bar's item, the TIA Status tabs and the notifications; and the version-control
+// jobs on a project (jobs.ts, jobCommands.ts), which run as TiaAgentStatus vc-job, their caller's name the program's
+// own (vscode.env.appName: a fork gives its own), and whose end reads the views again. It starts when VS Code has
 // started (onStartupFinished), so that those show whatever folder is open. activate returns the services (Services) to
 // the views and to tests.
 //
@@ -19,6 +21,8 @@
 // says it. The output is closed first when the window closes; what is logged after is dropped.
 import * as vscode from 'vscode';
 import { registerAgents } from './agents';
+import { refreshGitView } from './jobCommands';
+import { Jobs } from './jobs';
 import { registerObjectViewer } from './objectViewer';
 import { findClone, SetupError } from './python';
 import { SaidOnce } from './saidOnce';
@@ -37,6 +41,7 @@ export interface Services {
     clone: () => string | undefined;
     showWorkerError: (e: unknown) => Promise<void>;
     said: SaidOnce;
+    jobs: Jobs;
 }
 
 export function activate(context: vscode.ExtensionContext): Services {
@@ -89,6 +94,7 @@ export function activate(context: vscode.ExtensionContext): Services {
     };
     const said = new SaidOnce(showWorkerError);
     const scm = registerScmViews({ worker, shells, said, log });
+    const jobs = new Jobs({ clone, caller: () => vscode.env.appName, log });
 
     context.subscriptions.push(
         { dispose: () => { open = false; output.dispose(); } }, themes, shells,
@@ -104,9 +110,16 @@ export function activate(context: vscode.ExtensionContext): Services {
         ...registerObjectViewer({ worker, shells, said, log }),
         ...scm.disposables,
         // what the agents do in TIA
-        ...registerAgents({ worker, shells, log, memento: context.globalState }),
+        ...registerAgents({ worker, shells, log, memento: context.globalState, jobs: {
+            jobs, worker, showOutput: () => output.show(true), showError: showWorkerError,
+            wrote: (repo) => {
+                scm.repos.wrote(repo);
+                void refreshGitView(repo);
+            },
+        } }),
+        jobs,
     );
-    return { output, worker, themes, shells, clone, showWorkerError, said };
+    return { output, worker, themes, shells, clone, showWorkerError, said, jobs };
 }
 
 export function deactivate(): void {

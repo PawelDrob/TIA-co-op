@@ -1,7 +1,7 @@
 """A job on a project: the version-control calls of TiaBridge, or a change report from git alone, made without an
-agent. Its caller, a program, starts it as a process of its own, which outlives the caller, and reads, while it runs,
-its JSON lines on stdout (--jsonl); a job that attaches to TIA, all but change-report, also takes the caller's name
-(--caller) and keeps a record the caller can read. The VS Code extension (TiaVsCode;
+agent. Its caller, a program, starts it as a process of its own, which outlives the caller (--detach, below), and
+reads, while it runs, its JSON lines on stdout (--jsonl); a job that attaches to TIA, all but change-report, also takes
+the caller's name (--caller) and keeps a record the caller can read. The VS Code extension (TiaVsCode;
 docs\\adr\\0005-vs-code-extension-for-tia-vc-and-status.md) is one caller.
 
 The jobs that attach to TIA run on the core of the dashboard's report run (reportrun.py): its hold and its record in
@@ -28,6 +28,11 @@ Each progress line of the bridge's stderr is in the record as progress (reportru
 step and progress event is a line on stdout as it happens, then the result: the record, or outcome and text alone when
 the job was refused before it wrote one (a run of the same repo going on; without --root, bridge settings it cannot read
 or use), and the change report's result for change-report.
+
+--detach starts the job as a process of its own (detach) that outlives the command and its caller, with the command's
+stdout and stderr, and ends the command at once, with --jsonl after the line {"type": "started", "pid": <the job's
+process>}: a caller whose children end with it (a Node program: libuv ends them when it ends) reads the job's lines all
+the same, until it ends. The job's process gets a console with no window, as the dashboard starts a report run.
 """
 import datetime
 import json
@@ -126,6 +131,26 @@ class Archive(VcJob):
         rec.write(archive=r.get('file'), removed=removed)
         self.finish(rec, [], f"Archived: {r.get('file')}" + (f'; removed as older than the archives kept: {rr.named(removed)}'
                                                              if removed else ''))
+
+
+class ListNames(VcJob):
+    """The bridge's list of one kind: each object's name and folder in the record's names, for a caller to pick from."""
+    name = 'list'
+
+    def __init__(self, kind, device=None, library=None):
+        self.kind, self.device, self.library = kind, device, library
+
+    def work(self, bridge, rec, repo, unsaved):
+        rec.write(step='list')
+        args = {'kind': self.kind, **{k: v for k, v in (('device', self.device), ('library', self.library)) if v}}
+        r = rr.full_result(repo, bridge.call('list', args))
+        if not (isinstance(r, dict) and r.get('ok')):
+            raise rr.Stop('failed', f'Failed at list: {rr.reason(r).rstrip(".")}.')
+        names = [{'name': str(i.get('name')), 'folder': str(i.get('folder') or '')}
+                 for i in r.get('items') or [] if isinstance(i, dict) and i.get('name')]
+        rec.write(kind=self.kind, names=names)
+        n = len(names)
+        self.finish(rec, [], f"Listed {n} {self.kind} object{'s' if n != 1 else ''}")
 
 
 class Snapshot(rr.Job):
@@ -227,6 +252,8 @@ def job_of(a):
         job = Snapshot()
     elif a.job == 'selective-export':
         job = SelectiveExport(a.kind, a.names, a.device, a.library)
+    elif a.job == 'list':
+        job = ListNames(a.kind, a.device, a.library)
     else:
         job = Archive(a.reason)
     job.caller = ' '.join((a.caller or '').split()) or rr.CALLER
@@ -238,8 +265,47 @@ def jsonl(msg):
     sys.stdout.flush()
 
 
+OPTIONS = ('root', 'caller', 'kind', 'device', 'library', 'reason', 'rev1', 'rev2', 'title')     # each with a value
+FLAGS = ('full', 'working_tree', 'jsonl')
+
+
+def command_of(a):
+    """The vc-job command line of the job a names, without --detach: each value as --option=value, so that one that
+    begins with - stays a value; --names last, as it takes the words that follow."""
+    out = [a.job, f'--repo={os.path.abspath(a.repo)}']
+    out += [f"--{k.replace('_', '-')}={getattr(a, k)}" for k in OPTIONS if getattr(a, k, None) is not None]
+    out += [f"--{k.replace('_', '-')}" for k in FLAGS if getattr(a, k, False)]
+    if getattr(a, 'names', None):
+        out += ['--names', *a.names]
+    return out
+
+
+def detach(a):
+    """Starts the job of a as a process of its own that outlives this one, with this one's stdout and stderr; returns
+    its process. Not DETACHED_PROCESS: the python.exe of a venv is a launcher, and a child it starts with no console
+    gets a window of its own."""
+    flags = watch.NO_WINDOW | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    return subprocess.Popen([sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job', *command_of(a)], cwd=rr.TOOLS,
+                            stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr, creationflags=flags,
+                            close_fds=True)
+
+
 def main(a):
     from TiaAgentStatus.procs import WinProcesses
+    if getattr(a, 'detach', False):
+        try:
+            sys.stdout.flush()
+            p = detach(a)
+        except OSError as e:
+            text = f'The job could not be started: {e}.'
+            if a.jsonl:
+                jsonl({'type': 'result', 'outcome': 'failed', 'text': text})
+            else:
+                print(text, flush=True)
+            return 1
+        if a.jsonl:
+            jsonl({'type': 'started', 'pid': p.pid})
+        return 0
     repo = os.path.abspath(a.repo)     # as the record keeps it: an agent's bridge matches its repo by full path
     if a.job == 'change-report':
         r = change_report(repo, a.rev1, a.rev2, a.title, a.working_tree)

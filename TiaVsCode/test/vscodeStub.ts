@@ -1,7 +1,8 @@
 // A stand-in for VS Code's API, the part the extension uses, so that it runs headless: the test build
 // (scripts/build.mjs --tests) takes it for the module vscode. stub holds what the tests set and what was said.
 import type { WebviewOptions } from 'vscode';
-import { agentsWindow } from './agentsStub';
+import { agentsWindow, env } from './agentsStub';
+import { jobsExtensions, jobsUi, jobsWindow } from './jobsStub';
 import { panel } from './webviewHost';
 
 type Listener<T> = (v: T) => void;
@@ -370,3 +371,10 @@ Object.assign(window, {
 });
 // A resource of any scheme, as Uri.parse names it: an address of the browser
 Object.assign(Uri, { parse: (s: string) => new Uri(s.split(':')[0], s) });
+
+// The part of the version-control jobs, in a module of its own: jobsStub.ts. Its pick takes over the agents' for an
+// answer of jobsUi.answers and for items that are not plain texts, and passes the others to it.
+export { jobsUi, ProgressLocation } from './jobsStub';
+Object.assign(window, jobsWindow);
+Object.assign(extensions, jobsExtensions);
+Object.defineProperty(env, 'appName', { get: () => jobsUi.appName, enumerable: true });

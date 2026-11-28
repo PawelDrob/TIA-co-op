@@ -31,9 +31,9 @@ def progress_line(e):
 class VcFakeBridge(FakeBridge):
     """The bridge in its vc-ui mode as a job talks to it: also export and archive, and progress lines on its stderr."""
 
-    def __init__(self, repo, on_progress, progress=(), selective=None, archive=None, **more):
+    def __init__(self, repo, on_progress, progress=(), selective=None, archive=None, listed=None, **more):
         super().__init__(repo, **more)
-        self.on_progress, self.progress = on_progress, progress
+        self.on_progress, self.progress, self.listed = on_progress, progress, listed
         self.selective = selective or (lambda args: put(repo, 'plc/blocks/Pump.s7dcl', 'pump') or
                                        {'ok': True, 'kind': args['kind'], 'items': [{'name': 'Pump', 'ok': True}]})
         self.archive = archive or {'ok': True, 'file': 'archives\\tia-co-op-zzLine-2026-11-26_120000-vc-job.zap20'}
@@ -48,6 +48,9 @@ class VcFakeBridge(FakeBridge):
         if name == 'archive':
             self.calls.append((name, args))
             return self.archive
+        if name == 'list':
+            self.calls.append((name, args))
+            return self.listed
         return super().call(name, args)
 
 
@@ -88,6 +91,30 @@ class Jobs(unittest.TestCase):
         with open(os.path.join(self.repo, 'docs', 'notes.md')) as f:
             self.assertEqual(f.read(), 'mine')
         self.assertTrue(self.bridge.closed)
+
+    def test_list_puts_the_names_and_folders_of_one_kind_in_the_record_and_changes_no_file(self):
+        put(self.repo, 'docs/notes.md', 'mine')
+        before = self.head()
+        listed = {'ok': True, 'kind': 'block', 'count': 2, 'items': [
+            {'name': 'Main', 'folder': ''}, {'name': 'Pump', 'folder': 'Line/Pumps', 'number': 3}, {'folder': 'x'}]}
+        r = self.run_job(vcjob.ListNames('block', device='PLC_1'), listed=listed)
+        self.assertEqual(r['outcome'], 'done', r['text'])
+        self.assertEqual((r['job'], r['text'], r['kind']), ('list', 'Listed 2 block objects.', 'block'))
+        self.assertEqual(r['names'], [{'name': 'Main', 'folder': ''}, {'name': 'Pump', 'folder': 'Line/Pumps'}])
+        self.assertEqual(self.names(), ['tia_status', 'connect', 'list'])
+        self.assertEqual(self.bridge.calls[2][1], {'kind': 'block', 'device': 'PLC_1'})
+        self.assertEqual(self.head(), before)
+        self.assertEqual(rr.uncommitted(self.repo), ['docs/notes.md'])
+
+    def test_a_list_the_bridge_refuses_fails_with_its_words(self):
+        r = self.run_job(vcjob.ListNames('nope'), listed={'ok': False, 'error': {'message': "Unknown kind 'nope'."}})
+        self.assertEqual((r['outcome'], r['text']), ('failed', "Failed at list: Unknown kind 'nope'."))
+        self.assertEqual(self.bridge.calls[2][1], {'kind': 'nope'})
+
+    def test_a_list_too_long_for_the_answer_is_read_from_its_log(self):
+        put(self.repo, 'logs/list.json', json.dumps({'ok': True, 'items': [{'name': f'B{i}', 'folder': ''} for i in range(3)]}))
+        r = self.run_job(vcjob.ListNames('block'), listed={'ok': True, 'truncated': True, 'log': 'logs/list.json', 'items': []})
+        self.assertEqual([n['name'] for n in r['names']], ['B0', 'B1', 'B2'])
 
     def test_full_export_puts_back_what_connect_writes_of_its_own_and_keeps_what_was_not_committed(self):
         put(self.repo, '.gitignore', 'changes/reports/\nmine/\n')      # the user's edit, not committed, of a file connect also writes
@@ -815,7 +842,82 @@ class CommandLine(unittest.TestCase):
             first[name] = out.getvalue().split('\n\n')[1].split()[:2]
         self.assertEqual(first, {'full-export': ['The', "bridge's"], 'snapshot-report': ['The', "report"],
                                  'selective-export': ['Export', 'of'], 'archive': ['An', 'archive'],
-                                 'change-report': ['The', 'change']})
+                                 'list': ['The', 'names'], 'change-report': ['The', 'change']})
+
+    def test_list_takes_a_kind_a_device_and_a_library(self):
+        job = vcjob.job_of(self.parse('list', '--repo', 'R', '--kind', 'hmi_screen', '--device', 'HMI_1', '--caller', 'VS Code'))
+        self.assertEqual((job.name, job.kind, job.device, job.library, job.caller), ('list', 'hmi_screen', 'HMI_1', None, 'VS Code'))
+
+    def test_the_command_a_detach_starts_is_the_job_as_given_without_detach(self):
+        """Each value as --option=value, so that one beginning with - stays a value; the names last."""
+        for argv in (['full-export', '--repo', 'R', '--full', '--caller', '-VS Code', '--jsonl', '--detach'],
+                     ['selective-export', '--repo', 'R', '--kind', 'block', '--names', 'Pump', 'Main*', '--device', 'PLC_1',
+                      '--root', 'C:\\P', '--detach'],
+                     ['list', '--repo', 'R', '--kind', 'db', '--library', 'Plant types', '--detach', '--jsonl'],
+                     ['archive', '--repo', 'R', '--reason', 'before-edit', '--detach'],
+                     ['change-report', '--repo', 'R', '--rev1', 'HEAD~2', '--working-tree', '--title=-x', '--detach']):
+            with self.subTest(job=argv[0]):
+                a = self.parse(*argv)
+                again = self.parse(*vcjob.command_of(a))
+                self.assertFalse(again.detach)
+                self.assertEqual({**vars(again), 'detach': True}, {**vars(a), 'repo': os.path.abspath('R')})
+
+    def test_detach_starts_the_job_with_a_console_that_has_no_window_in_a_group_of_its_own(self):
+        """Not DETACHED_PROCESS: the venv's python.exe is a launcher, whose child with no console gets a window."""
+        got = []
+        a = self.parse('archive', '--repo', 'R', '--caller', 'VS Code', '--detach')
+        with mock.patch.object(subprocess, 'Popen', lambda argv, **kw: got.append((argv, kw))):
+            vcjob.detach(a)
+        argv, kw = got[0]
+        self.assertEqual(argv[:6], [sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job'])
+        self.assertEqual(argv[6:], ['archive', f'--repo={os.path.abspath("R")}', '--caller=VS Code'])
+        self.assertEqual(kw['creationflags'], subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+        self.assertEqual((kw['stdin'], kw['stdout'], kw['stderr'], kw['cwd']), (subprocess.DEVNULL, sys.stdout, sys.stderr, rr.TOOLS))
+
+    def test_a_job_that_cannot_be_started_says_so_as_its_result(self):
+        a = self.parse('archive', '--repo', 'R', '--jsonl', '--detach')
+        out = io.StringIO()
+        with mock.patch.object(vcjob, 'detach', side_effect=OSError(2, 'No such file')), mock.patch.object(sys, 'stdout', out):
+            self.assertEqual(vcjob.main(a), 1)
+        self.assertEqual(json.loads(out.getvalue()), {'type': 'result', 'outcome': 'failed',
+                                                      'text': 'The job could not be started: [Errno 2] No such file.'})
+
+
+class Detach(unittest.TestCase):
+    def test_the_job_runs_on_after_the_command_that_started_it_ended_and_its_lines_reach_the_caller(self):
+        """A real job, change-report on a repo of one commit, which refuses: its result comes on the command's stdout
+        after the command ended, so the job is not one of the command's processes, which Windows ends with it."""
+        from TiaAgentStatus.procs import WinProcesses
+        repo = make_repo(tempdir(self))
+        p = subprocess.Popen([sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job', 'change-report', '--repo', repo,
+                              '--jsonl', '--detach'], cwd=rr.TOOLS, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW)
+        self.addCleanup(p.stdout.close)
+        self.assertEqual(p.wait(timeout=60), 0)
+        started = json.loads(p.stdout.readline())
+        self.assertEqual(started['type'], 'started')
+        pid = started['pid']
+
+        def gone():
+            """The job's process ended, else ended here by its number, which Windows gave."""
+            deadline = time.monotonic() + 20
+            while pid in WinProcesses().tree() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            if pid in WinProcesses().tree():
+                subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'], capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+                return False
+            return True
+        self.addCleanup(gone)
+        lines = []
+        reader = threading.Thread(target=lambda: lines.append(p.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(60)
+        self.assertTrue(lines and lines[0], 'no result from the job')
+        result = json.loads(lines[0])
+        self.assertEqual((result['type'], result['outcome']), ('result', 'refused'))
+        self.assertIn('only one commit', result['text'])
+        self.assertTrue(gone(), f'the job {pid} did not end')
 
 
 class TheResult(unittest.TestCase):

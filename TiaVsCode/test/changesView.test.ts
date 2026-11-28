@@ -1068,3 +1068,51 @@ test("package.json: the two views in the Source Control sidebar, their buttons o
         assert.deepEqual(PKG.contributes.viewsWelcome.map((w: { view: string; when: string }) => [w.view, w.when]),
             [[CHANGES_VIEW, NO_REPO], [HISTORY_VIEW, NO_REPO]], 'the welcome text only when no repo is found');
     });
+
+// A job's end (Repos.wrote, from jobCommands.ts): an event of each kind, merged with those that wait, through the one
+// path the watcher's go: what it asked again, and the checks of git's state begun
+async function jobEnds(v: ReturnType<typeof views>, top: string, events: Given = []): Promise<string> {
+    const before = v.checks();
+    const asked = await asks(v, async () => {
+        give(events);
+        v.repos.wrote(top);
+        await delay(DELAYS.refresh * 3);
+        await v.settled();
+    });
+    return `${asked || 'nothing'}; ${v.checks() - before} check${v.checks() - before === 1 ? '' : 's'}`;
+}
+
+test("a job's end with nothing changed: one check, TIA Changes reads nothing, TIA History its commits", async (t) => {
+    const top = repo(t);
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    assert.equal(await jobEnds(v, top), `${HISTORY}; 1 check`);
+});
+
+test("a job's end after a write the watcher gave no event of: one check, and TIA Changes reads it", async (t) => {
+    const top = repo(t);
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    put(top, { [OTHER]: 'b2\n' });
+    assert.equal(await jobEnds(v, top.toUpperCase()), `${BOTH}; 1 check`, 'its folder in any case');
+});
+
+test("a job's end while the events of its export wait: one check for both", async (t) => {
+    const top = repo(t);
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    put(top, { [OTHER]: 'b2\n' });
+    assert.equal(await jobEnds(v, top, GIVES.save(top, OTHER)), `${BOTH}; 1 check`);
+});
+
+test("a job's end on a repo the window does not watch: nothing", async (t) => {
+    const top = repo(t);
+    const other = repo(t, true, 'Line');
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    assert.equal(await jobEnds(v, other), 'nothing; 0 checks');
+});

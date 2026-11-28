@@ -6,7 +6,9 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
-import { OPEN, PARTS, TiaStatusTabs } from '../src/tiaStatus';
+import { ARCHIVE, CHANGE_REPORT, FULL_EXPORT, SNAPSHOT } from '../src/jobCommands';
+import type { JobName } from '../src/jobs';
+import { BUTTONS, JOB, OPEN, PARTS, TiaStatusTabs, type TabJobs } from '../src/tiaStatus';
 import type { ProjectStatus } from '../src/workerClient';
 import type { Panel } from './agentsStub';
 import { delay } from './support';
@@ -29,7 +31,7 @@ function found(more: Partial<Parts> = {}, links: Record<string, { kind: 'file' |
 }
 
 // A tab of the project Line: answer(p) the next ask with p, writes the pages shown by the shell
-function start(t: { after: (fn: () => void) => void }) {
+function start(t: { after: (fn: () => void) => void }, jobs?: TabJobs) {
     stub.reset();
     agents.reset();
     const changed = new EventEmitter<void>();
@@ -48,6 +50,7 @@ function start(t: { after: (fn: () => void) => void }) {
         log: () => undefined,
         openExternal: async (u: vscode.Uri) => { opened.push(`${u.scheme} ${u.fsPath}`); return true; },
         showAgents: () => { shown++; },
+        jobs,
     });
     t.after(() => tabs.dispose());
     tabs.open('Line');
@@ -261,3 +264,59 @@ test('an answer after the tab was closed writes nothing', async (t) => {
     await s.answer(found());
     assert.deepEqual(s.writes, []);
 });
+
+// The jobs as the tab sees them: why each waits (waits[project], '' when it can start), told to change by changed;
+// ran, the commands clicked with their project
+function tabJobs() {
+    const changed = new EventEmitter<void>();
+    const waits: Record<string, string> = {};
+    const ran: string[] = [];
+    const jobs: TabJobs = {
+        waits: (name: string, job: JobName) => (job === 'change-report' ? '' : waits[name] ?? ''),
+        onDidChange: changed.event,
+        run: (command: string, name: string) => { ran.push(`${command} ${name}`); },
+    };
+    return { waits, ran, changed, jobs };
+}
+
+const buttons = (html: string) => [...html.matchAll(/<button class="act[^"]*" type="button" data-job="([^"]+)"[^>]*?( disabled)?>/g)]
+    .map((m) => `${m[1]}${m[2] ? ' disabled' : ''}`);
+
+test('the buttons of the jobs, in the part of the change reports: those on TIA disabled while a job waits, with why '
+    + 'under them; drawn again as that changes, by message', async (t) => {
+    const j = tabJobs();
+    const s = start(t, j.jobs);
+    await s.answer(found());
+    assert.deepEqual(buttons(s.writes[0]), BUTTONS.map((b) => b.command));
+    assert.match(s.writes[0], /<h3>Change reports<\/h3><div id="part-jobs"><div class="jobs">.*<\/div><div id="part-run">/);
+    assert.match(s.writes[0], /<p class="run plain why" role="status"><\/p>/);
+    j.waits.Line = 'Not now: a bridge is connected to this TIA.';
+    j.changed.fire();
+    const [posted] = s.panel().posted as { type: string; parts: Record<string, string> }[];
+    assert.deepEqual(Object.keys(posted.parts), ['jobs']);
+    assert.deepEqual(buttons(posted.parts.jobs), BUTTONS.map((b) => b.command + (b.job === 'change-report' ? '' : ' disabled')));
+    assert.match(posted.parts.jobs, /role="status">Not now: a bridge is connected to this TIA.<\/p>/);
+    j.changed.fire();
+    assert.equal(s.panel().posted.length, 1, 'the same: nothing posted');
+    s.panel().behind();
+    j.waits.Line = '';
+    j.changed.fire();
+    assert.equal(s.panel().posted.length, 1, 'hidden: nothing posted');
+});
+
+test("a button clicked runs its job's command on the tab's project; any other message nothing", async (t) => {
+    const j = tabJobs();
+    const s = start(t, j.jobs);
+    await s.answer(found());
+    for (const command of [FULL_EXPORT, SNAPSHOT, CHANGE_REPORT, ARCHIVE, 'workbench.action.quit', 42]) {
+        s.panel().send({ type: JOB, command });
+    }
+    assert.deepEqual(j.ran, [FULL_EXPORT, SNAPSHOT, CHANGE_REPORT, ARCHIVE].map((c) => `${c} Line`));
+});
+
+test('with no jobs given, no buttons', async (t) => {
+    const s = start(t);
+    await s.answer(found());
+    assert.match(s.writes[0], /<div id="part-jobs"><\/div>/);
+});
+

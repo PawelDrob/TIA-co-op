@@ -1,0 +1,80 @@
+// The stand-in of the part of VS Code's API the version-control jobs use (src/jobs.ts, src/jobCommands.ts), as
+// vscode.d.ts has it; vscodeStub.ts gives it as part of the module vscode. jobsUi holds what the tests set and what
+// was shown, each kept when it is called, in the same tick.
+//
+//   withProgress        a notification with progress: its options and each message reported, in order, and whether
+//                       its task has ended (done); the task gets a progress and a token that is never cancelled
+//   showQuickPick       its items' labels and options kept; the promise gives the next of jobsUi.answers that is one
+//                       of them (for canPickMany, the items whose labels the answer names), taken from the front, or
+//                       undefined (closed) when there is none. A pick of plain texts with no answer waiting is the
+//                       agents' (agentsStub.ts: agents.pick, agents.picks)
+//   showInputBox        its options kept; the promise gives the next of jobsUi.inputs, or undefined (closed)
+//   extensions.getExtension  the extension jobsUi.extensions holds under the id, else undefined
+//   env.appName         jobsUi.appName
+import { agentsWindow } from './agentsStub';
+
+export enum ProgressLocation { SourceControl = 1, Window = 10, Notification = 15 }
+
+export interface Shown {
+    options: { location: ProgressLocation; title?: string; cancellable?: boolean };
+    messages: string[];
+    done: boolean;
+}
+
+interface Item { label: string }
+
+export const jobsUi = {
+    progress: [] as Shown[],
+    picks: [] as { labels: string[]; options?: { placeHolder?: string; canPickMany?: boolean } }[],
+    answers: [] as (string | string[])[],
+    inputs: [] as (string | undefined)[],
+    boxes: [] as { prompt?: string; placeHolder?: string }[],
+    extensions: new Map<string, unknown>(),
+    appName: 'Visual Studio Code',
+    reset(): void {
+        this.progress = [];
+        this.picks = [];
+        this.answers = [];
+        this.inputs = [];
+        this.boxes = [];
+        this.extensions = new Map();
+        this.appName = 'Visual Studio Code';
+    },
+};
+
+const label = (i: string | Item) => (typeof i === 'string' ? i : i.label);
+
+export const jobsWindow = {
+    withProgress: <R>(options: Shown['options'],
+        task: (p: { report(v: { message?: string }): void }, token: unknown) => Thenable<R>): Thenable<R> => {
+        const shown: Shown = { options, messages: [], done: false };
+        jobsUi.progress.push(shown);
+        const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) };
+        const ended = Promise.resolve(task({ report: (v) => { if (v.message !== undefined) shown.messages.push(v.message); } }, token));
+        void ended.finally(() => { shown.done = true; });
+        return ended;
+    },
+    showQuickPick: async (items: readonly (string | Item)[] | Thenable<readonly (string | Item)[]>,
+        options?: { placeHolder?: string; canPickMany?: boolean }) => {
+        const list = await items;
+        const labels = list.map(label);
+        if (!jobsUi.answers.length && list.every((i) => typeof i === 'string')) {
+            return agentsWindow.showQuickPick(list as string[]);
+        }
+        jobsUi.picks.push({ labels, options });
+        const answer = jobsUi.answers.shift();
+        if (options?.canPickMany) {
+            const wanted = new Set(Array.isArray(answer) ? answer : answer === undefined ? [] : [answer]);
+            return answer === undefined ? undefined : list.filter((i) => wanted.has(label(i)));
+        }
+        return list.find((i) => label(i) === answer);
+    },
+    showInputBox: async (options?: { prompt?: string; placeHolder?: string }) => {
+        jobsUi.boxes.push({ ...options });
+        return jobsUi.inputs.shift();
+    },
+};
+
+export const jobsExtensions = {
+    getExtension: (id: string) => jobsUi.extensions.get(id),
+};

@@ -42,6 +42,9 @@
 //                                                      views, all repos; when the same, neither (but the button's)
 //   a new worker: Restart the worker, another clone    both, all repos (readAgain, from extension.ts): a read that
 //                                                      failed is tried again
+//   a job's end (jobCommands.ts)                       as an event of every kind of that repo at once, with those
+//                                                      that wait (Repos.wrote): TIA Changes as for the index, git's
+//                                                      state deciding; TIA History
 // Which answer a view shows when two reads are in flight is in its module's head; which repos, in repos.ts.
 //
 // NO_REPO, a context key, is true when the newest look for the repos found none. The views' welcome text (package.json,
