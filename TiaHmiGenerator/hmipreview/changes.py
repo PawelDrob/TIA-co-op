@@ -378,8 +378,9 @@ _ASKED = {**{kind: ('number', 'uses', 'stripped') for kind in DRAWN},
           **{kind: ('field_uses', 'stripped') for kind in EMBEDDED if kind not in DRAWN}}
 
 # A document is read once per content in a process that compares the same documents again and again (the VS Code
-# worker), the newest up to KEPT_BYTES of their bytes and texts: most of a comparison's time went to parsing every
-# screen of both sides, changed or not. Its text has at most as many characters as it has bytes.
+# worker), the newest up to KEPT_BYTES: most of a comparison's time went to parsing every screen of both sides,
+# changed or not. A document counts as twice its bytes, for its bytes and its text, which has at most as many
+# characters as it has bytes; its Number and links are not counted.
 KEPT_BYTES = 48 << 20
 _docs = Kept(KEPT_BYTES, lambda raw, doc: 2 * len(raw))     # bytes -> _Doc
 

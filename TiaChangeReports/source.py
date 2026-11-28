@@ -348,9 +348,10 @@ LOADED = ('.s7dcl', '.s7res', '.libinfo', '.xml')       # the files load() reads
 #                                                        grep's arguments: the key; its attributes, which make a file
 #                                                        binary: none with -a, which reads every file as text
 # A commit is kept only when named by its full id: a name such as HEAD is asked each time. Not followed: git's config
-# changed while the process runs (core.useReplaceRefs, grep.*), which a new process reads again. Kept: the newest up
-# to KEPT_BYTES of listings and of blobs, and KEPT_GREPS files of greps. A revision whose .xml files are all but
-# GREP_BY_NAME of them grepped before greps those by name.
+# changed while the process runs (core.useReplaceRefs, grep.*), which a new process reads again. Kept, the newest:
+# listings up to KEPT_BYTES of their output, blobs up to KEPT_BYTES of their bytes, and KEPT_GREPS entries of what a
+# grep found in a file, one for each file and grep, also where it found nothing (paths runs at most two greps of a
+# file). A grep of a revision greps the .xml files not kept for it by name when they are at most GREP_BY_NAME.
 KEPT_BYTES, KEPT_GREPS, GREP_BY_NAME = 64 << 20, 1 << 16, 64
 _FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 
