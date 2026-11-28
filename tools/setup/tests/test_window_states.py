@@ -109,19 +109,20 @@ class Server(Rows):
 
     def expected(self, user, local):
         """(state, [(the start of each text, its commands' starts)]): the verdict, then a fact of each entry there."""
-        said = {'this': "this clone's bridge.", 'clone': "a server that is not this clone's.", 'command': "a server that is not this clone's."}
+        said = {'this': "this clone's bridge.", 'clone': "a server setup cannot tell is this clone's.", 'command': "a server that is not this clone's."}
         facts = ([(f'For your Windows user, tia is {said[user]}', [])] if user != 'none' else []) + ([(f'In this folder, tia is {said[local]}', [])] if local != 'none' else [])
         if local in ('clone', 'command'):       # this folder's comes before your Windows user's
             too = ' too' if user == 'this' else ''
-            return 'missing', [(f"This folder's stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:", REMOVE_LOCAL), *facts]
+            return 'missing', [(f"This folder's MCP server tia stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:", REMOVE_LOCAL), *facts]
         if user == 'none' and local == 'this':
-            return 'todo', [('Registered for this folder only. Register adds it for your Windows user too, for sessions in other folders,', ['claude mcp add --scope user tia']), *facts]
+            return 'ok', [("Set up for this clone. To have this clone's for your Windows user too, for sessions in other folders, run this in a terminal, then press Refresh:",
+                           ['claude mcp add --scope user tia']), *facts]
         if user == 'none':
             return 'todo', [('Not registered. Register adds it for your Windows user,', ['claude mcp add --scope user tia'])]
         if user == 'this':
             return 'ok', [('Set up for this clone.', []), *facts]
         if local == 'none':
-            return 'todo', [("Not registered. Register adds it for this folder only, beside your Windows user's,", ['claude mcp add --scope local tia']), *facts]
+            return 'todo', [("Not registered for this folder. Register adds it for this folder only, beside your Windows user's,", ['claude mcp add --scope local tia']), *facts]
         return 'ok', [("Set up for this clone. To have this clone's for all folders, in place of the tia of your Windows user, run this in a terminal, then press Refresh and Register:",
                        ['claude mcp remove --scope user tia']), *facts]
 
@@ -189,17 +190,17 @@ class NoServer(Rows):
         for written, value in self.VALUES.items():
             with self.subTest(value=value, of='this folder'):
                 self.assert_row(self.claude_row(setup, {'projects': {here: {'mcpServers': {'tia': value}}}}),
-                                'In this folder, tia is none setup can read as a server.', f'In this folder, tia is {written}.')
+                                f'In this folder, tia is {written}, which setup cannot read as a server.', f'In this folder, tia is {written}.')
             with self.subTest(value=value, of='your Windows user'):
                 self.assert_row(self.claude_row(setup, {'mcpServers': {'tia': value}}),
-                                'For your Windows user, tia is none setup can read as a server.', f'For your Windows user, tia is {written}.')
+                                f'For your Windows user, tia is {written}, which setup cannot read as a server.', f'For your Windows user, tia is {written}.')
             with self.subTest(value=value, of='another spelling'):
                 self.assert_row(self.claude_row(setup, {'mcpServers': {'tia': this}, 'projects': {there: {'mcpServers': {'tia': value}}}}),
-                                f'In {there}, this folder in another spelling, tia is none setup can read as a server.',
+                                f'In {there}, this folder in another spelling, tia is {written}, which setup cannot read as a server.',
                                 f'In {there}, this folder in another spelling, tia is {written}.')
             with self.subTest(value=value, of='.mcp.json'):
                 self.assert_row(self.claude_row(setup, {}, value),
-                                "In this clone's .mcp.json, tia is none setup can read as a server.", f"In this clone's .mcp.json, tia is {written}.")
+                                f"In this clone's .mcp.json, tia is {written}, which setup cannot read as a server.", f"In this clone's .mcp.json, tia is {written}.")
 
     def test_each_row_of_vs_code_cursor_and_codex_says_so(self):
         setup = self.setup_module()
@@ -214,9 +215,9 @@ class NoServer(Rows):
                 path.write_text(text, encoding='utf-8')
                 row = model.topic_row(model.Look(clone=str(self.clone), claude='claude', findings={topic: step()}), topic)
                 verdict, said = row.text.split('\n')
-                self.assertTrue(verdict.startswith('It stays as it is. To have setup read it, put it in the form below, or take '), verdict)
+                self.assertTrue(verdict.startswith('MCP server tia stays as it is. To have setup read it, put it in the form below, or take '), verdict)
                 where = setup.short(path)
-                self.assert_row(row, f'In {where}, tia is none setup can read as a server.', f'In {where}, tia is {written}.')
+                self.assert_row(row, f'In {where}, tia is {written}, which setup cannot read as a server.', f'In {where}, tia is {written}.')
                 path.unlink()
 
 

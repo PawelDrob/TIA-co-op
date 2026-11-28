@@ -164,11 +164,12 @@ class TheWindowsChanges(SetupCase):
     def test_a_server_of_another_is_named_with_what_it_runs(self):
         # another clone's or another command: setup reads the path as text, so it tells neither from a link of this clone
         setup = self.setup_module()
-        for script in (str(self.temp / 'other' / 'TiaBridge' / 'TiaBridge.ps1'), str(self.temp / 'tool.ps1')):
+        for script, said in ((str(self.temp / 'other' / 'TiaBridge' / 'TiaBridge.ps1'), "a server setup cannot tell is this clone's"),
+                             (str(self.temp / 'tool.ps1'), "a server that is not this clone's")):
             with self.subTest(script):
                 server = self.server_of(setup, script)
-                self.assertIn("Register adds it for this folder only, beside your Windows user's,", server.text)
-                self.assertIn("For your Windows user, tia is a server that is not this clone's.", server.text)
+                self.assertIn("Not registered for this folder. Register adds it for this folder only, beside your Windows user's,", server.text)
+                self.assertIn(f"For your Windows user, tia is {said}.", server.text)
                 self.assertNotIn('another clone', server.text)
                 self.assertEqual(server.details, [f'For your Windows user, tia runs powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File {script}.'])
 

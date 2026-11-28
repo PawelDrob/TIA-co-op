@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T22:46:11-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T23:09:02-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -56,9 +56,10 @@ this clone's stays as it is.
   - **A fact line** (`fact`, a `note` under the verdict) says where the entry is and, from `said_of`, only what it is:
     this clone's bridge (`is_this_clone`: the one form setup writes and the user guide gives to paste, `type` stdio or
     none, `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File <script>`, the words in any case and nothing after
-    the script, where the script is this clone's `TiaBridge\TiaBridge.ps1` as text, case and the kind of slash aside; nothing is read from the
-    disk, so a junction, a hard link, a short name or `\\?\` is another path); for any other server (`is_server`: an
-    object with a `command` that is a text and not empty) the command it runs; for any other value the value, which
+    the script, where the script is this clone's `TiaBridge\TiaBridge.ps1` as text, with case, the kind of slash, `.`
+    and `..` and doubled slashes set aside (`same_path`); nothing is read from the disk, so a junction, a hard link, a
+    short name or `\\?\` is another path); for any other server (`is_server`: an object with a `command` that is a text
+    and not empty) the command it runs; for any other value the value, which
     setup cannot read as a server. ", turned off" follows where `tia` is turned off there. No fact line says what a
     session or a client starts, or what a person approves.
   - Which entries: VS Code's, Cursor's and Codex's one; for Claude Code your Windows user's, this folder's, each other
@@ -70,7 +71,7 @@ this clone's stays as it is.
   - Claude Code keeps a folder's entries under `projects`, keyed by the path a session was started in, with forward
     slashes and the drive in capitals, and reads that key only (`claude mcp get`). This folder's entry is under the key
     of setup's spelling of the clone, where `claude mcp add` writes it; another spelling is each other key that is this
-    folder as text, case aside.
+    folder as text, with case, `.` and `..` and doubled slashes set aside (`same_path`).
   - **The verdict** is `ok`, in the same words for each client (`<client>: MCP server tia`, for Claude Code with a
     choice after it where one stands), only where a session started in this folder starts this clone's bridge:
     for VS Code, Cursor and Codex, their entry is this clone's and on; for Claude Code, this folder's entry where it

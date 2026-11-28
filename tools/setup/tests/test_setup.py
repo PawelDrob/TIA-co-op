@@ -128,6 +128,12 @@ class SetupCase(unittest.TestCase):
     def answered(self, *more):
         return self.run_setup('--projects-root', r'C:\Work\Repos', *more)
 
+    def assert_only_the_line_is_pointed_to(self, out, topic):
+        """The person's list points to the client's line, and says nothing of an entry setup did not read."""
+        steps = out[out.index('A person does these'):]
+        self.assertIn(f'- For {topic}, do what its line above says.', steps)
+        self.assertNotRegex(steps, rf'[^\n]*{topic}[^\n]*\btia is\b')
+
     def calls(self):
         log = self.config / 'claude-calls.log'
         return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -449,10 +455,12 @@ class JsonClients(SetupCase):
                 self.assertEqual(code, 1, out)
                 self.assertIn(f'missing  {topic}: {path} {why}', out)
                 self.assertEqual(path.read_text(encoding='utf-8'), text)
+                self.assert_only_the_line_is_pointed_to(out, topic)
 
                 code, out = self.answered()
                 self.assertEqual(code, 0, out)
                 self.assertIn(f'warning  {topic}: {path} {why}', out)
+                self.assert_only_the_line_is_pointed_to(out, topic)
 
     def test_an_empty_file_or_one_with_a_byte_order_mark_is_read(self):
         for name, topic, path, key in self.each():
@@ -556,6 +564,12 @@ class Codex(SetupCase):
                 self.assertEqual(code, 1, out)
                 self.assertIn(f'missing  Codex: {self.codex()} cannot be read', out)
                 self.assertEqual(self.codex().read_text(encoding='utf-8'), text)
+                self.assert_only_the_line_is_pointed_to(out, 'Codex')
+        with self.subTest('a table Codex refuses'):
+            self.codex().write_text('[mcp_servers.tia]\n', encoding='utf-8')
+            code, out = self.answered('--client', 'codex')
+            self.assertIn(f'missing  Codex: Codex cannot load {self.codex()}', out)
+            self.assert_only_the_line_is_pointed_to(out, 'Codex')
 
     def test_found_by_its_folder_or_command_and_not_named_it_is_offered(self):
         self.fake('codex', '@echo x')
@@ -679,10 +693,10 @@ class WhatAnEntryStarts(SetupCase):
         lines, steps = read
         topic = self.TOPICS[client]
         self.assertEqual(len(lines), 2, lines)
-        self.assertTrue(lines[0].startswith(f'warning  {topic}: MCP server tia stays as it is. To have setup read it, put it in the form setup writes, '
+        self.assertTrue(lines[0].startswith(f"warning  {topic}: MCP server tia stays as it is. For setup to tell it is this clone's, put it in the form setup writes, "
                                             f'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File {subprocess.list2cmdline([self.script()])}, or '), lines)
         self.assertRegex(lines[1], rf'^         {topic}: in .+, tia runs ')
-        self.assertIn(f'- In {self.TOPICS[client]}, tia is not yet the one setup writes for this clone: do what its line above says.', steps)
+        self.assertIn(f'- For {self.TOPICS[client]}, do what its line above says.', steps)
         self.assertNotIn('starts the bridge yet', steps)
 
     def assert_beside_yours(self, entry):
@@ -691,7 +705,7 @@ class WhatAnEntryStarts(SetupCase):
         path, text = self.put('claude', entry)
         _, out = self.answered()
         self.assertIn("found    Claude Code: no MCP server tia of this clone for this folder only, beside your Windows user's. --client claude-code adds it", out)
-        self.assertIn('- In Claude Code, tia is not yet the one setup writes for this clone: do what its line above says.', out)
+        self.assertIn('- For Claude Code, do what its line above says.', out)
         self.assertEqual(path.read_text(encoding='utf-8'), text)
         self.assertFalse(self.user_settings.exists())
         _, out = self.answered('--client', 'claude-code')
@@ -994,11 +1008,14 @@ class FollowedWordForWord(SetupCase):
         self.assert_only_verdicts_say_what_starts(out)
         if self.claims_ok(out, client):
             self.assertTrue(self.starts_here(client), f'rule 1: ok said, and no session here starts this clone\'s bridge:\n{out}')
+        if self.starts_here(client):     # the other way: ok, or done where this run wrote it
+            self.assertTrue(any(line.startswith(('ok ', 'done ')) for line in self.lines_of(out, client)),
+                            f'rule 1: a session here starts this clone\'s bridge, and no ok:\n{out}')
         if 'starts the bridge yet' in steps:     # how to name a client: only where no line of a client warns or gives a step
             self.assertEqual([line for line in self.client_lines(out) if line.startswith(('warning ', 'missing '))], [], f'rule 4:\n{out}')
         todo, flagged = self.steps_given(out, client)
         if flagged and not self.starts_here(client):
-            self.assertRegex(steps, rf'- (In|Turn on tia in) [^\n]*{topic}[^\n]*(its line above says|their lines above say)', f'the list does not point to the line:\n{out}')
+            self.assertRegex(steps, rf'- (For|Turn on tia in) [^\n]*{topic}[^\n]*(its line above says|their lines above say)', f'the list does not point to the line:\n{out}')
 
     def follow(self, client, flags, rounds=3):
         """Runs setup with flags, does every step it gives of the client, in its lines and in the person's list, and runs it
@@ -1321,8 +1338,26 @@ class EveryType(SetupCase):
                     continue
                 self.assertEqual(said.kind, 'none')
                 self.assertEqual(said.line, f'is {setup.written(entry)}, which setup cannot read as a server{then}')
-                self.assertEqual((said.shown, said.detail), (f'none setup can read as a server{then}', f'is {setup.written(entry)}'))
+                self.assertEqual((said.shown, said.detail), (f'{setup.written(entry)}, which setup cannot read as a server{then}', f'is {setup.written(entry)}'))
                 self.assertNotRegex(said.line.replace(setup.written(entry), ''), r'\bruns\b')
+
+    def test_a_path_is_the_same_with_case_slashes_dots_and_doubled_slashes_set_aside(self):
+        """same_path, by which setup reads this clone's script in an entry and another spelling of this folder: as text,
+        with case, the kind of slash, . and .. and doubled slashes set aside."""
+        setup = self.setup_module()
+        script, parent, name = str(self.clone / 'TiaBridge' / 'TiaBridge.ps1'), self.clone.parent.as_posix(), self.clone.name
+        for same in (script.upper(), script.replace('\\', '/'), str(self.clone / 'x' / '..' / 'TiaBridge' / 'TiaBridge.ps1'),
+                     str(self.clone / '.' / 'TiaBridge' / 'TiaBridge.ps1'), script.replace('\\TiaBridge\\', '\\\\TiaBridge\\\\')):
+            with self.subTest(same):
+                self.assertTrue(setup.same_path(same, script))
+                self.assertTrue(setup.is_this_clone({**self.entry(), 'args': [*SCRIPT_ARGS, same]}))
+        for other in (str(self.temp / 'other' / 'TiaBridge' / 'TiaBridge.ps1'), script + 'x', str(self.clone / 'x' / 'TiaBridge' / 'TiaBridge.ps1')):
+            with self.subTest(other):
+                self.assertFalse(setup.same_path(other, script))
+        for key in (f'{parent}/x/../{name}', f'{parent}/./{name}', f'{parent}//{name}', self.clone.as_posix().upper()):
+            with self.subTest(key):
+                tia = setup.claude_tia({'projects': {key: {'mcpServers': {'tia': self.entry()}}}})
+                self.assertEqual([spelling for spelling, *_ in tia.spellings], [key])
 
 
 class ClaudeCodeScopes(SetupCase):
@@ -1558,7 +1593,7 @@ class WhatIsMissing(SetupCase):
         self.assertEqual(len([c for c in self.calls() if c[:2] == ['mcp', 'add']]), adds)
         self.assertIn(other, out)
 
-    def test_this_clone_takes_user_scope_once_that_is_free(self):
+    def test_this_clone_is_ok_here_with_user_scope_a_choice_once_that_is_free(self):
         state = {'mcpServers': {'tia': {'type': 'stdio', 'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, r'C:\other\TiaBridge\TiaBridge.ps1']}}}
         state_file = self.config / '.claude.json'
         state_file.write_text(json.dumps(state))
@@ -1570,8 +1605,9 @@ class WhatIsMissing(SetupCase):
         code, out = self.answered()
 
         self.assertEqual(code, 0, out)
-        script = str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')
-        self.assertEqual(json.loads(state_file.read_text())['mcpServers']['tia']['args'][-1], script)
+        self.assertIn("ok       Claude Code: MCP server tia. To have this clone's for your Windows user too, for sessions in other folders: "
+                      'in a terminal, claude mcp add --scope user tia -- powershell.exe', out)
+        self.assertNotIn('tia', json.loads(state_file.read_text())['mcpServers'])
 
     def test_a_clone_whose_sessions_get_no_locale_is_named(self):
         # Without LANG, Git Bash's grep aborts on -i with fixed strings and leaves a grep.exe.stackdump.
