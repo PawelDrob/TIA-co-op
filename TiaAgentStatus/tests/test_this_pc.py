@@ -1,7 +1,9 @@
-"""The tests' base (__init__.py): a test that leaves the settings file out reads the guard's, not this tree's."""
+"""The tests' base (__init__.py): a test that leaves the settings file out reads the guard's, not this tree's; each reader
+reads state.BRIDGE_SETTINGS when called."""
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from TiaAgentStatus import reportrun, state, statusline, tests
 from TiaAgentStatus.tests.fakes import FakeProcesses, tempdir
@@ -17,12 +19,16 @@ class ThisPC(unittest.TestCase):
         self.assertFalse(os.path.exists(state.BRIDGE_SETTINGS), 'no test leaves it behind')
         self.assertTrue(same(os.path.join(tempfile.gettempdir(), os.path.basename(tests.GUARD)), tests.GUARD))
 
-    def test_each_reader_of_the_settings_reads_the_guards_when_given_none(self):
-        """Each says the file it read: the guard's, written for this test only."""
-        with open(state.BRIDGE_SETTINGS, 'w') as f:
+    def test_each_reader_of_the_settings_reads_it_when_called(self):
+        """Each, given no file, says the one state.BRIDGE_SETTINGS names at the call: a second file set here, not the
+        guard's, which a default bound when the function was defined would still name, whatever the import order."""
+        second = os.path.join(tempdir(self), 'settings.json')
+        with open(second, 'w') as f:
             f.write('{ not json')
-        self.addCleanup(os.remove, state.BRIDGE_SETTINGS)
-        said = f'{state.BRIDGE_SETTINGS} is not strict JSON'
+        patch = mock.patch.object(state, 'BRIDGE_SETTINGS', second)
+        patch.start()
+        self.addCleanup(patch.stop)
+        said = f'{second} is not strict JSON'
         for name, call in (('bridge_settings', state.bridge_settings), ('projects_root', state.projects_root),
                            ('sessions_dir', state.sessions_dir),
                            ('McpBridge', lambda: reportrun.McpBridge(tempdir(self), 'zzLine'))):
