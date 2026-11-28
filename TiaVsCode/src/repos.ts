@@ -5,8 +5,10 @@
 //                      while an older look ran waits for the newer one
 //   foldersChanged() the workspace's folders changed: the next list() asks again, and the repos no longer listed are
 //                   no longer watched
-//   wrote(repo)     a program wrote the repo and is done (a job ended): onDidChange of every kind at once, with the
-//                   events that wait
+//   wrote(repo)     -> the repo's top folder as watched: a program wrote the repo and is done (a job ended),
+//                   onDidChange of every kind at once, with the events that wait. The repo is found by its real path,
+//                   so one the window opened through a junction or a mapped drive is the same; undefined for one not
+//                   watched
 //   onDidFind       the repos found, once each is watched. Only the newest look for them fires it and changes what is
 //                   watched: an older look that ends later, its git slower, changes nothing
 //   onDidChange     {top, files, head, refs, reports, paths}: what changed in a repo, `delay` ms after the last of its
@@ -233,11 +235,12 @@ export class Repos implements vscode.Disposable {
                 w.paths.add(rel.split(path.sep).join('/'));
             }
         }
-        this.fire(top, w, e);
+        this.fire(w, e);
     }
 
     // An event of the kinds e, with those that wait: fired `wait` ms after the last
-    private fire(top: string, w: Watched, e: typeof NONE, wait = this.delay): void {
+    private fire(w: Watched, e: typeof NONE, wait = this.delay): void {
+        const top = w.top;
         for (const k of Object.keys(NONE) as (keyof typeof NONE)[]) {
             w.waiting[k] ||= e[k];
         }
@@ -253,15 +256,17 @@ export class Repos implements vscode.Disposable {
         }, wait);
     }
 
-    // A program wrote the repo whose folder is repo, in any case, and is done with it (a job ended, jobCommands.ts):
-    // an event of each kind at once, with those that wait; nothing for a repo not watched. The views then read only
-    // what git gives otherwise, and a write whose events the watcher missed is read all the same. An event of the
-    // job's last writes that comes after it is fired as any is
-    wrote(repo: string): void {
-        const w = this.watched.get(key(repo));
+    // A program wrote the repo whose folder is repo and is done with it (a job ended, jobCommands.ts): an event of
+    // each kind at once, with those that wait. The views then read only what git gives otherwise, and a write whose
+    // events the watcher missed is read all the same. An event of the job's last writes that comes after it is fired
+    // as any is
+    wrote(repo: string): string | undefined {
+        const k = key(real(repo));
+        const w = this.watched.get(key(repo)) ?? [...this.watched.values()].find((x) => key(real(x.top)) === k);
         if (w) {
-            this.fire(w.top, w, { files: true, head: true, refs: true, reports: true }, 0);
+            this.fire(w, { files: true, head: true, refs: true, reports: true }, 0);
         }
+        return w?.top;
     }
 
     private unwatch(k: string): void {
@@ -269,6 +274,15 @@ export class Repos implements vscode.Disposable {
         clearTimeout(w?.timer);
         w?.disposables.forEach((d) => d.dispose());
         this.watched.delete(k);
+    }
+}
+
+// A folder's real path, its junctions and mapped drives followed; the path as given when it cannot be read
+function real(p: string): string {
+    try {
+        return fs.realpathSync.native(p);
+    } catch {
+        return p;
     }
 }
 

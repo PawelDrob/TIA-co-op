@@ -51,12 +51,12 @@ export const JOB = 'tia-status-job';            // the page's message: a job's b
 export const SLOTS = ['summary', 'now', 'tia', 'preview', 'jobs', 'run', 'reports', 'history'] as const;
 
 // The buttons of the jobs, in their order: the command each runs, and the job whose wait disables it
-export const BUTTONS: readonly { command: string; job: JobName; label: string; what: string }[] = [
+export const BUTTONS: readonly { command: string; job: JobName; label: string; what: string; main?: true }[] = [
     { command: FULL_EXPORT, job: 'full-export', label: 'Full export', what: 'Export what changed in TIA into the working tree' },
     { command: FULL_EXPORT_EVERY, job: 'full-export', label: 'Full export, every object',
         what: 'Export every object of TIA into the working tree' },
     { command: SNAPSHOT, job: 'snapshot-report', label: 'Snapshot & change report',
-        what: 'Export, commit and make a change report' },
+        what: 'Export, commit and make a change report', main: true },
     { command: SELECTIVE, job: 'selective-export', label: 'Selective export', what: 'Export objects of one kind by name' },
     { command: ARCHIVE, job: 'archive', label: 'Archive (.zap20)', what: 'An archive of the project in archives\\' },
     { command: CHANGE_REPORT, job: 'change-report', label: 'Create change report',
@@ -157,10 +157,10 @@ export function jobsHtml(name: string, jobs: TabJobs | undefined): string {
         return '';
     }
     let why = '';
-    const buttons = BUTTONS.map((b, i) => {
+    const buttons = BUTTONS.map((b) => {
         const waits = jobs.waits(name, b.job);
         why ||= waits;
-        return `<button class="act${i === 2 ? ' main' : ''}" type="button" data-job="${escapeHtml(b.command)}"`
+        return `<button class="act${b.main ? ' main' : ''}" type="button" data-job="${escapeHtml(b.command)}"`
             + ` title="${escapeHtml(b.what)}"${waits ? ' disabled' : ''}>${escapeHtml(b.label)}</button>`;
     }).join('');
     return `<div class="jobs">${buttons}</div><p class="run plain why" role="status">${escapeHtml(why)}</p>`;

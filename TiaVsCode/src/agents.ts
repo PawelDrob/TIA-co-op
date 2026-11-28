@@ -20,6 +20,7 @@
 // An error is logged and shown by the views, not in a message: no person asked for this. After the nth error in a row
 // the next ask waits POLL.unfocused * 2^(n-1) ms, at most ERROR_MS, so that a worker that cannot start is not started
 // every second; the focus got and the folders changed do not ask before.
+import * as fs from 'node:fs';
 import * as vscode from 'vscode';
 import { AGENTS_VIEW, AgentsTree, notRead, OPEN_STATUS, READING } from './agentsTree';
 import { registerJobCommands, type JobCommandServices } from './jobCommands';
@@ -151,10 +152,30 @@ export interface AgentsServices {
 
 export const SHOW = 'Show';
 
+// The folders, each followed by its real path where that is another (a junction, a mapped drive): a project the window
+// opened so is still the one under the projects root (the worker's opened), whose jobs it follows
+export function withReal(folders: string[]): string[] {
+    const out: string[] = [];
+    for (const f of folders) {
+        let r = f;
+        try {
+            r = fs.realpathSync.native(f);
+        } catch {
+            // not there: as given
+        }
+        for (const x of [f, r]) {
+            if (!out.includes(x)) {
+                out.push(x);
+            }
+        }
+    }
+    return out;
+}
+
 export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     const settings = () => vscode.workspace.getConfiguration('tiaCoop');
     const agents = new Agents(s.worker, {
-        workspace: () => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+        workspace: () => withReal((vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)),
         log: s.log, delays: s.delays,
     });
     const showAgents = () => void vscode.commands.executeCommand(`${AGENTS_VIEW}.focus`);

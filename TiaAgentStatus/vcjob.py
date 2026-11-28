@@ -21,7 +21,9 @@ snapshot-report   the report run's export, commit and change report, in a repo w
                   the export does not hold the whole project.
 selective-export  export of objects of one kind by name, of one device or library, into the working tree.
 archive           an archive of the project (.zap20) in archives\\ of the repo.
-change-report     the change report of two commits, or of a commit and the working tree, into changes\\reports\\: git
+list              the names of the objects of one kind in TIA, with their folders, in the record: what a caller offers
+                  to pick from for a selective-export.
+change-report    the change report of two commits, or of a commit and the working tree, into changes\\reports\\: git
                   only, no TIA, no bridge, no record.
 
 Each progress line of the bridge's stderr is in the record as progress (reportrun.fold_progress), and with --jsonl each

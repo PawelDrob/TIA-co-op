@@ -118,9 +118,15 @@ test('what a job waits for: a run here that attaches to TIA, in the words of the
     }
     const report = j.start({ job: 'change-report', project: 'Line', repo: REPO });
     assert.equal(j.waits('Line', 'change-report'), '');
+    // the snapshot made while it ran says so too
+    j.seen(snapshot([project({ waits: 'Not now: VS Code runs the job snapshot-report of Other.' }),
+        project({ name: 'Other', waits: 'Not now: VS Code runs the job snapshot-report of Other.' })]));
     started[0].say({ type: 'result', outcome: 'refused', text: 'Not now.' });
     await run.ended;
-    assert.equal(j.waits('Other', 'list'), '', 'its end: the snapshot again');
+    assert.equal(j.waits('Other', 'list'), '', 'its end: not its words in the snapshot before it ended');
+    j.seen(snapshot([project({ name: 'Other', waits: 'Not now: VS Code runs the job snapshot-report of Other.' })]));
+    assert.equal(j.waits('Other', 'list'), 'Not now: VS Code runs the job snapshot-report of Other.',
+        'a snapshot after its end: its words, whose job runs');
     assert.equal(report.done, false);
 });
 
@@ -144,7 +150,8 @@ test('a job seen running on a project the window has open is followed: its step 
     j.seen(snapshot([project({ lastJob: last })]));
     assert.deepEqual(await run.ended, last);
     assert.deepEqual(lines, ['info Full export of Line: running, Other runs it; followed from now on',
-        'warn Full export of Line: warnings: Kept 1.']);
+        'info Full export of Line: full export', 'info Full export of Line: blocks',
+        'warn Full export of Line: warnings: Kept 1.'], 'each step and part once');
     j.seen(snapshot([project({ job: running() })]));
     assert.equal(j.runs.length, 0, 'a snapshot made before its end does not follow it again');
 });

@@ -18,13 +18,14 @@
 //   - services.wrote(repo): the views of the repo read again through their one path (repos.ts, Repos.wrote),
 //     the snapshot asked again (Change Reports, TIA Agents, the TIA Status tabs), VS Code's Git view refreshed
 //   - done or same: an information with its text, warnings a warning, refused a warning with the job's words,
-//     failed an error; with Open in Browser when it made a change report, Show Output when not done. A list of names
-//     ends in its pick, and says only what is not done
+//     failed an error; with Open in Browser when it made a change report, Show Output when not done or same. A list
+//     of names ends in its pick, or says that TIA holds none, and says only what is not done
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { git } from './git';
-import { JOBS, type JobName, type JobRun, type Jobs, type JobSpec, progressText } from './jobs';
+import { done, JOBS, type JobName, type JobRun, type Jobs, type JobSpec, progressText } from './jobs';
+import { REPORTS } from './repos';
 import type { CommitPage, JobRecord, Log, ProjectLine, StatusSnapshot } from './workerClient';
 
 export const FULL_EXPORT = 'tiaCoop.fullExport';
@@ -41,7 +42,6 @@ export const SHOW_OUTPUT = 'Show Output';
 export const FROM_TIA = 'Pick from the names in TIA';
 export const TYPED = 'Type names or wildcards';
 export const WORKING_TREE = 'Working tree';
-export const REPORTS = path.join('changes', 'reports');
 
 // The kinds the bridge exports by name, as its list and export take them (TiaBridge\Tools\Plc.ps1, Hmi.ps1,
 // Library.ps1: Register-ObjectKind; a test holds the names to them), with the words of their description
@@ -105,11 +105,11 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         return name ? projects().find((x) => x.name === name) : undefined;
     };
 
-    // Why a job cannot start now, said; true when it can
-    const free = (p: ProjectLine, job: JobName): boolean => {
-        const why = s.jobs.waits(p.name, job);
+    // Whether the job can start on the project now; when not, why is said
+    const canStart = (project: string, job: JobName): boolean => {
+        const why = s.jobs.waits(project, job);
         if (why) {
-            s.log('info', `${JOBS[job].title} of ${p.name}: ${why}`);
+            s.log('info', `${JOBS[job].title} of ${project}: ${why}`);
             void vscode.window.showWarningMessage(why);
         }
         return !why;
@@ -117,7 +117,7 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
 
     // A job on the projects root the snapshot read, the one the project's path lies in
     const start = (spec: JobSpec): JobRun | undefined => {
-        if (!free({ name: spec.project } as ProjectLine, spec.job)) {
+        if (!canStart(spec.project, spec.job)) {
             return undefined;
         }
         try {
@@ -128,16 +128,17 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         }
     };
 
-    const simple = (job: JobName, more: Partial<JobSpec> = {}) => async (arg: unknown) => {
+    // A job that asks nothing more than its project
+    const onProject = (job: JobName, more: Partial<JobSpec> = {}) => async (arg: unknown) => {
         const p = await project(arg);
-        if (p && free(p, job)) {
+        if (p && canStart(p.name, job)) {
             start({ job, project: p.name, repo: p.path, ...more });
         }
     };
 
     const snapshot = async (arg: unknown) => {
         const p = await project(arg);
-        if (!p || !free(p, 'snapshot-report')) {
+        if (!p || !canStart(p.name, 'snapshot-report')) {
             return;
         }
         const chosen = await vscode.window.showWarningMessage(`Snapshot & change report of ${p.name}: exports the `
@@ -189,7 +190,7 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
 
     const selective = async (arg: unknown) => {
         const p = await project(arg);
-        if (!p || !free(p, 'selective-export')) {
+        if (!p || !canStart(p.name, 'selective-export')) {
             return;
         }
         const kind = await vscode.window.showQuickPick(EXPORT_KINDS.map((k) => ({ label: k.kind, description: k.what })),
@@ -215,8 +216,13 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
             if (!r || r.outcome !== 'done') {
                 return;
             }
+            if (!r.names?.length) {
+                void vscode.window.showInformationMessage(`TIA holds no ${kind.label} objects in ${p.name}`
+                    + `${device ? ` on ${device}` : ''}.`);
+                return;
+            }
             const picked = await vscode.window.showQuickPick(
-                (r.names ?? []).map((n) => ({ label: n.name, description: n.folder })),
+                r.names.map((n) => ({ label: n.name, description: n.folder })),
                 { placeHolder: `The ${kind.label} objects to export`, canPickMany: true });
             names = picked?.map((n) => n.label);
         } else if (how?.label === TYPED) {
@@ -229,10 +235,10 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         }
     };
 
-    // The progress of each run, and its end; disposed, none is shown any more, as the window closes
-    let gone!: () => void;
-    const disposed = new Promise<void>((resolve) => { gone = resolve; });
-    let closing = false;
+    // The progress of each run, and its end; once disposed, as the window closes, neither is shown any more
+    let closed = false;
+    let close!: () => void;
+    const closing = new Promise<void>((resolve) => { close = resolve; });
     const follow = (run: JobRun) => {
         void vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: run.title },
             (progress) => {
@@ -240,12 +246,12 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
                 report();
                 const timer = setInterval(report, 1_000);
                 const listening = run.onDidChange(report);
-                return Promise.race([run.ended, disposed]).finally(() => {
+                return Promise.race([run.ended, closing]).finally(() => {
                     clearInterval(timer);
                     listening.dispose();
                 });
             });
-        void run.ended.then((r) => closing ? undefined : ended(run, r));
+        void run.ended.then((r) => closed ? undefined : ended(run, r));
     };
 
     const ended = async (run: JobRun, r: JobRecord) => {
@@ -254,11 +260,11 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
             return;
         }
         const page = r.page && (run.spec.job === 'change-report' ? path.join(run.spec.repo, r.page)
-            : path.join(run.spec.repo, REPORTS, r.page));
+            : path.join(run.spec.repo, ...REPORTS, r.page));
         const items = page ? [OPEN_IN_BROWSER] : [];
         const text = `${run.title}: ${r.text ?? r.outcome ?? 'ended'}`;
         let chosen: string | undefined;
-        if (r.outcome === 'done' || r.outcome === 'same') {
+        if (done(r.outcome)) {
             chosen = await vscode.window.showInformationMessage(text, ...items);
         } else if (r.outcome === 'failed') {
             chosen = await vscode.window.showErrorMessage(text, ...items, SHOW_OUTPUT);
@@ -276,14 +282,14 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         follow(run);
     }
     return [
-        { dispose: () => { closing = true; gone(); } },
+        { dispose: () => { closed = true; close(); } },
         s.jobs.onDidStart(follow),
-        vscode.commands.registerCommand(FULL_EXPORT, simple('full-export')),
-        vscode.commands.registerCommand(FULL_EXPORT_EVERY, simple('full-export', { full: true })),
+        vscode.commands.registerCommand(FULL_EXPORT, onProject('full-export')),
+        vscode.commands.registerCommand(FULL_EXPORT_EVERY, onProject('full-export', { full: true })),
         vscode.commands.registerCommand(SNAPSHOT, snapshot),
         vscode.commands.registerCommand(CHANGE_REPORT, changeReport),
         vscode.commands.registerCommand(SELECTIVE, selective),
-        vscode.commands.registerCommand(ARCHIVE, simple('archive')),
+        vscode.commands.registerCommand(ARCHIVE, onProject('archive')),
     ];
 }
 

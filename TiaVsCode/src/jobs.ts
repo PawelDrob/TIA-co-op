@@ -10,6 +10,10 @@
 //   progressText(step, p, ms)  -> what its progress says: the part with n/of, skipped and failed, else the step, and
 //                                 the time since it started (m:ss)
 //   outputLine(title, line)    -> the TIA Bridge output's line of a JSON line, undefined for one it does not get
+//   elapsed(ms), stepText(step) the time as m:ss, a step of the record in words
+//   done(outcome)              -> whether a job's outcome is done or same: anything else is said as a warning
+//   JobRun                     one run: its spec, who runs it, pid, step, progress; ended, the record it ends with
+//   GONE                       the end of a run followed whose job ended without a word
 //
 //   new Jobs(options)          the runs:
 //     start(spec)              -> a run of the job, started now, with no wait: vc-job --detach starts the job as a
@@ -17,16 +21,18 @@
 //                                 until it ends. SetupError (python.ts) when the clone or its .venv is not there
 //     seen(snapshot)           each snapshot of the agents (agents.ts): a job of a project the window has open that runs
 //                              and no run here follows is followed from now on (attached), its step and progress
-//                              from each snapshot; an attached run ends when the snapshot has the job no more, with
+//                              from each snapshot, each step and part to the log; an attached run ends when the snapshot has the job no more, with
 //                              the project's lastJob of the same start, else as gone
 //     waits(project, job)      -> why the job cannot start now, '' when it can: a job that attaches to TIA waits while
 //                              a run here that attaches runs or starts (in the words of the job's own refusal), else
-//                              as the snapshot's waits of the project says. change-report waits for nothing
+//                              as the snapshot's waits of the project says, but for the words of a run here that has
+//                              ended since that snapshot. change-report waits for nothing
 //     onDidStart, onDidChange  a run started or attached; any run started, attached or ended
 //
 // A run started here ends at its result line; when its stdout ends without one (the job's process ended, or could
 // not start), it ends failed, with the last lines of its stderr. Its JSON lines and stderr go to the log as they come,
-// each step, the start and end of each part, each object that failed and the end, not each object. A job ended here
+// each step, the start and end of each part, each object that failed and the end, not each object; an object or part
+// that failed, an end not done or same, and stderr as warnings. A job ended here
 // is not attached again from a snapshot made before its end (its start).
 import type { ChildProcess } from 'node:child_process';
 import { spawn as nodeSpawn } from 'node:child_process';
@@ -36,6 +42,13 @@ import { interpreter, startPython, type Spawn } from './python';
 import type { JobProgress, JobRecord, Log, StatusSnapshot } from './workerClient';
 
 export type JobName = 'full-export' | 'snapshot-report' | 'selective-export' | 'archive' | 'list' | 'change-report';
+export const REPORT_RUN = 'report-run';         // the record's job of the dashboard's report run (reportrun.CLIENT)
+
+export const done = (outcome: string | undefined) => outcome === 'done' || outcome === 'same';
+
+// The words of the job's own refusal while a run of job on project goes on (reportrun.going)
+export const going = (caller: string, job: string, project: string) =>
+    `Not now: ${caller} runs the job ${job} of ${project}.`;
 
 export const JOBS: Readonly<Record<JobName, { title: string; tia: boolean }>> = {
     'full-export': { title: 'Full export', tia: true },
@@ -269,6 +282,7 @@ export interface JobsOptions {
 }
 
 const key = (p: string) => p.replace(/[\\/]+$/, '').toLowerCase();
+const endKey = (repo: string, started: string | undefined) => `${key(repo)}\0${started}`;
 
 export class Jobs implements vscode.Disposable {
     readonly runs: JobRun[] = [];
@@ -276,7 +290,8 @@ export class Jobs implements vscode.Disposable {
     readonly onDidStart = this.started.event;
     private readonly changed = new vscode.EventEmitter<void>();
     readonly onDidChange = this.changed.event;
-    private readonly endedHere = new Set<string>();         // repo and record start of each run ended
+    private readonly endedHere = new Set<string>();         // repo and record start of each run ended (endKey)
+    private readonly endedSince = new Set<string>();        // the words of the runs ended since the last snapshot
     private readonly children = new Set<ChildProcess>();
     private latest?: StatusSnapshot;
     private disposed = false;
@@ -293,9 +308,10 @@ export class Jobs implements vscode.Disposable {
         }
         const mine = this.runs.find((r) => !r.done && JOBS[r.spec.job].tia);
         if (mine) {
-            return `Not now: ${mine.caller} runs the job ${mine.spec.job} of ${mine.spec.project}.`;
+            return going(mine.caller, mine.spec.job, mine.spec.project);
         }
-        return this.latest?.projects?.find((p) => p.name === project)?.waits ?? '';
+        const why = this.latest?.projects?.find((p) => p.name === project)?.waits ?? '';
+        return this.endedSince.has(why) ? '' : why;
     }
 
     start(spec: JobSpec): JobRun {
@@ -315,8 +331,10 @@ export class Jobs implements vscode.Disposable {
                 return;
             }
             const out = outputLine(run.title, line);
+            const bad = line.type === 'result' ? !done(line.outcome)
+                : line.type === 'progress' && (line.event.ok === false || Number(line.event.failed) > 0);
             if (out) {
-                this.log(line.type === 'result' && line.outcome !== 'done' && line.outcome !== 'same' ? 'warn' : 'info', out);
+                this.log(bad ? 'warn' : 'info', out);
             }
             run.take(line);
         });
@@ -340,6 +358,7 @@ export class Jobs implements vscode.Disposable {
 
     seen(s: StatusSnapshot): void {
         this.latest = s.error ? undefined : s;
+        this.endedSince.clear();
         if (s.error || !s.projects) {
             this.changed.fire();
             return;
@@ -349,7 +368,7 @@ export class Jobs implements vscode.Disposable {
             const run = this.runs.find((r) => r.attached && !r.done && key(r.spec.repo) === key(p.path));
             if (run) {
                 if (p.job && p.job.started === run.recordStart) {
-                    run.update(p.job.step, p.job.progress);
+                    this.follow(run, p.job.step, p.job.progress);
                 } else {
                     const last = p.lastJob && p.lastJob.started === run.recordStart ? p.lastJob : undefined;
                     run.finish(last ?? { outcome: 'failed', text: GONE });
@@ -357,28 +376,41 @@ export class Jobs implements vscode.Disposable {
                 continue;
             }
             const job = p.job;
-            if (!opened.has(p.name) || !job || job.name === 'report-run' || !(job.name in JOBS)
-                || this.endedHere.has(`${key(p.path)}\0${job.started}`)
+            if (!opened.has(p.name) || !job || job.name === REPORT_RUN || !(job.name in JOBS)
+                || this.endedHere.has(endKey(p.path, job.started))
                 || this.runs.some((r) => !r.done && key(r.spec.repo) === key(p.path) && r.spec.job === job.name)) {
                 continue;
             }
             const at = job.started ? Date.parse(job.started) : NaN;
             const attached = new JobRun({ job: job.name as JobName, project: p.name, repo: p.path }, job.caller ?? 'vc-job',
                 true, Number.isNaN(at) ? this.now() : at, job.started);
-            attached.update(job.step, job.progress);
             this.log('info', `${attached.title}: running, ${job.caller ?? 'vc-job'} runs it; followed from now on`);
+            this.follow(attached, job.step, job.progress);
             this.add(attached);
         }
         this.changed.fire();
     }
 
+    // A run attached: its step and progress of a snapshot, a step or part that is another to the log
+    private follow(run: JobRun, step: string | undefined, progress: JobProgress | null | undefined): void {
+        const part = (p: JobProgress | null | undefined) => [p?.part, p?.device].filter(Boolean).join(' ');
+        if (step && step !== run.step) {
+            this.log('info', `${run.title}: ${stepText(step)}`);
+        }
+        if (part(progress) && part(progress) !== part(run.progress)) {
+            this.log('info', `${run.title}: ${part(progress)}`);
+        }
+        run.update(step, progress);
+    }
+
     private add(run: JobRun): void {
         this.runs.push(run);
         void run.ended.then((r) => {
-            this.endedHere.add(`${key(run.spec.repo)}\0${r.started ?? run.recordStart}`);
+            this.endedHere.add(endKey(run.spec.repo, r.started ?? run.recordStart));
+            this.endedSince.add(going(run.caller, run.spec.job, run.spec.project));
             this.runs.splice(this.runs.indexOf(run), 1);
             if (run.attached && r.text) {
-                this.log(r.outcome === 'done' || r.outcome === 'same' ? 'info' : 'warn',
+                this.log(done(r.outcome) ? 'info' : 'warn',
                     outputLine(run.title, { type: 'result', ...r })!);
             }
             if (!this.disposed) {

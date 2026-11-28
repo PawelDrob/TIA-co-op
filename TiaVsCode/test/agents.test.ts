@@ -2,13 +2,15 @@
 // without the focus, an ask at once when the window gets the focus or its folders change, the folders passed, errors
 // in a row waiting longer each, the snapshot before dropped after one, an ask made while a failing one was out
 // waiting too; and Change Reports, which asks for a project's reports only when they changed and sends the window
-// nothing when nothing changed.
+// nothing when nothing changed; and the folders passed with their real paths (withReal).
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Agents, ERROR_MS } from '../src/agents';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { Agents, ERROR_MS, withReal } from '../src/agents';
 import { ReportsTree } from '../src/reportsTree';
 import type { ProjectStatus, StatusSnapshot } from '../src/workerClient';
-import { delay } from './support';
+import { delay, tempDir } from './support';
 import { agents, EventEmitter, stub } from './vscodeStub';
 
 type Ask = { workspace?: string[]; resolve: (s: StatusSnapshot) => void; reject: (e: Error) => void };
@@ -210,4 +212,14 @@ test('Change Reports: none yet says so', async (t) => {
     r.set(['Line'], { Line: '1' });
     await r.answer(0, []);
     assert.equal(r.view().message, 'No change report yet.');
+});
+
+test('the folders passed with the real path of one opened through a junction, each once; one not there as given', (t) => {
+    const real = fs.realpathSync.native(tempDir(t));
+    const link = path.join(path.dirname(real), `${path.basename(real)}-link`);
+    fs.symlinkSync(real, link, 'junction');
+    t.after(() => fs.rmSync(link, { force: true }));
+    const gone = path.join(real, 'gone');
+    assert.deepEqual(withReal([link, real, gone]), [link, real, gone]);
+    assert.deepEqual(withReal([real]), [real]);
 });

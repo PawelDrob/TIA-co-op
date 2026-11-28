@@ -2,7 +2,8 @@
 // for only while it is visible, written whole when shown again with parts posted since, not when only the focus or
 // the group changed; a part that changed while the page was being written on the page that lands; one ask at a
 // time; after an error, a notice and no older answer; a click on a link opens what the worker's links name and nothing
-// else; a project gone.
+// else; a project gone; the buttons of the jobs, disabled with why while a job waits and drawn again as that
+// changes, a click running its command on the tab's project, none with no jobs.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';

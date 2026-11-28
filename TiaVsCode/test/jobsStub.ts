@@ -4,7 +4,8 @@
 //
 //   withProgress        a notification with progress: its options and each message reported, in order, and whether
 //                       its task has ended (done); the task gets a progress and a token that is never cancelled
-//   showQuickPick       its items' labels and options kept; the promise gives the next of jobsUi.answers that is one
+//   showQuickPick       its items' labels and options kept when it is called, items given as a promise once that
+//                       is there; the promise gives the next of jobsUi.answers that is one
 //                       of them (for canPickMany, the items whose labels the answer names), taken from the front, or
 //                       undefined (closed) when there is none. A pick of plain texts with no answer waiting is the
 //                       agents' (agentsStub.ts: agents.pick, agents.picks)
@@ -44,6 +45,18 @@ export const jobsUi = {
 
 const label = (i: string | Item) => (typeof i === 'string' ? i : i.label);
 
+// The items an answer picks: the one it names, or for canPickMany those whose labels it names; undefined: closed
+function chosen(list: readonly (string | Item)[], answer: string | string[] | undefined, many?: boolean) {
+    if (answer === undefined) {
+        return undefined;
+    }
+    if (many) {
+        const wanted = new Set(Array.isArray(answer) ? answer : [answer]);
+        return list.filter((i) => wanted.has(label(i)));
+    }
+    return list.find((i) => label(i) === answer);
+}
+
 export const jobsWindow = {
     withProgress: <R>(options: Shown['options'],
         task: (p: { report(v: { message?: string }): void }, token: unknown) => Thenable<R>): Thenable<R> => {
@@ -54,20 +67,16 @@ export const jobsWindow = {
         void ended.finally(() => { shown.done = true; });
         return ended;
     },
-    showQuickPick: async (items: readonly (string | Item)[] | Thenable<readonly (string | Item)[]>,
+    showQuickPick: (items: readonly (string | Item)[] | Thenable<readonly (string | Item)[]>,
         options?: { placeHolder?: string; canPickMany?: boolean }) => {
-        const list = await items;
-        const labels = list.map(label);
-        if (!jobsUi.answers.length && list.every((i) => typeof i === 'string')) {
-            return agentsWindow.showQuickPick(list as string[]);
-        }
-        jobsUi.picks.push({ labels, options });
-        const answer = jobsUi.answers.shift();
-        if (options?.canPickMany) {
-            const wanted = new Set(Array.isArray(answer) ? answer : answer === undefined ? [] : [answer]);
-            return answer === undefined ? undefined : list.filter((i) => wanted.has(label(i)));
-        }
-        return list.find((i) => label(i) === answer);
+        const pick = (list: readonly (string | Item)[]) => {
+            if (!jobsUi.answers.length && list.every((i) => typeof i === 'string')) {
+                return agentsWindow.showQuickPick(list as string[]);
+            }
+            jobsUi.picks.push({ labels: list.map(label), options });
+            return Promise.resolve(chosen(list, jobsUi.answers.shift(), options?.canPickMany));
+        };
+        return Array.isArray(items) ? pick(items) : Promise.resolve(items).then(pick);
     },
     showInputBox: async (options?: { prompt?: string; placeHolder?: string }) => {
         jobsUi.boxes.push({ ...options });

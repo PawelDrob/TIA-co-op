@@ -2,7 +2,8 @@
 // made in temp folders: the sections and groups drawn, the repos listed, the git writes of a row's buttons read back
 // from the repo, what makes each view read again (TIA Changes when git gives the repo otherwise, or for a file of the
 // working tree that git does not ignore, but not for the write's own files), which answer is shown, what a root with no
-// rows shows; and what package.json gives the two views. The events of what a person, git or the bridge does are those
+// rows shows; what a job's end reads (Repos.wrote: one check, merged with the events that wait, the repo found by its
+// real path); and what package.json gives the two views. The events of what a person, git or the bridge does are those
 // VS Code's watcher gives for it (scmSupport.GIVES), and nothing else.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -1115,4 +1116,20 @@ test("a job's end on a repo the window does not watch: nothing", async (t) => {
     await draw(tree(CHANGES_VIEW));
     await draw(tree(HISTORY_VIEW));
     assert.equal(await jobEnds(v, other), 'nothing; 0 checks');
+});
+
+test("a job's end on a repo the window opened through a junction: found by its real path, one check", async (t) => {
+    const top = repo(t);
+    const link = path.join(path.dirname(top), 'PlantLink');
+    fs.symlinkSync(top, link, 'junction');
+    t.after(() => fs.rmSync(link, { force: true }));
+    const v = views(t, [link], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    put(top, { [OTHER]: 'b2\n' });
+    const [watched] = await v.repos.list();
+    assert.equal(await jobEnds(v, link), `${BOTH}; 1 check`, 'by the junction');
+    assert.equal(v.repos.wrote(top), watched, 'by the real path: the top as watched, as git gave it');
+    assert.equal(v.repos.wrote(link), watched);
+    assert.equal(v.repos.wrote(path.join(top, 'plc')), undefined, 'a folder in it is no repo watched');
 });

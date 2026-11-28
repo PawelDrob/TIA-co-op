@@ -112,10 +112,7 @@ export function activate(context: vscode.ExtensionContext): Services {
         // what the agents do in TIA
         ...registerAgents({ worker, shells, log, memento: context.globalState, jobs: {
             jobs, worker, showOutput: () => output.show(true), showError: showWorkerError,
-            wrote: (repo) => {
-                scm.repos.wrote(repo);
-                void refreshGitView(repo);
-            },
+            wrote: (repo) => void refreshGitView(scm.repos.wrote(repo) ?? repo),
         } }),
         jobs,
     );

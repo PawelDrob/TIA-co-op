@@ -303,7 +303,7 @@ class TiaDashboard(dashboard.Dashboard):
         self.missed = {}        # the same -> (when to ask again, the wait before it) of a server that gave no answer
         self.asking = {}        # the same -> an Ask not answered by the end of the round that made it
         self.model = None
-        self.runs = {}
+        self.runs = {}          # the records of the runs and jobs the round read (run_records), for project_json
 
     def read(self):
         self.files.round()

@@ -225,6 +225,16 @@ test('Selective export from the names in TIA: the list job first, then its names
     assert.deepEqual(c.args(1), ['selective-export', `--repo=${REPO}`, '--caller=VS Code', '--root=C:\\Projects', '--kind=db', '--jsonl',
         '--detach', '--names', 'Data_2']);
     assert.deepEqual(stub.messages, [], 'a list done says nothing');
+    jobsUi.answers = ['hmi_screen', FROM_TIA];
+    c.started[1].say({ type: 'result', outcome: 'done' });
+    await delay(5);
+    const again = c.run(SELECTIVE);
+    await delay(5);
+    c.started[2].say({ type: 'result', outcome: 'done', text: 'Listed 0 hmi_screen objects.', names: [] });
+    await again;
+    await delay(5);
+    assert.deepEqual((stub.messages as { text: string }[]).map((m) => m.text), ['Selective export of Line: done', 'TIA holds no hmi_screen objects in Line.']);
+    assert.equal(c.started.length, 3, 'no pick of nothing, no export');
 });
 
 test('Create change report: after, then before with the commit before it first; two commits or one and the working '
