@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T21:47:05-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T22:06:38-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -52,36 +52,40 @@ to have setup read it.
 | Claude Code | `claude` on the PATH | `claude mcp add`, of your Windows user, or of this folder when the user's is not this clone's (`server_step`). Then the allow rules (below) |
 | Codex | `codex` on the PATH, or the folder of its file | the table `[mcp_servers.tia]` of `config.toml` in `CODEX_HOME`, else `%USERPROFILE%\.codex` |
 
-- **Reading `tia`** (`is_this_clone`). Setup reads one form, the one it writes and the user guide gives to paste: `type`
-  stdio or none, `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File <script>`, the words in any case, and
-  nothing after the script. The entry is this clone's where the script is this clone's `TiaBridge\TiaBridge.ps1` as text,
-  case and the kind of slash aside (`same_path`). Nothing is read from the disk, so a junction, a hard link, a short name
-  or `\\?\` is another path. Any other entry that names `TiaBridge.ps1`, another clone's too, is one setup cannot tell
-  (`names_the_bridge`): it says so, with the form of this clone, and leaves it. It says how to have setup read it: put it
-  in that form, or take it out and run setup with `--client` again. An entry that names it nowhere starts another command.
+- **Reading `tia`** (`said_of`). One function gives the words for every entry `tia` that is there, of each client, and
+  reads it in this order. Only it says that an entry runs or starts something, and only of 2 to 4.
+  1. No server setup reads (`is_server`): anything but an object with a `command` that is a text and not empty, for
+     every client; Codex's table is asked once Codex loads it (`codex_refusal`). The line says the value is there and
+     that setup cannot read it as a server, with the step that stands: put it in the form, or take it out. It says
+     nothing of what a client does with it.
+  2. This clone's (`is_this_clone`): the one form setup writes and the user guide gives to paste, `type` stdio or none,
+     `powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File <script>`, the words in any case, and nothing after
+     the script, where the script is this clone's `TiaBridge\TiaBridge.ps1` as text, case and the kind of slash aside
+     (`same_path`). Nothing is read from the disk, so a junction, a hard link, a short name or `\\?\` is another path.
+  3. Any other that names `TiaBridge.ps1` (`names_the_bridge`), another clone's too: one setup cannot tell. It says so,
+     with the form of this clone, and leaves it; to have setup read it, put it in that form, or take it out and run
+     setup with `--client` again.
+  4. Another command, which stays.
   - An entry is there (`there`) where its key holds a value of any type, an empty one too (`{}`, `""`, `0`, `false`,
-    `[]`). A missing key or `null` is none. Setup reads an entry as a server (`is_server`) only where it is an object
-    with a `command` that is a text and not empty; for Codex, a table Codex loads. Only of such an entry do its lines say
-    what it runs or starts. Of any other value there they say only that setup cannot read it as a server, with the step
-    that stands: take it out, or put it in the form. They say nothing of what a client does with it.
+    `[]`). A missing key or `null` is none.
   - Claude Code's entries of its state, the user's and each folder's, go through `claude_entry` first, which takes `""`,
-    `0` and `false` as `null`: claude 2.1.332 was seen to write over them with `mcp add` and to find no server in them
-    with `mcp remove`, and with `mcp get` to start the user's in place of one of them in a folder. Codex loads none of
+    `0` and `false` as `null`: claude 2.1.332 writes over them with `mcp add`, finds no server in them with
+    `mcp remove`, and with `mcp get` starts the user's in place of one of them in a folder. Codex loads none of
     `config.toml` for any empty one, and its step says how to take it out.
   - Claude Code keeps a folder's entries under `projects`, keyed by the path a session was started in, with forward
     slashes and the drive in capitals. A session reads that key only (`claude mcp get`). This folder's entry is under
     the key of setup's spelling of the clone, where `claude mcp add` writes it. Each other key that is this folder as
-    text, case aside, is read for what a session started there starts, and named where that is not this clone's or
-    `tia` is turned off there. It stays, with no step: cmd's `cd` and `pushd` take the folder's case from the disk, so a
+    text, case aside, is named in `said_of`'s words where its `tia` is there and not this clone's, and where `tia` is
+    turned off there. It stays, with no step: cmd's `cd` and `pushd` take the folder's case from the disk, so a
     command run there acts on this folder's key.
   - A session here starts this folder's `tia` before the user's. So where this folder's is not this clone's, setup adds
     nothing and says how to take it out; where the user's is not this clone's, setup adds this clone's for this folder,
     and the user's stays for other folders.
-  - `tia` in `disabledMcpServers` of the folder is said as turned off, and nothing of Claude Code is ok then. A server
-    entry `tia` of the clone's `.mcp.json` that is not this clone's is named where a session here would start it once a
-    person approves it there, in place of the user's where there is one: Claude Code takes this folder's, then the
-    project's, then the user's. Any other value of `tia` there is named as one setup cannot read as a server, which
-    taking it out clears.
+  - `tia` in `disabledMcpServers` of the folder is said as turned off, and nothing of Claude Code is ok then. A `tia` of the
+    clone's `.mcp.json` that is not this clone's is named in `said_of`'s words where this folder has none and the
+    user's is none or this clone's. For a server entry they say that a session here starts it once a person approves it
+    there, in place of the user's where there is one: Claude Code takes this folder's, then the project's, then the
+    user's. Any other value is one setup cannot read as a server, which taking it out clears.
   - A client counts as starting this clone's bridge (`registered()`, which the person's list and the allow rules go by)
     only where its entry is this clone's and not turned off. For Claude Code that is the entry a session in this folder
     starts: the folder's before the user's.
@@ -131,10 +135,13 @@ to have setup read it.
   2. There, no line gives a step that is needed, and a choice followed takes out an entry of another only where its
   words say so. 3. Elsewhere, every step given, in the lines and in the list, done as written, ends in `ok` within three
   runs, with one way in each output. 4. The list says to name a client only where no line of a client warns.
-  Beside the rules, no line says that an empty entry runs or starts something. Two tests in the same class hold the
-  words for an entry that is no server and follow their steps: `test_a_tia_of_this_clones_mcp_json_is_named_as_setup_reads_it`
-  for the clone's `.mcp.json`, with the user's `tia` this clone's and with none, and
-  `test_a_json_clients_tia_that_is_no_server_is_said_so_and_followed_word_for_word` for VS Code and Cursor.
+  Beside the rules, no line says that an empty entry runs or starts something, nor of a table Codex loads with an
+  empty `command` or a `url` only. Two tests in the same class hold the words for an entry that is no server and follow
+  their steps: `test_a_tia_of_this_clones_mcp_json_is_named_as_setup_reads_it` for the clone's `.mcp.json`, with the
+  user's `tia` this clone's and with none, and `test_a_json_clients_tia_that_is_no_server_is_said_so_and_followed_word_for_word`
+  for VS Code and Cursor; `test_the_rest_ends_in_ok_when_followed_word_for_word` for another spelling of this folder.
+  The window's words for each such line are held by `NoServer` in `tools\setup\tests\test_window_states.py`, and
+  `said_of` over each type of value by `EveryType`.
 
 The tests give every client's folder to a temp home (`USERPROFILE`, `APPDATA`, `CLAUDE_CONFIG_DIR`; `CODEX_HOME` goes), and
 `NothingOfThisPc` in `tools\setup\tests\test_setup.py` holds that this PC's own files of each client are as they were

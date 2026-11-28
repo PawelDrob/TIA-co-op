@@ -339,16 +339,9 @@ def there(entry):
 
 
 def is_server(entry):
-    """An entry tia that setup reads as a server: an object with a command that is a text and not empty; for Codex, a
-    table Codex loads (codex_refusal). Only of such an entry do setup's lines say what it runs or starts. Of any other
-    value that is there they say only that setup cannot read it as a server, with the step that stands, and nothing of
-    what a client does with it."""
+    """An entry tia that setup reads as a server: an object with a command that is a text and not empty, for every
+    client; Codex's table is asked only once Codex loads it (codex_refusal). said_of words an entry by it."""
     return isinstance(entry, dict) and isinstance(entry.get('command'), str) and entry['command'] != ''
-
-
-def no_server(entry):
-    """An entry that is there and no server setup reads (is_server), as a line names it."""
-    return f"{written(entry)}, which setup cannot read as a server"
 
 
 def claude_entry(entry):
@@ -370,8 +363,7 @@ def is_this_clone(entry):
 
 
 def names_the_bridge(entry):
-    """An entry that is not this clone's and names TiaBridge.ps1: one setup cannot tell what it starts. One that names it
-    nowhere starts another command."""
+    """An entry that is not this clone's and names TiaBridge.ps1 somewhere in its value."""
     return not is_this_clone(entry) and BRIDGE_SCRIPT.name.lower() in value_text(entry).lower()
 
 
@@ -383,9 +375,33 @@ def written(entry):
     return value_text(entry)
 
 
-def what(entry):
-    """What a server entry tia (is_server) that is not this clone's runs, as Claude Code's lines say it."""
-    return written(entry) + (", which is not this clone's in the form setup writes" if names_the_bridge(entry) else '')
+STARTS_THIS_CLONE = 'starts the bridge of this clone'
+
+
+class Said(NamedTuple):
+    """What setup says of an entry tia that is there. kind, in the order setup reads it: 'none', no server setup reads
+    (is_server); 'this', this clone's (is_this_clone); 'unsure', one that names TiaBridge.ps1 (names_the_bridge), which
+    setup cannot tell; 'other', another command. line: what a line says after "tia"; shown: what the window says of it
+    after "is", or for 'this' after "it"; detail: the entry as written, after "tia"."""
+    kind: str
+    line: str
+    shown: str
+    detail: str
+
+
+def said_of(entry, by='', instead=''):
+    """The words for an entry tia that is there, the one place that says an entry runs or starts something, and says it
+    only of a server (is_server). Of any other value it says that the value is there and that setup cannot read it as a
+    server, and nothing of what a client does with it. by: who starts a server entry that is not this clone's, as "a
+    session here"; instead: what follows that, as " in place of the one of your Windows user"."""
+    value = written(entry)
+    if not is_server(entry):
+        return Said('none', f'is {value}, which setup cannot read as a server', 'none setup can read as a server', f'is {value}')
+    if is_this_clone(entry):
+        return Said('this', STARTS_THIS_CLONE, STARTS_THIS_CLONE, f'runs {value}')
+    started = f', and {by} starts it{instead}' if by else ''
+    kind, form = ('unsure', ", which is not this clone's in the form setup writes") if names_the_bridge(entry) else ('other', '')
+    return Said(kind, f'runs {value}{form}{started}', f"a server that is not this clone's{started}", f'runs {value}')
 
 
 REMOVE_USER = 'claude mcp remove --scope user tia'
@@ -449,21 +465,16 @@ def claude_tia(state):
 
 
 def spelling_findings(tia):
-    """What sessions started in another spelling of this folder start, where that is not this clone's bridge, or where tia
-    is turned off there. Each stays, with no step: the spellings differ in case only, and cmd's cd and pushd take the
-    folder's case from the disk, so a command run there acts on this folder's key."""
+    """Each other spelling of this folder whose tia is there and not this clone's, in said_of's words, and each where tia
+    is turned off. Each stays, with no step: the spellings differ in case only, and cmd's cd and pushd take the folder's
+    case from the disk, so a command run there acts on this folder's key."""
     found = []
     for key, entry, off in tia.spellings:
-        if there(entry) and not is_this_clone(entry) and is_server(entry):
-            found.append(Finding('warning', f'Claude Code: MCP server tia: a session started in {key}, this folder in another spelling, starts {what(entry)}. '
-                                            'It stays as it is', TOPIC_CLAUDE,
-                                 shown=f"A session started in {key}, this folder in another spelling, starts a server tia that is not this clone's. It stays as it is.",
-                                 details=[f'In {key} tia runs {written(entry)}.']))
-        elif there(entry) and not is_this_clone(entry):
-            found.append(Finding('warning', f'Claude Code: MCP server tia: in {key}, this folder in another spelling, tia is {no_server(entry)}. '
-                                            'It stays as it is', TOPIC_CLAUDE,
-                                 shown=f'In {key}, this folder in another spelling, tia is none setup can read as a server. It stays as it is.',
-                                 details=[f'In {key} tia is {written(entry)}.']))
+        if there(entry) and not is_this_clone(entry):
+            said = said_of(entry, 'a session started there')
+            found.append(Finding('warning', f'Claude Code: MCP server tia: in {key}, this folder in another spelling, tia {said.line}. It stays as it is', TOPIC_CLAUDE,
+                                 shown=f'In {key}, this folder in another spelling, tia is {said.shown}. It stays as it is.',
+                                 details=[f'In {key} tia {said.detail}.']))
         if off:
             found.append(Finding('warning', f'Claude Code: MCP server tia: turned off for a session started in {key}, this folder in another spelling. It stays as it is',
                                  TOPIC_CLAUDE, shown=f'It is turned off for a session started in {key}, this folder in another spelling. It stays as it is.'))
@@ -482,7 +493,8 @@ def claude_here():
 
 def claude_project_tia():
     """The entry tia of this clone's .mcp.json, Claude Code's project scope, as the file holds it; None for none, or a file
-    it cannot read. A server entry (is_server) there a session here starts once a person approves it there."""
+    it cannot read. A session here takes it after this folder's and before your Windows user's, once a person approves
+    it there."""
     try:
         servers = read_settings(CLONE / '.mcp.json')[0].get('mcpServers')
     except ValueError:
@@ -493,7 +505,8 @@ def claude_project_tia():
 def server_step(claude, write=False, chosen=True):
     """Claude Code's server tia; chosen: --client claude-code names it, or the window shows Claude Code found; else a change
     is only offered. An entry that is not this clone's stays as it is. Then also whether this folder has tia turned off,
-    where nothing is ok, or this clone's .mcp.json has another tia that would start here."""
+    where nothing is ok, the other spellings of this folder (spelling_findings), and a tia of this clone's .mcp.json that
+    is not this clone's, in said_of's words, where neither this folder nor your Windows user has one that is not."""
     try:
         state = read_json(claude_state_file())
     except ValueError as e:
@@ -511,16 +524,12 @@ def server_step(claude, write=False, chosen=True):
     project, mcp = claude_project_tia(), CLONE / '.mcp.json'
     if not there(project) or there(tia.local) or (there(tia.user) and not is_this_clone(tia.user)) or is_this_clone(project):
         return found
-    if is_server(project):
-        yours = ' in place of the one of your Windows user' if there(tia.user) else ''
-        found.append(Finding('warning', f'Claude Code: MCP server tia: {mcp} has one too, which runs {what(project)}. Once a person approves it there, a session here starts it'
-                                        f'{yours}. To start this clone here: take tia out of {mcp}', TOPIC_CLAUDE,
-                             shown="This clone's .mcp.json has a server tia too, which is not this clone's. Once a person approves it there, a session here starts that one"
-                                   f'{yours}. To start this clone here, take tia out of .mcp.json, then press Refresh.', details=[f'In .mcp.json tia runs {written(project)}.']))
-    else:
-        found.append(Finding('warning', f'Claude Code: MCP server tia: {mcp} has a tia too, {no_server(project)}. Taking it out clears this line: take tia out of {mcp}', TOPIC_CLAUDE,
-                             shown="This clone's .mcp.json has a tia too, which setup cannot read as a server. Taking it out of .mcp.json clears this line; then press Refresh.",
-                             details=[f'In .mcp.json tia is {written(project)}.']))
+    yours = ' in place of the one of your Windows user' if there(tia.user) else ''
+    said = said_of(project, 'a session here', f'{yours} once a person approves it there')
+    step, shown = ((f'Taking it out clears this line: take tia out of {mcp}', 'Taking it out of .mcp.json clears this line; then press Refresh.') if said.kind == 'none'
+                   else (f'To start this clone here: take tia out of {mcp}', 'To start this clone here, take tia out of .mcp.json, then press Refresh.'))
+    found.append(Finding('warning', f'Claude Code: MCP server tia: {mcp} has a tia too: it {said.line}. {step}', TOPIC_CLAUDE,
+                         shown=f"This clone's .mcp.json has a tia too, which is {said.shown}. {shown}", details=[f'In .mcp.json tia {said.detail}.']))
     return found
 
 
@@ -531,30 +540,27 @@ def registration(claude, user, local, write, chosen):
     the local definition in that folder and only the user one elsewhere; a real session has not been tried."""
     if there(local) and not is_this_clone(local):
         too = ' too' if is_this_clone(user) else ''
-        if is_server(local):
-            said = (f'in this folder it runs {what(local)}, which a session here starts' + (' in place of the one of your Windows user' if there(user) else ''),
-                    "In this folder a server tia is registered that is not this clone's, and a session here starts it", f'In this folder tia runs {written(local)}.')
-        else:
-            said = (f'in this folder tia is {no_server(local)}', 'In this folder a tia is registered that setup cannot read as a server', f'In this folder tia is {written(local)}.')
-        return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: {said[0]}; left as it is. To start this clone here{too}: '
+        said = said_of(local, 'a session here', ' in place of the one of your Windows user' if there(user) else '')
+        return [Finding('missing' if chosen else 'warning', f'Claude Code: MCP server tia: in this folder tia {said.line}. It stays as it is. To start this clone here{too}: '
                         f'{in_a_terminal(PUSHD_CLONE, REMOVE_LOCAL)}, {AGAIN_CLAUDE}', TOPIC_CLAUDE,
-                        shown=f'{said[1]}; it stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:',
-                        commands=[PUSHD_CLONE, REMOVE_LOCAL], details=[said[2]])]
+                        shown=f'In this folder tia is {said.shown}. It stays as it is. To start this clone here{too}, run these in a terminal, then press Refresh and Register:',
+                        commands=[PUSHD_CLONE, REMOVE_LOCAL], details=[f'In this folder tia {said.detail}.'])]
     if not there(user):
-        # with this clone's entry in this folder a session here starts it already; the user's is for other folders
-        now, plan = (('Registered for this folder only, so a session here starts this clone.', 'for your Windows user too, for sessions in other folders')
+        # this clone's entry is this folder's already; the user's is for other folders
+        now, plan = ((f'Registered for this folder only: it {said_of(local).shown}.', 'for your Windows user too, for sessions in other folders')
                      if there(local) else ('Not registered.', 'for your Windows user'))
         return server_change(claude, 'user', plan, write, 'Claude Code: MCP server tia registered, user scope', now=now, chosen=chosen)
     if is_this_clone(user):
-        return [Finding('ok', 'Claude Code: MCP server tia', TOPIC_CLAUDE, shown='Registered for your Windows user: it starts the bridge of this clone.')]
-    elsewhere = (f'in other folders tia stays {what(user) if is_server(user) else no_server(user)}. To make this clone the one for all folders, in place of that one: '
+        return [Finding('ok', 'Claude Code: MCP server tia', TOPIC_CLAUDE, shown=f'Registered for your Windows user: it {said_of(user).shown}.')]
+    said = said_of(user)
+    elsewhere = (f'for your Windows user tia {said.line}, and stays. To make this clone the one for all folders, in place of that one: '
                  f'{in_a_terminal(REMOVE_USER)}, {AGAIN_CLAUDE}')
-    starts = [f'For your Windows user, in other folders, tia runs {written(user)}.' if is_server(user) else f'For your Windows user tia is {written(user)}.']
+    as_written = [f'For your Windows user tia {said.detail}.']
     if not there(local):
         return server_change(claude, 'local', "for this folder only, beside the one of your Windows user, which is not this clone's", write,
-                             f'Claude Code: MCP server tia registered for this folder; {elsewhere}', starts, chosen=chosen)
+                             f'Claude Code: MCP server tia registered for this folder; {elsewhere}', as_written, chosen=chosen)
     return [Finding('ok', f'Claude Code: MCP server tia, for this folder; {elsewhere}', TOPIC_CLAUDE, commands=[REMOVE_USER],
-                    details=starts, shown="Registered for this folder; the one of your Windows user is not this clone's. To make this clone the one "
+                    details=as_written, shown="Registered for this folder; the one of your Windows user is not this clone's. To make this clone the one "
                                           'for all folders, in place of that one, run this in a terminal, then press Refresh and Register:')]
 
 
@@ -1075,26 +1081,27 @@ def unreadable(topic, path, text, chosen):
     return [Finding('missing' if chosen else 'warning', f'{topic}: {text}', topic, shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[text])]
 
 
-def entry_findings(topic, entry, where, take_out, name, server):
-    """What a client's entry tia says: this clone's bridge (is_this_clone); no server setup reads (server false, is_server),
-    something setup cannot tell, or another command, each of which stays. take_out: how a person takes it out, after which
-    --client name adds this clone's."""
-    if is_this_clone(entry):
-        return [Finding('ok', f'{topic}: the MCP server tia, in {where}', topic, shown=f'It starts the bridge of this clone, as tia in {short(where)}.')]
-    if not server:
-        return [Finding('warning', f'{topic}: tia in {where} is {no_server(entry)}. It stays as it is. '
+def entry_findings(topic, entry, where, take_out, name):
+    """What a client's entry tia says, by said_of's kind: this clone's bridge is ok; no server setup reads, one setup
+    cannot tell and another command each stay. take_out: how a person takes it out, after which --client name adds this
+    clone's."""
+    said = said_of(entry)
+    if said.kind == 'this':
+        return [Finding('ok', f'{topic}: the MCP server tia, in {where}', topic, shown=f'It {said.shown}, as tia in {short(where)}.')]
+    if said.kind == 'none':
+        return [Finding('warning', f'{topic}: tia in {where} {said.line}. It stays as it is. '
                                    f'To have setup read it, put it in the form {THIS_CLONES}, or {take_out}, then run this again with --client {name}', topic,
-                        shown=f'Its tia is none setup can read as a server, so it stays as it is. To have setup read it, put it in the form below, '
-                              f'or {take_out}, then press Refresh and Add.', commands=[THIS_CLONES], details=[f'tia is {written(entry)}.'])]
-    if names_the_bridge(entry):
-        return [Finding('warning', f'{topic}: setup cannot tell what the MCP server tia in {where} starts: {UNSURE}. It stays as it is. '
+                        shown=f'Its tia is {said.shown}, so it stays as it is. To have setup read it, put it in the form below, '
+                              f'or {take_out}, then press Refresh and Add.', commands=[THIS_CLONES], details=[f'tia {said.detail}.'])]
+    if said.kind == 'unsure':
+        return [Finding('warning', f'{topic}: setup cannot tell what tia in {where} is: {UNSURE}. It stays as it is. '
                                    f'To have setup read it, put it in that form, or {take_out}, then run this again with --client {name}', topic,
-                        shown=f'Setup cannot tell what its server tia starts, so it stays as it is. To have setup read it, put it in the form below, '
-                              f'or {take_out}, then press Refresh and Add.', commands=[THIS_CLONES], details=[f'tia runs {written(entry)}.'])]
-    return [Finding('warning', f'{topic}: the MCP server tia in {where} runs {written(entry)}, and stays. '
+                        shown=f'Setup cannot tell what its tia is, so it stays as it is. To have setup read it, put it in the form below, '
+                              f'or {take_out}, then press Refresh and Add.', commands=[THIS_CLONES], details=[f'tia {said.detail}.'])]
+    return [Finding('warning', f'{topic}: the MCP server tia in {where} {said.line}, and stays. '
                                f"To make it this clone's, {take_out}, then run this again with --client {name}", topic,
-                    shown=f"Its server tia runs another command, and stays. To make it this clone's, {take_out}, then press Refresh and Add.",
-                    details=[f'tia runs {written(entry)}.'])]
+                    shown=f"Its tia is {said.shown}, and stays. To make it this clone's, {take_out}, then press Refresh and Add.",
+                    details=[f'tia {said.detail}.'])]
 
 
 def json_client_step(name, chosen, write=False):
@@ -1108,7 +1115,7 @@ def json_client_step(name, chosen, write=False):
     except ValueError as e:
         return unreadable(topic, path, str(e), chosen) if chosen or client.found() else []
     if there(servers.get('tia')):
-        return entry_findings(topic, servers['tia'], path, f'take tia out of {key} in {short(path)}', name, is_server(servers['tia']))
+        return entry_findings(topic, servers['tia'], path, f'take tia out of {key} in {short(path)}', name)
     entry = {'tia': server_entry(with_type=True)}
     if not chosen:
         return [Finding('offer', f'{topic}: no MCP server tia. --client {name} adds it to {path}', topic)] if client.found() else []
@@ -1158,12 +1165,12 @@ def codex_step(chosen, write=False):
         if refused:
             return unreadable(TOPIC_CODEX, path, f'Codex cannot load {path}: {refused}. Fix it, or take [mcp_servers.tia] out of {short(path)}, '
                                                  'then run this again with --client codex', chosen)
-        found = entry_findings(TOPIC_CODEX, entry, path, f'take [mcp_servers.tia] out of {short(path)}', 'codex', True)     # a table Codex loads
+        found = entry_findings(TOPIC_CODEX, entry, path, f'take [mcp_servers.tia] out of {short(path)}', 'codex')
         if found[0].kind != 'ok':
             return found
         if entry.get('enabled') is False:
-            found = [Finding('warning', f'Codex: the MCP server tia in {path} starts the bridge of this clone, and is turned off. To turn it on: enabled = true under [mcp_servers.tia]', TOPIC_CODEX,
-                             shown=f'It starts the bridge of this clone, as tia in {short(path)}, and is turned off. To turn it on, set this under [mcp_servers.tia]:',
+            found = [Finding('warning', f'Codex: the MCP server tia in {path} {STARTS_THIS_CLONE}, and is turned off. To turn it on: enabled = true under [mcp_servers.tia]', TOPIC_CODEX,
+                             shown=f'It {STARTS_THIS_CLONE}, as tia in {short(path)}, and is turned off. To turn it on, set this under [mcp_servers.tia]:',
                              commands=['enabled = true'])]
         for key, ms_key, wanted, default, what, why in CODEX_LIMITS:
             seconds, used = codex_limit(entry, key, ms_key)
@@ -1353,7 +1360,7 @@ def none_yet_step(found):
 
 
 def turn_on_step(off):
-    return f"Turn on tia in {words(off)}, as its line above says: it starts the bridge of this clone once it is on."
+    return f"Turn on tia in {words(off)}, as its line above says: it {STARTS_THIS_CLONE} once it is on."
 
 
 def line_step(waiting):
