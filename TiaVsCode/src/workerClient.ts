@@ -19,8 +19,9 @@
 // with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start
 // and by cloneChanged(), which the extension calls when tiaCoop.clonePath or the workspace's folders change. Each
 // request has an id of its own and its answer is matched by it. The worker answers one request at a time in the
-// order they came, so a request's time runs only while it is the oldest one waiting: the time the worker spends on
-// it, not the time it waits behind others (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the
+// order they came, but for status_snapshot, which it answers beside them (server.py). So a request's time runs only
+// while it is the oldest one waiting: the time the worker spends on it, not the time it waits behind others
+// (TIMEOUTS). A request out of time is refused with WorkerTimeout, and the
 // worker, busy with it, is ended and replaced at once by a new one that gets the others; every method only reads, so
 // asking again is safe. The worker's stderr goes to the log a line each. A worker that cannot start (SetupError) is
 // logged at each try, of a request, of restart() or after a backoff, and refuses every request waiting with it; it
@@ -116,7 +117,8 @@ interface Pending {
 
 export class WorkerClient {
     private proc?: ChildProcess;
-    private readonly pending = new Map<number, Pending>();   // in the order sent, as the worker answers
+    // in the order sent, as the worker answers them, a snapshot's answer maybe first
+    private readonly pending = new Map<number, Pending>();
     private nextId = 0;
     private endsInARow = 0;           // ends unasked, with no answer between
     private restartTimer?: NodeJS.Timeout;

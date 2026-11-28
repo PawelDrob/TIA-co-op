@@ -10,7 +10,7 @@ The file is diff-cache.sqlite in %LOCALAPPDATA%\\tia-co-op (default_dir), or in 
 per VS Code window, may share it. It holds at most MAX_ENTRIES fragments: a put beyond takes the least recently used
 out. It holds nothing that cannot be drawn again: a file SQLite cannot read as a database is set aside, as
 diff-cache.sqlite.unreadable, and a new one made; when that fails too, or a get or put fails, the worker draws without
-the cache, saying so on stderr.
+the cache, saying so on stderr. One thread uses it at a time.
 """
 import hashlib
 import json
@@ -107,7 +107,8 @@ class Cache:
             _say('%s: the worker runs without a cache' % ex)
 
     def _open(self):
-        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        # made on the thread that starts the worker, used by the one that draws (server.serve), one at a time
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None, check_same_thread=False)
         try:
             db.execute('PRAGMA journal_mode=WAL')
             db.execute('PRAGMA synchronous=NORMAL')

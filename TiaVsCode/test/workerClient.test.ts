@@ -90,6 +90,20 @@ test("a request's time runs only while it is the oldest waiting: the time the wo
     assert.deepEqual(await Promise.all([a, b]), ['a', 'b']);
 });
 
+test("a snapshot answered while a draw sent before it runs: the snapshot is had at once, the draw's time runs on",
+    async (t) => {
+        const { c, workers } = client(t, { timeouts: { diff_object: 150 } });
+        const draw = c.diffObject('m1', 'block:a>b').catch((x) => x);
+        const snapshot = c.statusSnapshot();
+        await delay(100);
+        const w = workers[0];
+        w.reply(w.received[1].id, { projects: [] });
+        assert.deepEqual(await snapshot, { projects: [] });
+        await delay(100);                             // the draw at 200 ms: out of the time it had from its send
+        const got = await Promise.race([draw, delay(0).then(() => 'still waiting')]);
+        assert.ok(got instanceof WorkerTimeout, String(got));
+    });
+
 test("a request's time is run once: a request sent after it starts no second one, so that restart() stops it",
     async (t) => {
         const { c, workers } = client(t, { timeouts: { slow: 200 } });

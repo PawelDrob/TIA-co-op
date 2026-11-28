@@ -6,7 +6,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 from TiaVsCode.worker.server import Worker, serve
 
@@ -104,6 +107,112 @@ class Lines(unittest.TestCase):
         self.assertEqual([(None, -32700), (2, -32603), (3, {})],
                          [(x['id'], x['result'] if 'result' in x else x['error']['code']) for x in got])
         self.assertIn('TypeError', err.getvalue())
+
+
+def request(id, method, **params):
+    return json.dumps({'jsonrpc': '2.0', 'id': id, 'method': method, 'params': params})
+
+
+class InPieces(io.RawIOBase):
+    """A stream for serve that writes in pieces, giving the other threads their turn between them, and reads each line
+    it holds whole as JSON into got, calling said with it."""
+
+    def __init__(self, said=lambda line: None):
+        self.got, self.said, self.part = [], said, b''
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        for i in range(0, len(b), 64):
+            self.part += b[i:i + 64]
+            time.sleep(0.0005)
+        while b'\n' in self.part:
+            line, self.part = self.part.split(b'\n', 1)
+            self.got.append(json.loads(line))
+            self.said(self.got[-1])
+        return len(b)
+
+    def ids(self):
+        return [x['id'] for x in self.got]
+
+
+class Beside(unittest.TestCase):
+    """status_snapshot on a thread of its own beside the one that answers the other requests in turn."""
+
+    def test_a_snapshot_asked_while_a_draw_runs_is_answered_before_it_ends(self):
+        """The snapshot of the worker's own Status, on a projects root with no bridge."""
+        snapshot_said = threading.Event()
+        out = InPieces(lambda x: x['id'] == 2 and snapshot_said.set())
+
+        def draws(manifest, object):
+            return snapshot_said.wait(10)
+        w = worker(self)
+        w.methods['diff_object'] = draws
+        root = tempfile.TemporaryDirectory(prefix='tiavscode-test-')
+        self.addCleanup(root.cleanup)
+        serve(w, [request(1, 'diff_object', manifest='m', object='o'),
+                  request(2, 'status_snapshot', projectsRoot=root.name)], out)
+        self.assertEqual([2, 1], out.ids())
+        self.assertEqual(([], True), (out.got[0]['result']['bridges'], out.got[1]['result']))
+
+    def test_two_answers_written_at_once_never_mix_their_lines(self):
+        both = threading.Barrier(2, timeout=10)
+
+        def big(id):
+            both.wait()
+            return 'x%d' % id * 5000
+        w = worker(self, diff_object=lambda: big(1), status_snapshot=lambda: big(2))
+        out = InPieces()
+        serve(w, [request(1, 'diff_object'), request(2, 'status_snapshot')], out)
+        self.assertEqual({1: 'x1' * 5000, 2: 'x2' * 5000}, {x['id']: x['result'] for x in out.got})
+
+    def test_every_other_request_is_answered_in_the_order_it_came(self):
+        """A slow one first, then quick ones and lines that are no request, snapshots between."""
+        snapshots = iter(range(100))
+        w = worker(self, slow=lambda: time.sleep(0.3), echo=lambda **p: p, status_snapshot=lambda: next(snapshots))
+        out = InPieces()
+        lines = [request(1, 'slow'), request(2, 'status_snapshot'), request(3, 'echo'), '{nope', request(4, 'nothing'),
+                 request(5, 'status_snapshot'), json.dumps({'jsonrpc': '2.0', 'method': 'echo'}), request(6, 'echo'),
+                 request(7, 'status_project', name='zzPlant')]
+        with mock.patch.object(w.status, 'project', return_value={'found': False}):
+            serve(w, lines, out)
+        self.assertEqual([2, 5], out.ids()[:2])
+        self.assertEqual([1, 3, None, 4, 6, 7], [i for i in out.ids() if i not in (2, 5)])
+
+    def test_a_snapshot_and_status_project_never_run_at_once(self):
+        """status_project is answered in turn with the others, on the other thread: the two share the Status."""
+        w = worker(self)
+        running, seen = [0], []
+
+        def reads(*args):
+            running[0] += 1
+            seen.append(running[0])
+            time.sleep(0.2)
+            running[0] -= 1
+            return {}
+        out = InPieces()
+        with mock.patch.object(w.status, 'project', reads), mock.patch.object(w.status, 'snapshot', reads):
+            serve(w, [request(1, 'status_project', name='zzPlant'), request(2, 'status_snapshot')], out)
+        self.assertEqual(([1, 1], [1, 2]), (seen, sorted(out.ids())))
+
+    def test_answers_that_cannot_be_written_end_it_and_are_raised(self):
+        class Gone(io.RawIOBase):
+            def writable(self):
+                return True
+
+            def write(self, b):
+                raise BrokenPipeError('the pipe is gone')
+        read = []
+
+        def lines():
+            for i in range(1, 4):
+                read.append(i)
+                yield request(i, 'echo')
+                time.sleep(0.2)
+        with self.assertRaises(BrokenPipeError):
+            serve(worker(self, echo=lambda **p: p), lines(), Gone())
+        self.assertEqual([1, 2], read)
 
 
 class TheProcess(unittest.TestCase):

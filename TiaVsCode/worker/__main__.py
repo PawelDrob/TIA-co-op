@@ -3,7 +3,8 @@
 (from the clone's folder, on its .venv's python)
 
 The worker of the VS Code extension: JSON-RPC 2.0 requests, one line of JSON each, on stdin, and the answers on stdout,
-one line each, in the order the requests came (server.py). What else is said goes to stderr. It ends when stdin ends.
+one line each, in the order the requests came but for status_snapshot, answered beside the others (server.py). What
+else is said goes to stderr. It ends when stdin ends.
 --cache-dir: the folder of the diff cache, diff-cache.sqlite (default %LOCALAPPDATA%\\tia-co-op). The methods and what
 they answer are in the head of __init__.py.
 """
@@ -23,6 +24,10 @@ def main(argv=None):
     out = sys.stdout.buffer
     sys.stdout = sys.stderr              # stdout carries the answers alone: a print anywhere goes to stderr
     sys.stdin.reconfigure(encoding='utf-8', errors='replace')     # a byte that is no UTF-8 ends no line: U+FFFD
+    # How long a thread waits for Python's lock before it asks for it. On Windows a wait of 1 ms or more lasts a tick
+    # of the clock, about 15 ms, one under 1 ms none: a snapshot beside a draw waited a tick at each file it read,
+    # 0.5 s, where it takes 15 ms so
+    sys.setswitchinterval(0.0005)
     worker = Worker(cache_dir=a.cache_dir)
     try:
         serve(worker, sys.stdin, out)

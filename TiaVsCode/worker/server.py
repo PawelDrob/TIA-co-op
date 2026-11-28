@@ -1,5 +1,7 @@
 """The worker's JSON-RPC 2.0 over lines: Worker.handle answers one request, serve() reads requests from a stream and
-writes the answers to another, one at a time in the order they came.
+writes the answers to another. status_snapshot is answered on a thread of its own, so the views do not wait for a draw;
+every other request on one thread, one at a time in the order they came. An answer is one whole line, so a snapshot's
+may come before the answer of an older request.
 
 A request is one line of JSON in UTF-8 (a byte of none is read as U+FFFD), an answer one line of JSON in ASCII (every
 other character escaped, a lone surrogate too). A request with no id is a notification and gets no answer. A batch (a
@@ -17,12 +19,15 @@ method's annotation names. The errors:
 """
 import inspect
 import json
+import queue
 import sys
+import threading
 import traceback
 import typing
 
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, INTERNAL = -32700, -32600, -32601, -32602, -32603
 FAILED, UNKNOWN_MANIFEST, STALE_MANIFEST = -32000, -32001, -32002
+SNAPSHOT = 'status_snapshot'                         # the method answered beside the others
 JSON_TYPES = {str: 'a string', int: 'an integer', bool: 'true or false', list: 'a list', type(None): 'null'}
 
 
@@ -44,6 +49,7 @@ class Worker:
         self.cache = cache.Cache(cache_dir)
         self.changes = changes.Changes(self.cache)
         self.status = status.Status(procs, clock)
+        self.status_lock = threading.Lock()             # serve runs the two methods of self.status on two threads
         self.methods = {
             'view_object': objects.view_object,
             'diff_manifest': self.changes.manifest,
@@ -56,10 +62,12 @@ class Worker:
     def _status_snapshot(self, projectsRoot: str | None = None, workspace: list | None = None):
         if workspace is not None and not all(isinstance(f, str) for f in workspace):
             raise ValueError('status_snapshot: workspace is a list of folders')
-        return self.status.snapshot(projectsRoot, workspace)
+        with self.status_lock:
+            return self.status.snapshot(projectsRoot, workspace)
 
     def _status_project(self, name: str, projectsRoot: str | None = None):
-        return self.status.project(name, projectsRoot)
+        with self.status_lock:
+            return self.status.project(name, projectsRoot)
 
     def close(self):
         self.cache.close()
@@ -131,11 +139,44 @@ def _error(rid, code, message):
 
 
 def serve(worker, lines, out):
-    """Answers each line of lines (str) on out (a binary stream), flushed after each; ends with lines."""
-    for line in lines:
-        if not line.strip():
-            continue
-        answer = worker.handle(line)
-        if answer is not None:
-            out.write(answer.encode('ascii') + b'\n')
-            out.flush()
+    """Answers each line of lines (str) on out (a binary stream), a whole line at a time, flushed after each; ends with
+    lines, once every request read is answered. A status_snapshot goes to a thread of its own, every other line to one
+    thread in the order they came. A fault in writing an answer ends the reading and is raised."""
+    lock, failed = threading.Lock(), []
+
+    def answer(q):
+        for line in iter(q.get, None):
+            try:
+                text = worker.handle(line)
+                if text is not None:
+                    with lock:
+                        out.write(text.encode('ascii') + b'\n')
+                        out.flush()
+            except BaseException as ex:                  # noqa: BLE001 - out is gone: nothing more can be answered
+                failed.append(ex)
+    snapshots, others = queue.SimpleQueue(), queue.SimpleQueue()
+    threads = [threading.Thread(target=answer, args=(q,), daemon=True) for q in (snapshots, others)]
+    for t in threads:
+        t.start()
+    try:
+        for line in lines:
+            if failed:
+                break
+            if line.strip():
+                (snapshots if _method(line) == SNAPSHOT else others).put(line)
+    finally:
+        snapshots.put(None)
+        others.put(None)
+        for t in threads:
+            t.join()
+    if failed:
+        raise failed[0]
+
+
+def _method(line):
+    """The method a line asks for, None when it is no request."""
+    try:
+        req = json.loads(line)
+    except Exception:                                    # noqa: BLE001 - handle says what it is
+        return None
+    return req.get('method') if isinstance(req, dict) else None
