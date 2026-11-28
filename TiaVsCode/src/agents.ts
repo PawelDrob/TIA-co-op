@@ -4,7 +4,7 @@
 //
 //   new Agents(source, options)    asks at once, then POLL.focused ms after each answer while the window has the
 //                                  focus, POLL.unfocused ms while it has not; at once when the window gets the focus
-//                                  or the workspace's folders change
+//                                  or the workspace's folders change, but after an error (below)
 //   latest / error                 the last snapshot answered, and the error of the last ask (undefined after one
 //                                  that was answered)
 //   onDidChange                    fires after each answer and each error; each view draws again only what changed
@@ -58,12 +58,19 @@ export class Agents implements vscode.Disposable {
         this.subscriptions = [
             vscode.window.onDidChangeWindowState((s) => {
                 if (s.focused) {
-                    this.ask();
+                    this.soon();
                 }
             }),
-            vscode.workspace.onDidChangeWorkspaceFolders(() => this.ask()),
+            vscode.workspace.onDidChangeWorkspaceFolders(() => this.soon()),
         ];
         this.ask();
+    }
+
+    // At once, unless errors wait their time
+    private soon(): void {
+        if (!this.failures) {
+            this.ask();
+        }
     }
 
     // Now, or when the ask that is out is answered
@@ -118,7 +125,9 @@ export class Agents implements vscode.Disposable {
 //   tiaCoop.chooseReportsProject   the project Change Reports shows, chosen from the projects
 //   tiaCoop.openReport             a report Change Reports lists, in the browser
 // and a notification for each new thing that needs a person (needsYou.ts), with "Show": that project's TIA Status
-// tab, or TIA Agents for a bridge with no project. A need waiting for a person is a warning, a failure an error.
+// tab, or TIA Agents for a bridge with no project. A need waiting for a person is a warning, a failure an error. The
+// needs are looked at with each answer, so the window getting the focus says what the answer it asks then gives.
+// A command that has no project to choose from says so.
 export interface AgentsServices {
     worker: AgentsSource & TabServices['worker'];
     shells: TabServices['shells'];
@@ -128,6 +137,7 @@ export interface AgentsServices {
 }
 
 export const SHOW = 'Show';
+export const NO_PROJECT = 'No TIA project yet. A project shows once an agent has worked on it through TiaBridge.';
 
 export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     const settings = () => vscode.workspace.getConfiguration('tiaCoop');
@@ -141,7 +151,11 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     const reports = new ReportsTree({ agents, worker: s.worker });
     const pick = async (placeHolder: string) => {
         const names = reports.projects();
-        return names.length ? vscode.window.showQuickPick(names, { placeHolder }) : undefined;
+        if (!names.length) {
+            void vscode.window.showInformationMessage(NO_PROJECT);
+            return undefined;
+        }
+        return vscode.window.showQuickPick(names, { placeHolder });
     };
     const openStatus = async (name?: unknown) => {
         const chosen = typeof name === 'string' ? name
@@ -168,7 +182,7 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
         settings().get<boolean>('notifyOnNeedsYou', true));
     return [
         agents, new AgentsTree(agents), new StatusItem(agents), reports, tabs,
-        agents.onDidChange(needs), vscode.window.onDidChangeWindowState(needs),
+        agents.onDidChange(needs),
         vscode.commands.registerCommand('tiaCoop.openTiaStatus', openStatus),
         vscode.commands.registerCommand('tiaCoop.chooseReportsProject', async () => {
             const name = await pick('The project whose change reports to show');

@@ -204,7 +204,7 @@ export const extensions = {
     onDidChange: extensionsChanged.event,
 };
 
-// The part of the views of the agents (ticket 05), in a module of its own: agentsStub.ts
+// The part of the views of the agents, in a module of its own: agentsStub.ts
 export { agents, env, memento, StatusBarAlignment, ThemeColor, ThemeIcon, TreeItem, TreeItemCollapsibleState } from './agentsStub';
 Object.defineProperties(window, Object.getOwnPropertyDescriptors(agentsWindow));      // its getters as getters
 // A resource of any scheme, as Uri.parse names it: an address of the browser

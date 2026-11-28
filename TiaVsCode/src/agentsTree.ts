@@ -14,7 +14,7 @@
 // again only when a line of it changed: VS Code asks it again on each onDidChangeTreeData.
 import * as vscode from 'vscode';
 import type { Agents } from './agents';
-import type { StateKind, StatusSnapshot } from './workerClient';
+import type { AgentLine, StateKind, StatusSnapshot } from './workerClient';
 
 export const AGENTS_VIEW = 'tiaCoop.agents';
 export const OPEN_STATUS = 'tiaCoop.openTiaStatus';
@@ -43,6 +43,11 @@ export function icon(kind: StateKind): vscode.ThemeIcon {
     return new vscode.ThemeIcon(id, colour ? new vscode.ThemeColor(colour) : undefined);
 }
 
+// A bridge of a project in a line: whose, its state, its TIA, a note
+export function agentWords(a: AgentLine): string {
+    return [a.program || a.client, a.state.what || a.state.short, ...a.tiaTexts, a.note].filter((x) => x).join(' · ');
+}
+
 // The lines of a snapshot, sections and all
 export function lines(s: StatusSnapshot): Line[] {
     const summary = s.summary!;
@@ -53,8 +58,7 @@ export function lines(s: StatusSnapshot): Line[] {
     const projects: Line[] = s.projects!.map((p) => ({
         id: `project:${p.name}`, label: p.name, kind: p.row.kind, project: p.name,
         description: [p.when, p.clients.join(', '), `${p.row.text}`].filter((x) => x).join(' · '),
-        tooltip: [p.path, ...p.agents.map((a) => [a.program || a.client, a.state.what || a.state.short, ...a.tiaTexts,
-            a.note].filter((x) => x).join(' · '))].join('\n'),
+        tooltip: [p.path, ...p.agents.map(agentWords)].join('\n'),
     }));
     const out: Line[] = [
         { id: 'needs', label: 'What needs you', description: summary.text, children: needs },

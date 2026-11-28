@@ -2,15 +2,15 @@
 // TiaVsCode\worker\status.py), in VS Code's colours, light or dark as VS Code is:
 //
 //   What needs you      the dashboard's headline, of every project: a name opens that project's tab
-//   Agent is calling    the call of each bridge with its time, else since when it calls nothing; the agent waits,
-//                       is gone or has ended
+//   Agent is calling    the call of each bridge with its time, else since when it calls nothing; the agent is
+//                       gone or has ended
 //   TIA                 with or without a window, memory, CPU, the project open in it, the last thing it asked
 //   HMI preview         while one runs: a link per device
 //   Change reports      the report run or job that runs, else how the last report run ended; the reports
 //   History             the newest 100 calls, by day
 //
-// The dashboard's button "Make a change report of TIA now", and the version-control jobs, are not here: ticket 07
-// puts the jobs on this tab.
+// The dashboard's button "Make a change report of TIA now", and the buttons of the version-control jobs, are not
+// here.
 //
 //   new TiaStatusTabs(services)   open(name) shows the tab of that project, made when there is none; a tab each
 //

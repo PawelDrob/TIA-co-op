@@ -7,7 +7,7 @@ process table is this machine's (procs.WinProcesses), as the worker's.
 
 For each root: the first round (each file read), and the median and slowest of the rounds after (rounds, default 20)
 with nothing changed, of three:
-  main       status_snapshot as before this view: the live state files read, nothing else
+  main       the live state files read, nothing else: all status_snapshot did before it gave the dashboard's model
   dashboard  the dashboard's own round (Dashboard.read), each file read again each round
   worker     the worker's (status.Status.snapshot), a file read only when it changed
 and status_project of one project, first (git asked for the subjects of its reports) and again.

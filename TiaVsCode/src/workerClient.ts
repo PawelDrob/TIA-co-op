@@ -514,15 +514,18 @@ export interface AgentState {
     short: string;              // the words on the list
     what: string;               // a need in full, '' for a state that needs no one
     do: string;                 // what to do about it
-    need: string;               // which need: orphan, closed, asks, quiet, failed; ''
+    need: NeedName;
 }
+
+// Which need a state is (TiaAgentStatus\dashboard.py, NEEDS); '' for one that needs no one
+export type NeedName = 'orphan' | 'closed' | 'asks' | 'quiet' | 'failed' | '';
 
 export interface Need {
     key: string;                // the same while it is the same thing (status.py, NEED_KEYS)
     project: string | null;     // null: a bridge with no project
     kind: StateKind;
     mark: string;
-    need: string;
+    need: NeedName;
     what: string;
     do: string;
 }
@@ -560,6 +563,7 @@ export interface ProjectLine {
     previews: number;
     agents: AgentLine[];
     job: { what: string; doing: string; time: string } | null;
+    memory: string[];           // of each TIA its bridges hold: "2.4 GB"
 }
 
 export interface StatusSnapshot {

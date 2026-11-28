@@ -12,7 +12,7 @@
 //   window.state        {focused, active}, true at the start (InitialState); onDidChangeWindowState fires with a new
 //                       state only when one of the two changed (onDidChangeWindowProperty)
 //   showWarningMessage  a notification: its text and items kept; the promise gives the item agents.reply names, or
-//                       undefined (closed). showErrorMessage is vscodeStub.ts's (stub.errors, stub.reply)
+//   showInformationMessage  undefined (closed). showErrorMessage is vscodeStub.ts's (stub.errors, stub.reply)
 //   showQuickPick       the item agents.pick names, or undefined (closed)
 //   createWebviewPanel  a panel of webviewHost.ts with a title, reveal() and onDidChangeViewState, which fires when
 //                       it is hidden and shown again (behind another tab, in front again)
@@ -255,6 +255,7 @@ export const agents = {
     items: new Map<string, StatusItem>(),
     panels: [] as Panel[],
     warnings: [] as Notice[],
+    informations: [] as Notice[],
     reply: undefined as string | undefined,
     pick: undefined as string | undefined,
     picks: [] as string[][],                    // the items of each quick pick shown
@@ -272,6 +273,7 @@ export const agents = {
         this.items = new Map();
         this.panels = [];
         this.warnings = [];
+        this.informations = [];
         this.reply = undefined;
         this.pick = undefined;
         this.picks = [];
@@ -305,6 +307,10 @@ export const agentsWindow = {
     },
     showWarningMessage: async (text: string, ...items: string[]) => {
         agents.warnings.push({ text, items });
+        return agents.reply !== undefined && items.includes(agents.reply) ? agents.reply : undefined;
+    },
+    showInformationMessage: async (text: string, ...items: string[]) => {
+        agents.informations.push({ text, items });
         return agents.reply !== undefined && items.includes(agents.reply) ? agents.reply : undefined;
     },
     showQuickPick: async (items: string[]) => {

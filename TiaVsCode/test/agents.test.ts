@@ -87,6 +87,18 @@ test('an error is logged and kept until an answer; errors in a row wait longer e
     assert.equal(ERROR_MS, 60_000);
 });
 
+test('after an error the focus or the folders do not ask before its wait is over', async (t) => {
+    const s = start(t, { focused: 1e9, unfocused: 50 });
+    s.asks[0].reject(new Error('down'));
+    await delay(1);
+    agents.focus(false);
+    agents.focus(true);
+    stub.setFolders(['C:\\P\\Other']);
+    assert.equal(s.asks.length, 1);
+    await delay(70);
+    assert.equal(s.asks.length, 2, 'asked when the wait is over');
+});
+
 test('disposed, it asks no more and fires nothing', async (t) => {
     const s = start(t, { focused: 5, unfocused: 5 });
     s.a.dispose();

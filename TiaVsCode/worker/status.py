@@ -14,8 +14,9 @@ else but projectsRoot and sessionsDir null and bridges [].
 status_snapshot, each tick of the extension:
   bridges   the state file of each bridge that runs, as the bridge wrote it
   now       the time of the round, ISO with offset
-  summary   {count, kind, mark, text}: how many needs there are; kind need (amber) when any waits for the person, else
-            fail (red); text "1 needs you", "2 need you". count 0: kind and mark '' and text "Nothing needs you"
+  summary   {count, kind, mark, text}: how many needs there are, as the dashboard's headline (dashboard.headline);
+            kind need (amber) when any waits for the person, else fail (red); text "1 needs you", "2 need you". count
+            0: kind and mark '' and text "Nothing needs you"
   needs     what needs a person, the dashboard's headline in its order: [{key, project (None for a bridge with no
             project), kind, mark, need, what, do}]. key names the thing (NEED_KEYS), the same while it is the same thing
   projects  the dashboard's list in its order, what needs a person first: [{name, path, open, when, row, state, more,
@@ -28,6 +29,7 @@ status_snapshot, each tick of the extension:
               clients   the names the clients of its bridges gave (clientName), in the order of its bridges, each once
               agents    a line each bridge: {state, doing, time, since, note, ended, gone, program, client, tia,
                         tiaTexts, prompt, key}
+              memory    the memory of each TIA its bridges hold, as the dashboard writes it ("2.4 GB")
               job       while a report run or a job runs: {what, doing, time}, else None
               reportsKey  changes when its change reports do, a page added, removed or replaced (status_project
                         gives them)
@@ -44,9 +46,10 @@ project has.
 
 What a round reads: the state files, the records of the runs and jobs and of the HMI previews, each only when its
 stat (time, size, file id) changed since it was last read (Files); a project's logs folder listed again only when it
-changed, a tool log read once, one that does not read again only when it changed; the commit subjects of the change
-reports (git) and the HMI previews' servers only by status_project, for its project. No process is started by
-status_snapshot; a preview's server is asked once while its record and process are the same.
+changed, a tool log read once, one that does not read again only when it changed. A preview's server is asked once
+while its record is the same and its process runs. No process is started by status_snapshot. status_project takes
+the previews of the last round; it reads no file either, but git is asked for the commit subject of each change
+report once, and for one it did not give again after a minute (the dashboard's Subjects).
 
 NEED_KEYS: what makes a need the same thing still, in the snapshots that follow, and a new thing:
   orphan  a TIA without a window left running: its process (pid and start time)
@@ -67,6 +70,7 @@ import urllib.parse
 from TiaAgentStatus import dashboard
 from TiaAgentStatus import reportrun
 from TiaAgentStatus import state
+from TiaAgentStatus import statusline
 
 
 # A file or folder seen this long after its time may change again within the same tick of the file system's clock,
@@ -174,15 +178,16 @@ class Logs(dashboard.Logs):
 
 class Board(dashboard.Dashboard):
     """The dashboard of one projects root, kept between calls: the watcher's rounds tell a quiet TIA, the CPU over the
-    last minute and the TIAs left by bridges that ended. Its sources read through Files; the change reports listed
-    without their subjects, which status_project asks git for."""
+    last minute and the TIAs left by bridges that ended. The state files and records read through Files, the tool logs
+    through Logs; the change reports listed by name in a round (reports), with their subjects for status_project
+    (full_reports)."""
 
     def __init__(self, procs, root, now=None):
         super().__init__(procs, dashboard.NoHerdr(), root, now=now, start_run=_no_run)
         self.files = Files()
         self.logs = Logs()
         self.watcher.read_states = lambda folder: state.read_states(folder, self.files.reader(state.load_json))
-        self.asked = {}         # (record path, its stamp) -> what its server said, while its process runs
+        self.asked = {}         # ((record path, its stamp), url) -> what its server said, while its process runs
         self.model = None
 
     def read(self):
@@ -222,7 +227,12 @@ class Board(dashboard.Dashboard):
         return [{'file': f, 'folder': seen} for f in sorted(files)]
 
     def full_reports(self, name, path):
-        return dashboard.Dashboard.reports(self, name, path)
+        """The dashboard's change reports of a project with the file of each: [(report, its path)]. The folder is
+        listed again only when it changed (ReportLists), the tool logs as in a round (Logs), and git asked for a
+        commit's subject once, one it did not give again after a minute (Subjects)."""
+        files = self.report_lists.of(path)
+        return [(r, str(files[file])) for r in dashboard.Dashboard.reports(self, name, path)
+                for file in [urllib.parse.unquote(r['href'].rsplit('/', 1)[-1])] if file in files]
 
 
 def _no_run(repo):
@@ -259,9 +269,10 @@ class Status:
         free = [dict(agent_json(a, r), more=dashboard.free_more(a)) for a, r in zip(m['free'], m['free_rows'])]
         keys = {id(a): j['key'] for p, j in zip(m['found'], projects) for a, j in zip(p['agents'], j['agents'])}
         keys.update({id(a): j['key'] for a, j in zip(m['free'], free)})
+        raw = dashboard.needs_of(m['found'], m['free'])
         needs = [{'key': keys[id(a)], 'project': p['name'] if p else None, 'kind': a['state']['kind'],
                   'mark': a['state']['mark'], 'need': a['state']['need'], 'what': a['state']['what'],
-                  'do': a['state']['do']} for p, a in dashboard.needs_of(m['found'], m['free'])]
+                  'do': a['state']['do']} for p, a in raw]
         opened = []
         for folder in workspace or []:
             for p in m['found']:
@@ -271,7 +282,7 @@ class Status:
             j['open'] = j['name'] in opened
         return {'projectsRoot': b.root, 'sessionsDir': state.sessions_dir(b.root),
                 'bridges': [r['state'] for r in m['rows'] if not r.get('orphan')],
-                'now': now.astimezone().isoformat(timespec='seconds'), 'summary': summary(needs), 'needs': needs,
+                'now': now.astimezone().isoformat(timespec='seconds'), 'summary': summary(raw), 'needs': needs,
                 'projects': projects, 'free': free, 'loose': m['loose'], 'opened': opened}
 
     def project(self, name, projects_root=None):
@@ -281,13 +292,10 @@ class Status:
         if p is None:
             return {'name': name, 'found': False}
         now = m['now']
-        reports = b.full_reports(p['name'], p['path'])
-        files = dashboard.report_files(p['path'])
-        listed = [(r, str(files[file])) for r in reports
-                  for file in [urllib.parse.unquote(r['href'].rsplit('/', 1)[-1])] if file in files]
+        listed = b.full_reports(p['name'], p['path'])
+        reports = [r for r, _ in listed]
         links = {r['href']: {'kind': 'file', 'target': path} for r, path in listed}
-        shown = [x for x in dashboard.previews(dashboard.previews_folder(), b.procs) if state.same_path(x['repo'], p['path'])]
-        preview = dashboard.previews_html(shown, now)
+        preview = dashboard.previews_html(p['previews'], now)
         links.update({href: {'kind': 'url', 'target': href} for href in _hrefs(preview)})
         summary_html, _ = dashboard.summary_html(m['found'], m['free'])
         run = p['run']
@@ -314,11 +322,12 @@ def within(folder, path):
 
 
 def summary(needs):
-    n = len(needs)
-    if not n:
+    """The headline of needs (dashboard.needs_of) as the snapshot gives it."""
+    if not needs:
         return {'count': 0, 'kind': '', 'mark': '', 'text': 'Nothing needs you'}
-    kind = 'need' if any(x['kind'] == 'need' for x in needs) else 'fail'
-    return {'count': n, 'kind': kind, 'mark': dashboard.MARKS[kind], 'text': f'{n} need{"s" if n == 1 else ""} you'}
+    cls, text = dashboard.headline(needs)
+    kind = 'need' if cls == 'you' else 'fail'
+    return {'count': len(needs), 'kind': kind, 'mark': dashboard.MARKS[kind], 'text': text}
 
 
 def need_key(r, s):
@@ -380,4 +389,6 @@ def project_json(p, now):
             'state': s, 'more': more, 'clients': clients, 'bridges': len(p['agents']), 'calls': p['total'],
             'lastCall': {'tool': last['tool'], 'at': last['at'].isoformat(), 'ok': last['ok'], 'what': last['what']}
             if last else None, 'reports': len(p['reports']), 'reportsKey': json.dumps([[r['file'], r['folder']] for r in p['reports']]),
-            'previews': len(p['previews']), 'agents': agents, 'job': job}
+            'previews': len(p['previews']), 'agents': agents, 'job': job,
+            'memory': [statusline.memory(r['info'].get('memory')) for r in p['rows']
+                       if r['state'].get('tia') and r.get('info') and not r.get('orphan')]}

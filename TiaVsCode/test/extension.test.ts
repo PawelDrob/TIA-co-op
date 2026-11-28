@@ -4,6 +4,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
+import { NO_PROJECT } from '../src/agents';
 import { activate, type Services } from '../src/extension';
 import { SetupError } from '../src/python';
 import { WorkerGaveUp, WorkerStopped } from '../src/workerClient';
@@ -133,6 +134,7 @@ test('the views of the agents: their commands, and a report opened only when Cha
     await stub.commands.get('tiaCoop.openTiaStatus')!();
     await stub.commands.get('tiaCoop.chooseReportsProject')!();
     assert.deepEqual(agents.picks, [], 'no project known yet: nothing to choose from');
+    assert.deepEqual(agents.informations.map((m) => m.text), [NO_PROJECT, NO_PROJECT], 'and it says so');
     await stub.commands.get('tiaCoop.openTiaStatus')!('Line');
     assert.deepEqual(agents.panels.map((p) => p.title), ['TIA Status: Line']);
     stub.commands.get('tiaCoop.openReport')!('C:\Windows\System32\calc.exe');

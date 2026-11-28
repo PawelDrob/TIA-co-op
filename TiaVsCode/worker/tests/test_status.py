@@ -122,6 +122,11 @@ class Grid(unittest.TestCase):
         self.assertEqual(['Calling'], [p['name'] for p in self.snap['projects'] if p['open']])
         self.assertEqual([], self.s.snapshot(self.root, [self.g.repos['Calling'] + 'X'])['opened'], 'a folder beside it')
 
+    def test_the_memory_of_the_tias_of_a_project(self):
+        p = self.projects()
+        self.assertEqual((['3.0 GB'], ['3.0 GB'], [], []), (p['IdleTia']['memory'], p['TwoBridges']['memory'],
+                                                            p['Closed']['memory'], p['LeftRunning']['memory']))
+
     def test_the_agent_lines(self):
         p = self.projects()
         gone = p['AgentGone']['agents'][0]
@@ -253,6 +258,16 @@ class Reads(unittest.TestCase):
         project = next(p for p in self.s.snapshot(self.root)['projects'] if p['name'] == 'NoBridge')
         self.assertEqual(('save', True), (project['lastCall']['tool'], project['lastCall']['ok']))
 
+    def test_a_tab_asking_again_reads_nothing_and_starts_nothing(self):
+        for name in ('NoBridge', 'Preview'):
+            first = self.s.project(name, self.root)
+            seen, real_open, real_about = [], builtins.open, dashboard.about
+            with mock.patch.object(builtins, 'open', lambda p, *a, **k: seen.append(p) or real_open(p, *a, **k)), \
+                    mock.patch.object(dashboard, 'about', lambda url: seen.append(url) or real_about(url)), \
+                    mock.patch.object(subprocess, 'Popen', side_effect=AssertionError('a process started')):
+                again = self.s.project(name, self.root)
+            self.assertEqual(([], first), (seen, again), name)
+
     def test_a_record_changed_is_read_again(self):
         path = os.path.join(self.root, '_bridge', 'report-runs', 'Job.json')
         with open(path, encoding='utf-8') as f:
@@ -383,9 +398,9 @@ class Needs(unittest.TestCase):
 
 
 class ClientNames(unittest.TestCase):
-    """A state file of today's shape, before clientName, and one of each shape ticket 10's readers hold
-    (TiaAgentStatus\\tests\\test_client_name.py on its branch): each of claude, session, herdr and clientName null or
-    left out, alone and all at once. Only the client's name differs, as the file gives it."""
+    """A state file of the shape before clientName, and one of each shape the other readers hold
+    (TiaAgentStatus\\tests\\test_client_name.py): each of claude, session, herdr and clientName null or left out, alone
+    and all at once. Only the client's name differs, as the file gives it."""
 
     OPTIONAL = ('claude', 'session', 'herdr', 'clientName')
 

@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
-import { registerAgents } from '../src/agents';
+import { registerAgents, type Agents } from '../src/agents';
 import { OPEN_STATUS } from '../src/agentsTree';
 import { shellHtml } from '../src/webview';
 import type { ProjectStatus, StatusSnapshot } from '../src/workerClient';
@@ -39,9 +39,12 @@ type T = { after: (fn: () => void) => void };
 function start(t: T, snapshot: StatusSnapshot = G.snapshot) {
     stub.reset();
     agents.reset();
-    const state = { snapshot, projectAsks: 0 };
+    const state = { snapshot, projectAsks: 0, answered: 0 };
     const worker = {
-        statusSnapshot: async () => state.snapshot,
+        statusSnapshot: async () => {
+            state.answered = performance.now();
+            return state.snapshot;
+        },
         statusProject: async (name: string) => {
             state.projectAsks++;
             return G.projects[name] ?? { name, found: false as const };
@@ -64,7 +67,7 @@ function start(t: T, snapshot: StatusSnapshot = G.snapshot) {
         agents.focus(true);
         await delay(5);
     };
-    return { state, ask };
+    return { state, ask, agents: subs[0] as Agents };
 }
 
 function section(drawn: Drawn[], label: string): Drawn | undefined {
@@ -129,13 +132,17 @@ test('nothing needs a person: no badge, and the status bar says so', async (t) =
     assert.equal(agents.items.get('tiaCoop.status')!.shown()!.text, 'TIA: Nothing needs you');
 });
 
-test('the status bar of each project open: its row and the needs; a click opens its tab', async (t) => {
+test("the status bar of each project open: its row, its TIA's memory and the needs; a click opens its tab", async (t) => {
     const { ask } = start(t);
     const item = agents.items.get('tiaCoop.status')!;
+    const projects = Object.fromEntries(G.snapshot.projects!.map((p) => [p.name, p]));
+    assert.deepEqual([projects.IdleTia.memory, projects.TwoBridges.memory, projects.IdleNoTia.memory, projects.Closed.memory],
+        [['3.0 GB'], ['3.0 GB'], [], []]);
     for (const p of G.snapshot.projects!) {
         await ask(opened(p.name));
         const shown = item.shown()!;
-        assert.equal(shown.text, `TIA ${p.name}: ${p.row.mark} ${p.row.text} · ● 7 need you`);
+        const memory = p.memory.length ? ` · ${p.memory.join(', ')}` : '';
+        assert.equal(shown.text, `TIA ${p.name}: ${p.row.mark} ${p.row.text}${memory} · ● 7 need you`);
         assert.deepEqual(shown.command, { command: OPEN_STATUS, title: 'Open TIA Status', arguments: [p.name] });
     }
     await ask(opened(undefined));
@@ -169,6 +176,21 @@ test('each need is said once, a warning for what waits and an error for what fai
     await ask();
     assert.equal(agents.warnings.length + stub.errors.length, needs.length, 'not again at the next polls');
     assert.deepEqual(agents.warnings[0].items, ['Show']);
+});
+
+test('the window getting the focus says what the answer it asks gives, not what the snapshot before gave', async (t) => {
+    const { state } = start(t, { ...G.snapshot, needs: [] });
+    await delay(5);
+    agents.focus(false);
+    state.snapshot = G.snapshot;
+    stub.setFolders(['C:\\Other']);     // asks: the needs come while the window has no focus, and nothing is said
+    await delay(5);
+    assert.deepEqual([agents.warnings.length, stub.errors.length], [0, 0]);
+    state.snapshot = { ...G.snapshot, needs: G.snapshot.needs!.slice(1) };      // the first went meanwhile
+    agents.focus(true);
+    await delay(5);
+    assert.deepEqual([...agents.warnings, ...stub.errors.map((text) => ({ text }))].map((w) => w.text.split(':')[0]).sort(),
+        G.snapshot.needs!.slice(1).map((n) => n.project ?? 'A bridge with no project').sort());
 });
 
 test('Show of a notification opens the TIA Status tab of its project', async (t) => {
@@ -206,21 +228,23 @@ test('a snapshot that changes no line asks VS Code for nothing: the tree fires n
 });
 
 test('a tick of the grid: from the answer to the views drawn', async (t) => {
-    const { ask } = start(t);
+    const { ask, state, agents: polled } = start(t);
     await delay(5);
     const tree = agents.trees.get('tiaCoop.agents')!;
+    let heard = 0;
+    polled.onDidChange(() => { heard = performance.now(); });      // after the views' own listeners
     const times: number[] = [];
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 40; i++) {
         const s: StatusSnapshot = JSON.parse(JSON.stringify(G.snapshot));
         s.projects![0].row.text += ` ${i}`;         // a line changed, as a call's time does each second
-        const started = performance.now();
         await ask(s);
+        const drawing = performance.now();
         await tree.shown();
-        times.push(performance.now() - started - 5);
+        times.push(heard - state.answered + performance.now() - drawing);
     }
     times.sort((a, b) => a - b);
-    t.diagnostic(`a tick of ${G.snapshot.projects!.length} projects: median ${times[10].toFixed(2)} ms, `
-        + `slowest ${times[19].toFixed(2)} ms (5 ms of waiting taken off)`);
+    t.diagnostic(`a tick of ${G.snapshot.projects!.length} projects, from the answer to the views drawn: `
+        + `median ${times[20].toFixed(2)} ms, slowest ${times[39].toFixed(2)} ms`);
 });
 
 // The TIA Status tab of five telling projects, light and dark, for a person to look at

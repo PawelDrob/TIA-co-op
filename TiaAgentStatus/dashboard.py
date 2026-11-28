@@ -733,6 +733,13 @@ def needs_of(found, free):
             + [(None, a) for a in free if a['state']['what']])
 
 
+def headline(needs):
+    """The class and the words of the headline of needs, [(where, agent)] of one need at least: you (amber) when any
+    waits for the person, else fail (red); "1 needs you", "2 need you"."""
+    cls = 'you' if any(a['state']['kind'] == 'need' for _, a in needs) else 'fail'
+    return cls, f'{len(needs)} need{"s" if len(needs) == 1 else ""} you'
+
+
 def summary_html(found, free):
     """The headline: every need and what to do about it, above the list and the pane, so that nothing chosen can hide one.
     Amber when anything waits for the person, red when only failures do. Returns also how many."""
@@ -740,8 +747,7 @@ def summary_html(found, free):
              for p, a in needs_of(found, free)]
     if not needs:
         return '<p class="summary">Nothing needs you</p>', 0
-    cls = 'you' if any(a['state']['kind'] == 'need' for _, a in needs) else 'fail'
-    head = f'{len(needs)} need{"s" if len(needs) == 1 else ""} you'
+    cls, head = headline(needs)
     return (f'<p class="summary {cls}">{head}</p><ul class="needs">{"".join(need_html(where, a) for where, a in needs)}</ul>', len(needs))
 
 

@@ -89,7 +89,7 @@ export function activate(context: vscode.ExtensionContext): Services {
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => cloneAgain()),
         ...registerObjectViewer({ worker, shells, showWorkerError, log }),
-        // what the agents do in TIA (ticket 05)
+        // what the agents do in TIA
         ...registerAgents({ worker, shells, log, memento: context.globalState }),
     );
     return { output, worker, themes, shells, clone, showWorkerError };

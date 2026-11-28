@@ -1,18 +1,22 @@
 // The TIA item of the status bar, from the last snapshot (agents.ts): the row of the project the window has open, and
 // how many things need a person across every project, in the worker's words.
 //
-//   TIA Plant: ▸ export blocks 31/115 2:15 · ● 2 need you    a project open, and needs
-//   TIA Plant: ○ Bridge idle                                 a project open, nothing needs a person
-//   TIA: ● 2 need you, TIA: Nothing needs you                no project open
-//   TIA: not read                                            no snapshot: its error in the tooltip, a click shows the
-//                                                            output
+//   TIA Plant: ▸ export blocks 31/115 2:15 · 2.4 GB · ● 2 need you   a project open: its row, the memory of its TIA,
+//                                                                     the needs
+//   TIA Plant: ○ Bridge idle · 2.4 GB                                 a project open, nothing needs a person
+//   TIA: ● 2 need you, TIA: Nothing needs you                         no project open
+//   TIA: not read                                                     no snapshot: its error in the tooltip, a click
+//                                                                     shows the output
+//
+// The words "Free" or "busy" are not there: whether a TIA is free for a job is the job's to find out, and a person
+// may be working in a TIA whose bridge is idle.
 //
 // The project open is the first of the snapshot's opened: the first folder of the workspace that is a project repo or
 // lies in one. A click opens its TIA Status tab; with none open, it shows the TIA Agents view. Hidden until the first
 // answer or error.
 import * as vscode from 'vscode';
 import type { Agents } from './agents';
-import { AGENTS_VIEW, OPEN_STATUS } from './agentsTree';
+import { agentWords, AGENTS_VIEW, OPEN_STATUS } from './agentsTree';
 import type { StatusSnapshot } from './workerClient';
 
 export const STATUS_ITEM = 'tiaCoop.status';
@@ -42,10 +46,10 @@ export function shown(s: StatusSnapshot | undefined, error: string | undefined):
     if (!p) {
         return { text: `TIA: ${needs || summary.text}`, tooltip: 'TIA Agents: what the agents do in TIA', command: agents };
     }
-    const tooltip = [p.name, ...p.agents.map((a) => [a.program || a.client, a.state.what || a.state.short, ...a.tiaTexts]
-        .filter((x) => x).join(' · ')), needs].filter((x) => x).join('\n');
+    const tooltip = [p.name, ...p.agents.map(agentWords), needs].filter((x) => x).join('\n');
+    const memory = p.memory.length ? ` · ${p.memory.join(', ')}` : '';
     return {
-        text: plain(`TIA ${p.name}: ${p.row.mark} ${p.row.text}`) + (needs ? ` · ${needs}` : ''), tooltip,
+        text: plain(`TIA ${p.name}: ${p.row.mark} ${p.row.text}`) + memory + (needs ? ` · ${needs}` : ''), tooltip,
         command: { command: OPEN_STATUS, title: 'Open TIA Status', arguments: [p.name] },
     };
 }
