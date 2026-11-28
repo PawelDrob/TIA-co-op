@@ -9,21 +9,27 @@
 //                   watched: an older look that ends later, its git slower, changes nothing
 //   onDidChange     {top, files, head, refs, reports, paths}: what changed in a repo, `delay` ms after the last of its
 //                   events, as an export or a git command writes many files; each true when one of the events was:
-//                     files    a file of the working tree, a change report too, or the tree's index; a file git
-//                              ignores too, as TIA Changes asks git about each (changesView.ts). Also info/exclude
-//                              and config of the tree's git folder or the common folder, which say what git ignores
-//                              (config by core.excludesFile): git's state, with the untracked files it lists, decides
+//                     files    a file of the working tree, a change report too; a file git ignores too, as TIA
+//                              Changes asks git about each (changesView.ts). And every file of the tree's git folder
+//                              and of the common folder that NO_EVENT does not name and that is no ref or HEAD: the
+//                              index, info/exclude, config, config.worktree, and any other file, which may say what
+//                              git ignores or lists. Git's state decides (a git status), not a list of the files
+//                              that count
 //                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
 //                              commit may be another
 //                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is
 //                     reports  a file in changes\reports\ (REPORTS), of any case: the change reports TIA History
 //                              counts
 //                   and paths, those files of the working tree, each once, as the repo names them (with /)
-//                   The other files of the git folder (objects, logs, a .lock git writes before it renames it) are no
-//                   change. Nor is a path with a .git part below the top: the git folder of a repo inside the working
-//                   tree, whose writes git does not ignore (seen on git: the outer git status gives only "? inner/",
-//                   and git check-ignore inner/.git/index exits 1). Nor is an edit of a core.excludesFile outside the
-//                   repo, which no watcher of the repo sees: TIA Changes shows it at a later event of the repo's files.
+//                   No change:
+//                     of the git folders, the files NO_EVENT names, with why; and in a worktree, the common folder's
+//                     HEAD and index, the main tree's
+//                     a path with a .git part below the top: the git folder of a repo inside the working tree, whose
+//                     writes git does not ignore (seen on git: the outer git status gives only "? inner/", and git
+//                     check-ignore inner/.git/index exits 1)
+//                   Seen by no watcher of the repo: the files outside it that say what git ignores, the global and
+//                   system config (~/.gitconfig, git's own), and the ignore file they name or git's default one
+//                   (~/.config/git/ignore). TIA Changes shows an edit of them at a later event of the repo's files.
 //
 // Each repo is watched by a watcher of its top folder (**), and of its git folder and common folder (git rev-parse
 // --git-dir, --git-common-dir) where they lie outside it, as in a worktree of git. A worktree's own git folder holds
@@ -77,6 +83,20 @@ export const GIT: RepoGit = {
 export const REFRESH = 500;
 // The change reports' folder of a project repo (TiaBridge\Tools\Report.ps1 writes them; the worker's history.py reads)
 export const REPORTS = ['changes', 'reports'];
+
+// Of the git folder and the common folder, the files that are no change, by a part of their name (as a submodule's git
+// folder, .git/modules/<name>/, holds the same names), and why: each is written by a commit, a pull, a stage or a fetch
+// (seen on VS Code's watcher), or by git's state asked, and would ask it for nothing. Also a .lock, which git writes
+// before it renames it to the file, whose event comes.
+//   objects, logs                              the commits and the refs' history: what git status gives is in the
+//                                              index, HEAD and the refs
+//   COMMIT_EDITMSG, FETCH_HEAD, ORIG_HEAD      a commit's message, what a fetch got, HEAD before a pull: the same
+//   worktrees                                  the git folders of the repo's worktrees: their stage and commit are no
+//                                              change of this tree
+//   fsmonitor--daemon                          with core.fsmonitor set, each git status writes a file there: each
+//                                              check of git's state would begin the next
+export const NO_EVENT = new Set(['objects', 'logs', 'COMMIT_EDITMSG', 'FETCH_HEAD', 'ORIG_HEAD', 'worktrees',
+    'fsmonitor--daemon']);
 
 const key = (p: string) => path.normalize(p).toLowerCase();
 
@@ -176,21 +196,19 @@ export class Repos implements vscode.Disposable {
         const inGit = inOwn ?? inCommon;
         if (inGit !== undefined) {
             const name = inGit.split(path.sep).join('/');
-            if (name.endsWith('.lock')) {
-                return;
-            }
+            const parts = name.split('/');
             if (name === 'packed-refs') {
                 e.head = e.refs = true;
-            } else if (name.startsWith('refs/')) {
+            } else if (parts[0] === 'refs' && !name.endsWith('.lock')) {
                 e.refs = true;
                 w.refsChanged.add(name);
-            } else if (inOwn !== undefined && (name === 'HEAD' || name === 'index')) {
-                e.head = e.refs = name === 'HEAD';
-                e.files = name === 'index';
-            } else if (name === 'info/exclude' || name === 'config') {
-                e.files = true;
-            } else {
+            } else if (name.endsWith('.lock') || parts.some((p) => NO_EVENT.has(p))
+                || (inOwn === undefined && (name === 'HEAD' || name === 'index'))) {
                 return;
+            } else if (name === 'HEAD') {
+                e.head = e.refs = true;
+            } else {
+                e.files = true;                 // the index, and any other file: git's state decides
             }
         } else {
             const rel = inside(top, fsPath);

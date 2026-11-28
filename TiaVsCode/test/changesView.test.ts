@@ -2,9 +2,8 @@
 // made in temp folders: the sections and groups drawn, the repos listed, the git writes of a row's buttons read back
 // from the repo, what makes each view read again (TIA Changes when git gives the repo otherwise, or for a file of the
 // working tree that git does not ignore, but not for the write's own files), which answer is shown, what a root with no
-// rows shows; and what package.json
-// gives the two views. The events of what a person, git or the bridge does are those VS Code's watcher gives for it
-// (scmSupport.GIVES), and nothing else.
+// rows shows; and what package.json gives the two views. The events of what a person, git or the bridge does are those
+// VS Code's watcher gives for it (scmSupport.GIVES), and nothing else.
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -218,6 +217,13 @@ function gives(v: ReturnType<typeof views>, events: Given): Promise<string> {
     });
 }
 
+// As gives, with the checks of git's state that began: "Changes diffManifest diffManifest; 1 check"
+async function costs(v: ReturnType<typeof views>, events: Given): Promise<string> {
+    const before = v.checks();
+    const asked = await gives(v, events);
+    return `${asked || 'nothing'}; ${v.checks() - before} check${v.checks() - before === 1 ? '' : 's'}`;
+}
+
 // The views over a repo whose manifests wait for the test while h.hold is true; ok answers the rest. answer(i), with
 // h.hold false: the read whose first manifest is v.asked[i] answered, its second asked (and answered by ok)
 function holding(t: Parameters<typeof repo>[0], top: string, ok = answers()) {
@@ -429,6 +435,34 @@ test("an edit of the repo's config: TIA Changes reads when git then lists other 
     assert.equal(await gives(v, GIVES.config(dir)), '', 'another setting');
 });
 
+test("an edit of the tree's config.worktree: TIA Changes reads when git then lists other untracked files "
+    + '(core.excludesFile), not when the same', async (t) => {
+    const top = repo(t);
+    put(top, { 'plc/blocks/C.s7dcl': 'c\n' });
+    git(top, 'config', 'extensions.worktreeConfig', 'true');
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    const dir = path.join(top, '.git');
+    const excludes = path.join(tempDir(t), 'excludes.txt');
+    fs.writeFileSync(excludes, 'plc/blocks/C.s7dcl\n');
+    git(top, 'config', '--worktree', 'core.excludesFile', excludes.split(path.sep).join('/'));
+    assert.equal(await gives(v, GIVES.worktreeConfig(dir, true)), READ,
+        'core.excludesFile, which leaves out an untracked block');
+    git(top, 'config', '--worktree', 'user.name', 'Other');
+    assert.equal(await gives(v, GIVES.worktreeConfig(dir, false)), '', 'another setting');
+});
+
+test('a file of the git folder that the code does not know: git\'s state decides, a check of it, and a read only when '
+    + 'git gives the repo otherwise', async (t) => {
+    const top = repo(t);
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    const whatever = GIVES.changed(top, '.git/whatever');
+    assert.equal(await costs(v, whatever), 'nothing; 1 check', 'git gives the repo as read');
+    put(top, { 'plc/blocks/C.s7dcl': 'c\n' });                     // an untracked block, its event not given
+    assert.equal(await costs(v, whatever), `${READ}; 1 check`, 'git lists another file');
+});
+
 test('a write while a read is in flight: TIA Changes reads again once that read ends', async (t) => {
     const top = repo(t);
     put(top, { [BLOCK[0]]: 'a2\n' });
@@ -611,7 +645,7 @@ for (const ignoresThem of [true, false]) {
 }
 
 test('what a person, git or the bridge does, with the events VS Code gives for it: a save, an export, a pull, a '
-    + 'commit, a new branch; each read once', async (t) => {
+    + 'commit, a fetch, a new branch; each read once, and git\'s state checked once (a fetch: never)', async (t) => {
     const top = repo(t);
     const work = '*.[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].partial';
     put(top, { '.gitignore': `logs/\n.tiabridge-session.json\n${work}\n` });   // the bridge's lines (Repo.ps1)
@@ -640,14 +674,23 @@ test('what a person, git or the bridge does, with the events VS Code gives for i
             n === 1 ? GIVES.created(top, '.tiabridge-session.json', 'logs', `logs/${n}.json`)
                 : [...GIVES.changed(top, '.tiabridge-session.json'), ...GIVES.created(top, `logs/${n}.json`)]);
     };
-    assert.equal(await gives(v, exported(1, 'b3\n')), READ, 'an export of a block changed');
-    assert.equal(await gives(v, exported(2, 'b3\n')), '', 'an export that changes nothing: the bridge leaves the file');
+    assert.equal(await costs(v, exported(1, 'b3\n')), `${READ}; 1 check`, 'an export of a block changed');
+    assert.equal(await costs(v, exported(2, 'b3\n')), 'nothing; 1 check',
+        'an export that changes nothing: the bridge leaves the file');
     git(top, 'pull', '-q', '--no-rebase', far, 'HEAD');
-    assert.equal(await gives(v, GIVES.pull(top, dir, dir, branch, [BLOCK[0]])), BOTH, 'a pull of a commit of A');
+    assert.equal(await costs(v, GIVES.pull(top, dir, dir, branch, [BLOCK[0]])), `${BOTH}; 1 check`,
+        'a pull of a commit of A');
     git(top, 'commit', '-q', '-am', 'B');
-    assert.equal(await gives(v, GIVES.commit(dir, dir, branch)), BOTH, 'a commit');
+    assert.equal(await costs(v, GIVES.commit(dir, dir, branch)), `${BOTH}; 1 check`, 'a commit');
+    put(far, { [BLOCK[1]]: 'r9\n' });
+    git(far, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-q', '-am', 'far 2');
+    git(top, 'remote', 'add', 'far', far);
+    git(top, 'fetch', '-q', 'far');
+    assert.equal(await costs(v, GIVES.fetch(dir, dir, 'far', branch.replace('refs/heads/', ''))),
+        `${HISTORY}; 0 checks`, 'a fetch');
     git(top, 'switch', '-q', '-c', 'other');
-    assert.equal(await gives(v, GIVES.newBranch(dir, dir, 'refs/heads/other')), HISTORY, 'a new branch at HEAD');
+    assert.equal(await costs(v, GIVES.newBranch(dir, dir, 'refs/heads/other')), `${HISTORY}; 1 check`,
+        'a new branch at HEAD');
 });
 
 test('Unstage: a staged row back to HEAD in the index, the working tree as it is', async (t) => {
@@ -743,10 +786,11 @@ async function asks(v: ReturnType<typeof views>, what: () => Promise<unknown>): 
     return [again.join(' '), ...v.asked.slice(asked).map((a) => a.method)].join(' ').trim();
 }
 
-test('what an event of a repo is, and the view it asks: a file of the working tree TIA Changes; the index, HEAD, '
-    + 'info/exclude or config TIA Changes only when git gives the repo otherwise; HEAD, its branch, another branch, a '
-    + 'tag or packed-refs TIA History; a change report both; another file of .git, or of the git folder of a repo '
-    + 'inside, neither; once, a while after the last', async (t) => {
+test('what an event of a repo is, and the view it asks: a file of the working tree TIA Changes; HEAD and any file of '
+    + '.git but the refs and those NO_EVENT names TIA Changes only when git gives the repo otherwise; HEAD, its '
+    + 'branch, another branch, a tag or packed-refs TIA History; a change report both; a file NO_EVENT names, a lock, '
+    + 'or a file '
+    + 'of the git folder of a repo inside, neither; once, a while after the last', async (t) => {
     const top = repo(t);
     const branch = git(top, 'symbolic-ref', 'HEAD').trim();         // refs/heads/ and git's first branch
     const v = views(t, [top], answers());
@@ -767,9 +811,19 @@ test('what an event of a repo is, and the view it asks: a file of the working tr
         ['.git/index', 'changed', '', '1000'],
         ['.git/info/exclude', 'changed', '', '1000'],                   // what git ignores: git's state decides
         ['.git/config', 'changed', '', '1000'],
-        ['.git/objects/ab/cdef', 'changed', '', 'none'],
+        ['.git/config.worktree', 'created', '', '1000'],
+        ['.git/whatever', 'changed', '', '1000'],                       // a name the code does not know
+        ['.git/modules/lib/index', 'changed', '', '1000'],              // a submodule's git folder
+        ['.git/objects/ab/cdef', 'changed', '', 'none'],                // NO_EVENT, each name
         ['.git/logs/HEAD', 'changed', '', 'none'],
+        ['.git/COMMIT_EDITMSG', 'changed', '', 'none'],
+        ['.git/FETCH_HEAD', 'changed', '', 'none'],
+        ['.git/ORIG_HEAD', 'created', '', 'none'],
+        ['.git/worktrees/Plant-wt/index', 'changed', '', 'none'],      // a worktree's git folder
+        ['.git/fsmonitor--daemon/cookies/1-1', 'created', '', 'none'],  // what git status writes with core.fsmonitor
+        ['.git/modules/lib/logs/HEAD', 'changed', '', 'none'],          // of any part
         ['.git/index.lock', 'created', '', 'none'],
+        ['.git/info/exclude.lock', 'created', '', 'none'],
         [`.git/${branch}`, 'changed', HISTORY, '0110'],                 // the branch HEAD names
         [`.git/${branch}.lock`, 'created', '', 'none'],                 // its lock, before git renames it
         ['.git/refs/heads/other', 'changed', HISTORY, '0010'],
@@ -903,7 +957,9 @@ test('the first read not back yet: NO_REPO is false, so VS Code shows no welcome
     });
 
 test('a worktree of git: its git folder and the common one, outside the tree, are watched too; of what git writes in '
-    + 'the common folder, only the branches and info/exclude are a change of the worktree', async (t) => {
+    + "the common folder, the main tree's HEAD and index, and the files NO_EVENT names, are no change of the worktree; "
+    + 'its refs are, and its other files, as info/exclude and config, when git gives the worktree otherwise',
+async (t) => {
     const top = repo(t);
     const main = git(top, 'symbolic-ref', 'HEAD').trim();
     const wt = path.join(tempDir(t), 'Plant-wt');
@@ -912,7 +968,8 @@ test('a worktree of git: its git folder and the common one, outside the tree, ar
     git(top, 'clone', '-q', '-c', 'core.autocrlf=false', top, far);
     put(far, { [BLOCK[0]]: 'a9\n' });
     git(far, '-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-q', '-am', 'far');
-    put(wt, { 'plc/blocks/C.s7dcl': 'c\n' });                         // untracked
+    put(wt, { 'plc/blocks/C.s7dcl': 'c\n', 'plc/blocks/D.s7dcl': 'd\n', 'plc/blocks/E.s7dcl': 'e\n' });   // untracked
+    git(top, 'config', 'extensions.worktreeConfig', 'true');
     const v = views(t, [wt], answers());
     await draw(tree(CHANGES_VIEW));
     await draw(tree(HISTORY_VIEW));
@@ -944,6 +1001,20 @@ test('a worktree of git: its git folder and the common one, outside the tree, ar
     exclude(top, 'plc/blocks/C.s7dcl');
     assert.equal(await gives(v, GIVES.exclude(common)), READ,
         "the common folder's info/exclude, which leaves out an untracked block of the worktree");
+    // A file outside the repos naming what git is to leave out
+    const excludes = (...rels: string[]) => {
+        const f = path.join(tempDir(t), 'excludes.txt');
+        fs.writeFileSync(f, rels.map((r) => `${r}\n`).join(''));
+        return f.split(path.sep).join('/');
+    };
+    git(top, 'config', 'core.excludesFile', excludes('plc/blocks/D.s7dcl'));
+    assert.equal(await gives(v, GIVES.config(common)), READ,
+        "the common folder's config, by core.excludesFile, which leaves out an untracked block of the worktree");
+    git(wt, 'config', '--worktree', 'core.excludesFile', excludes('plc/blocks/D.s7dcl', 'plc/blocks/E.s7dcl'));
+    assert.equal(await gives(v, GIVES.worktreeConfig(own, true)), READ,
+        "the worktree's own config.worktree, which leaves out one more");
+    git(top, 'config', 'user.name', 'Other');
+    assert.equal(await gives(v, GIVES.config(common)), '', "another setting in the common folder's config");
 });
 
 test('the open folders changed: the repos looked for again, and the old ones no longer watched', async (t) => {

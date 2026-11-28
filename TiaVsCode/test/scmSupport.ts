@@ -137,12 +137,12 @@ export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, f
         worker: w.worker, shells: shells as never, said: new SaidOnce(async (e) => { said.push(e); }), log: l.log,
     }, DELAYS);
     t.after(() => v.disposables.forEach((d) => d.dispose()));
-    return { ...v, ...w, shown, said, lines: l.lines, settled: checks(v.changes) };
+    return { ...v, ...w, shown, said, lines: l.lines, ...checks(v.changes) };
 }
 
-// The checks of TIA Changes that a repo's events begin (refreshIfChanged), which ask git: settled() ends when each
-// begun so far has
-export function checks(changes: ChangesTree): () => Promise<void> {
+// The checks of TIA Changes that a repo's events and the writes begin (refreshIfChanged), which ask git's state:
+// settled() ends when each begun so far has; checks(), how many have begun
+export function checks(changes: ChangesTree): { settled: () => Promise<void>; checks: () => number } {
     const begun: Promise<void>[] = [];
     const check = changes.refreshIfChanged.bind(changes);
     changes.refreshIfChanged = (top, paths) => {
@@ -150,8 +150,11 @@ export function checks(changes: ChangesTree): () => Promise<void> {
         begun.push(p);
         return p;
     };
-    return async () => {
-        await Promise.all(begun);
+    return {
+        settled: async () => {
+            await Promise.all(begun);
+        },
+        checks: () => begun.length,
     };
 }
 
@@ -219,6 +222,19 @@ export const GIVES = {
     exclude: (dir: string): Given => [[at(dir, 'info/exclude'), 'changed']],
     // git config of a setting: config by its lock
     config: (dir: string): Given => locked(dir, 'config'),
+    // git config --worktree of a setting, with extensions.worktreeConfig: config.worktree by its lock, made (a create)
+    // when there was none
+    worktreeConfig: (dir: string, made: boolean): Given => made
+        ? [[at(dir, 'config.worktree.lock'), 'created'], [at(dir, 'config.worktree'), 'created'],
+            [at(dir, 'config.worktree.lock'), 'deleted']]
+        : locked(dir, 'config.worktree'),
+    // git fetch of a remote's branch, the first: FETCH_HEAD, the branch made in refs/remotes/ with its folders, and its
+    // log; no file of the tree, no index
+    fetch: (dir: string, common: string, remote: string, branch: string): Given => [
+        [at(dir, 'FETCH_HEAD'), 'created'], [at(dir, 'FETCH_HEAD'), 'changed'],
+        ...each(common, 'created', ['logs/refs/remotes', `logs/refs/remotes/${remote}`,
+            `logs/refs/remotes/${remote}/${branch}`, 'refs/remotes', `refs/remotes/${remote}`,
+            `refs/remotes/${remote}/${branch}`])],
 };
 
 // The events given, each to every watcher of the stand-in whose folder holds the file

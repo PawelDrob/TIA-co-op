@@ -101,7 +101,7 @@ function realViews(t: Parameters<typeof tempDir>[0], make: string) {
         await worker.dispose();
         fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
     });
-    return { root, v, said, l, settled: checks(v.changes) };
+    return { root, v, said, l, settled: checks(v.changes).settled };
 }
 
 test('the views and the tab on the real worker: listed, staged, unstaged, drawn, with their times', async (t) => {

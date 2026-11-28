@@ -18,8 +18,11 @@
 //                                                      While git gives the repo as read: never for a file git
 //                                                      ignores (logs\, the bridge's session files), nor for the
 //                                                      events of Discard's own files
-//   info\exclude or config of its git folders          TIA Changes as for the index: they say what git ignores
-//   a core.excludesFile outside the repo               neither: no watcher of the repo sees it (repos.ts)
+//   any other file of its git folders, but those       TIA Changes as for the index: git's state decides, as such a
+//   repos.ts gives no event of (NO_EVENT)              file may say what git ignores (info\exclude, config)
+//   a file outside the repo that says what git         neither: no watcher of the repo sees it (repos.ts)
+//   ignores: the global and system config, and the
+//   ignore file they name or git's default one
 //   the tree's HEAD, the branch it names, packed-refs  TIA History, of that repo: the commits; TIA Changes as for the
 //                                                      index, as HEAD -> STAGED can differ
 //   another branch or tag                              TIA History, of that repo: the names at its commits

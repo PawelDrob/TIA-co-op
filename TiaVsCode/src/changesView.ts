@@ -35,9 +35,10 @@
 //   first event after the write                   the working tree; Stage and Unstage write the index alone
 //   a folder Discard made, as it put back the     a refresh, as for a file git does not ignore: such a Discard reads
 //   files of an object whose folder was gone      once more, with the view right
-//   the index, HEAD, its branch, packed-refs      nothing
-//   info\exclude or config, of the git folder or  nothing: they say what git ignores, so git's state, which lists the
-//   the common folder                             untracked files git does not ignore, has decided
+//   any file of the git folder or the common      nothing: git's state, with the untracked files git does not ignore,
+//   folder but those repos.ts gives no event      has decided. The index, HEAD, its branch, packed-refs, and every
+//   of (NO_EVENT)                                 file that may say what git ignores (info\exclude, config,
+//                                                 config.worktree, or any other)
 //   a file of the git folder of a repo inside     nothing: no file of this working tree (repos.ts gives no event)
 //   the working tree (a path with a .git part)
 //   the write itself                              nothing: git ran nothing (Discard answered no or with nothing to
@@ -46,7 +47,8 @@
 // the worker, another clone) each refresh every repo.
 // Not seen until a later event: a file Discard put back or deleted before its first event, the index, or HEAD, changed
 // and changed back while the manifests are read. Git's state is then the same before and after them. Also seen only
-// at a later event: an edit of a core.excludesFile outside the repo, which no watcher of the repo sees (repos.ts).
+// at a later event: an edit of a file outside the repo that says what git ignores, which no watcher of the repo sees:
+// the global and system config, and the ignore file they name or git's default one (repos.ts).
 //
 // A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
 // later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce. Each
