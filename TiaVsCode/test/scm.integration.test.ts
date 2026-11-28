@@ -174,6 +174,12 @@ test('the views and the tab on the real worker: listed, staged, unstaged, drawn,
     // (the index, the screen's file), find the repo as read and read nothing
     const manifests = () => l.lines.filter((x) => x.text.startsWith('diff_manifest')).length;
     const [m0, f0] = [manifests(), fired(CHANGES_VIEW)];
+    // Discard answered no: git asked what it would lose, and nothing read
+    const b = await node(changes, 'B');
+    stub.reply = undefined;
+    await timed('Discard answered no, from the click to the end',
+        async () => { await stub.commands.get('tiaCoop.discardObject')!(b); });
+    assert.deepEqual([manifests() - m0, fired(CHANGES_VIEW) - f0], [0, 0], 'Discard answered no: no read');
     const filler = await node(changes, 'Filler');
     await timed('Stage, from the click to TIA Changes drawn', async () => {
         await stub.commands.get('tiaCoop.stageObject')!(filler);

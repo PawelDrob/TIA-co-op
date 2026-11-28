@@ -7,23 +7,42 @@
 //                   always, "No changes." when empty. Each section holds the groups of tiaTree.groups, their
 //                   entries below
 //   refresh(top?)   the sections of the repo (of every repo) asked for again, when VS Code next draws them
-//   refreshIfChanged(top) a refresh of the repo, only when git gives it otherwise than when its sections were last
-//                   read (git.repoState): HEAD, the index or a file TIA Changes reads changed. None for a file git
-//                   ignores, nor for a write whose change the view has read already; one when git could not give the
-//                   state. With no read of the repo kept, nothing: VS Code has not drawn it, or asks for it already
-//   stage, unstage, discard (node) the git writes of git.ts on entryPaths(node), then a refresh of its repo, so the
-//                   view shows the write whether or not the watcher sees it. Its events, a while later, find the repo
-//                   as read and read nothing again (refreshIfChanged); a change made after the write does.
+//   refreshIfChanged(top, paths?) an event of the repo (scm.ts; paths, the files of the working tree among its
+//                   events), or a write: a refresh of the repo when the table below says so
+//   stage, unstage, discard (node) the git writes of git.ts on entryPaths(node), then refreshIfChanged of its repo,
+//                   so that the view shows the write whether or not the watcher sees it.
 //                   Discard asks first, modal, naming what is lost: the changes of each file put back as last staged
 //                   or committed; each file deleted that is not staged and not in the last commit; and each file
 //                   deleted whose removal is staged, whose changes since the last commit are lost. Nothing is done
 //                   unless "Discard" is chosen. A git error is said in an error message with git's words
 //
-// The two manifests of a repo are asked for once per refresh, when its sections are first listed, and kept until the
-// next. Git's state of the repo (repoState) is read before them, so that a change made while they are read differs
-// from it. A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that
-// comes later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce.
-// Each request's time is logged, of an answer or an error.
+// When TIA Changes reads a repo. A read asks for the two manifests when VS Code first lists the repo's sections, and
+// is kept until a refresh drops it; VS Code then lists them again, and a new read begins. Each read takes git's state
+// of the repo (git.repoState) before its manifests and again after them. It keeps that state when the two are the
+// same and neither manifest failed; else it keeps none.
+// An event or a write (refreshIfChanged) waits for the read kept to end. With no read kept it does nothing: VS Code
+// has not drawn the repo, or lists it again already. Nor when a newer read began meanwhile: that read began after the
+// event, so it reads what the event changed. Else it refreshes the repo when the read kept no state, or when git's
+// state now is not the one kept (HEAD's commit, the index, a file git status names, or that file's content). While
+// git's state is as kept, by what came:
+//   a file of the working tree that git does not  a refresh: the file may have changed and changed back while the
+//   ignore, or git cannot say                     manifests read it, as when an export puts a folder in place of the
+//                                                 old one
+//   a file git ignores (logs\, archives\, the     nothing
+//   bridge's session files)
+//   a file of a write (Stage, Unstage, Discard),  nothing: it is the write's own event
+//   its first event after the write
+//   the index, HEAD, its branch, packed-refs      nothing
+//   the write itself                              nothing: git ran nothing (Discard answered no or with nothing to
+//                                                 discard, no path to stage), or the view has read it already
+// Of the extension (scm.ts): a refresh button, another tiaCoop.language, other repos found and a new worker (Restart
+// the worker, another clone) each refresh every repo.
+// Not seen until a later event: a file of a write before its first event, the index, or HEAD, changed and changed
+// back while the manifests are read. Git's state is then the same before and after them.
+//
+// A section drawn while a newer refresh is asked for shows the newer one's answer, not the older one that comes
+// later. A manifest that fails is a line in its section with the error, and the error is said through SaidOnce. Each
+// request's time is logged, of an answer or an error.
 //
 // What the view shows when there is nothing to list:
 //   no repo found (no folder open, or none in a git repo)  no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
@@ -34,7 +53,7 @@
 // With several repos, a repo's node holds these lines.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { discard, discardPlan, hasHead, repoState, stage, unstage } from './git';
+import { discard, discardPlan, hasHead, ignored, repoState, stage, unstage } from './git';
 import type { Repos } from './repos';
 import type { SaidOnce } from './saidOnce';
 import {
@@ -57,12 +76,9 @@ interface Snapshot {
     changes: Part;
 }
 
-// A read of a repo's sections: git's state of the repo when it began (undefined when git could not give it), and the
-// sections
-interface Read {
-    state: Promise<string | undefined>;
-    snapshot: Promise<Snapshot>;
-}
+// A read of a repo's sections, ended once git's state after its manifests is in: the sections, and the state it keeps
+// (undefined for none)
+type Read = Promise<{ snapshot: Snapshot; state: string | undefined }>;
 
 export type ChangesNode =
     | Node
@@ -75,6 +91,8 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
     private readonly changed = new vscode.EventEmitter<ChangesNode | undefined>();
     readonly onDidChangeTreeData = this.changed.event;
     private readonly reads = new Map<string, Read>();
+    // Of each repo, the files of its writes whose first event has not come, in lower case as Windows names them
+    private readonly written = new Map<string, Set<string>>();
 
     constructor(private readonly repos: Repos, private readonly services: ChangesServices) {}
 
@@ -87,13 +105,20 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
         this.changed.fire(undefined);
     }
 
-    async refreshIfChanged(top: string): Promise<void> {
+    async refreshIfChanged(top: string, paths: string[] = []): Promise<void> {
+        const written = this.written.get(top);
+        const others = paths.filter((p) => !written?.delete(p.toLowerCase()));
         const r = this.reads.get(top);
         if (!r) {
             return;
         }
-        const [was, now] = await Promise.all([r.state, repoState(top).catch(() => undefined)]);
-        if (was === undefined || now !== was) {
+        const kept = (await r).state;
+        let again = kept === undefined || await repoState(top) !== kept;
+        if (!again && others.length) {
+            const skip = await ignored(top, others).catch(() => new Set<string>());
+            again = others.some((p) => !skip.has(p));
+        }
+        if (again && this.reads.get(top) === r) {
             this.refresh(top);
         }
     }
@@ -142,11 +167,11 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
     }
 
     async stage(n: ChangesNode): Promise<void> {
-        await this.write(n, stage);
+        await this.write(n, async (top, paths) => { await stage(top, paths); return true; });
     }
 
     async unstage(n: ChangesNode): Promise<void> {
-        await this.write(n, unstage);
+        await this.write(n, async (top, paths) => { await unstage(top, paths); return true; });
     }
 
     async discard(n: ChangesNode): Promise<void> {
@@ -155,7 +180,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
             const name = entryName(n as Node);
             if (!plan.restore.length && !plan.remove.length) {
                 void vscode.window.showInformationMessage(`${name} has no change in the working tree to discard.`);
-                return;
+                return false;
             }
             const lost = plan.remove.filter((p) => !plan.inHead.includes(p));
             const detail = [
@@ -169,22 +194,32 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
             ].filter(Boolean).join('\n\n');
             const chosen = await vscode.window.showWarningMessage(
                 `Discard the changes of ${name} in the working tree?`, { modal: true, detail }, 'Discard');
-            if (chosen === 'Discard') {
-                await discard(top, plan);
+            if (chosen !== 'Discard') {
+                return false;
             }
+            await discard(top, plan);
+            return true;
         });
     }
 
-    private async write(n: ChangesNode, run: (top: string, paths: string[]) => Promise<void>): Promise<void> {
+    // run: whether it gave git the paths (a write that fails may have written some)
+    private async write(n: ChangesNode, run: (top: string, paths: string[]) => Promise<boolean>): Promise<void> {
         if (n.type !== 'entry') {
             return;
         }
+        const top = n.cmp.top, paths = entryPaths(n);
+        let wrote = true;
         try {
-            await run(n.cmp.top, entryPaths(n));
+            wrote = await run(top, paths);
         } catch (e) {
             void vscode.window.showErrorMessage(errorText(e));
         }
-        this.refresh(n.cmp.top);
+        if (wrote) {
+            const written = this.written.get(top) ?? new Set();
+            paths.forEach((p) => written.add(p.toLowerCase()));
+            this.written.set(top, written);
+        }
+        await this.refreshIfChanged(top);
     }
 
     private async sections(top: string): Promise<ChangesNode[]> {
@@ -192,7 +227,7 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
         let snap: Snapshot;
         do {                                // a refresh while it was read: the newer one's
             r = this.read(top);
-            snap = await r.snapshot;
+            snap = (await r).snapshot;
         } while (this.reads.get(top) !== r);
         const out: ChangesNode[] = [];
         if (!('cmp' in snap.staged) || rows(snap.staged.cmp.manifest)) {
@@ -205,8 +240,13 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
     private read(top: string): Read {
         let r = this.reads.get(top);
         if (!r) {
-            const state = repoState(top).catch(() => undefined);
-            r = { state, snapshot: state.then(() => this.snapshot(top)) };
+            r = (async () => {
+                const before = await repoState(top);
+                const snapshot = await this.snapshot(top);
+                const after = await repoState(top);
+                const failed = 'error' in snapshot.staged || 'error' in snapshot.changes;
+                return { snapshot, state: failed || after !== before ? undefined : after };
+            })();
             this.reads.set(top, r);
         }
         return r;

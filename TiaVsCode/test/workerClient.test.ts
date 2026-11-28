@@ -259,10 +259,10 @@ test('another clone with a worker that runs: a new one on it; with none wanted, 
     c.cloneChanged();
     assert.equal(f.workers.length, 0, 'none wanted');
     await c.request('a');
-    c.cloneChanged();
+    assert.equal(c.cloneChanged(), false, 'the same clone: said so');
     assert.equal(f.workers.length, 1, 'the same clone');
     clone = second;
-    c.cloneChanged();
+    assert.equal(c.cloneChanged(), true, 'another: said so');
     assert.equal(f.workers.length, 2);
     assert.equal(f.workers[1].options.cwd, second);
     await delay(5);

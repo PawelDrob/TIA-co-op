@@ -7,16 +7,17 @@
 //                   no longer watched
 //   onDidFind       the repos found, once each is watched. Only the newest look for them fires it and changes what is
 //                   watched: an older look that ends later, its git slower, changes nothing
-//   onDidChange     {top, files, head, refs, reports}: what changed in a repo, `delay` ms after the last of its events,
-//                   as an export or a git command writes many files; each true when one of the events was:
+//   onDidChange     {top, files, head, refs, reports, paths}: what changed in a repo, `delay` ms after the last of its
+//                   events, as an export or a git command writes many files; each true when one of the events was:
 //                     files    a file of the working tree, not a change report, or the tree's index; a file git
-//                              ignores too, as TIA Changes asks git whether the repo changed (refreshIfChanged)
+//                              ignores too, as TIA Changes asks git about each (changesView.ts)
 //                     head     the tree's HEAD, the branch it names, or packed-refs, which may hold that branch: its
 //                              commit may be another
 //                     refs     a branch or tag (refs/, packed-refs), or the tree's HEAD: true whenever head is
 //                     reports  a file in changes\reports\ (REPORTS), of any case: the change reports TIA History
 //                              counts. TiaBridge\Tools\Report.ps1 adds the folder to .gitignore before it writes one,
 //                              so git does not see them
+//                   and paths, those files of the working tree, each once, as the repo names them (with /)
 //                   The other files of the git folder (objects, logs, a .lock git writes before it renames it) are no
 //                   change.
 //
@@ -37,6 +38,7 @@ export interface RepoEvent {
     head: boolean;
     refs: boolean;
     reports: boolean;
+    paths: string[];
 }
 
 const NONE = { files: false, head: false, refs: false, reports: false };
@@ -47,6 +49,7 @@ interface Watched {
     timer?: NodeJS.Timeout;
     waiting: typeof NONE;           // of the events waiting
     refsChanged: Set<string>;       // the refs among them, as refs/heads/main
+    paths: Set<string>;             // the files of the working tree among them
 }
 
 // What Repos asks git: the repo a folder lies in, and a repo's git folder and common folder
@@ -142,7 +145,8 @@ export class Repos implements vscode.Disposable {
         if (!this.newest(look) || this.watched.has(key(top))) {
             return;
         }
-        const w: Watched = { disposables: [], gitDirs, waiting: { ...NONE }, refsChanged: new Set() };
+        const w: Watched = { disposables: [], gitDirs, waiting: { ...NONE }, refsChanged: new Set(),
+            paths: new Set() };
         this.watched.set(key(top), w);
         for (const folder of [top, ...new Set(gitDirs.filter((d) => !inside(top, d)))]) {
             const watcher = vscode.workspace.createFileSystemWatcher(
@@ -183,20 +187,25 @@ export class Repos implements vscode.Disposable {
                 return;
             }
         } else {
-            const parts = (inside(top, fsPath) ?? '').toLowerCase().split(path.sep);
+            const rel = inside(top, fsPath);
+            const parts = (rel ?? '').toLowerCase().split(path.sep);
             e.reports = parts.length > REPORTS.length && REPORTS.every((p, i) => parts[i] === p);
             e.files = !e.reports;
+            if (e.files && rel) {
+                w.paths.add(rel.split(path.sep).join('/'));
+            }
         }
         for (const k of Object.keys(NONE) as (keyof typeof NONE)[]) {
             w.waiting[k] ||= e[k];
         }
         clearTimeout(w.timer);
         w.timer = setTimeout(() => {
-            const fired = { top, ...w.waiting };
+            const fired = { top, ...w.waiting, paths: [...w.paths] };
             const ref = headRef(own);
             fired.head ||= ref !== undefined && w.refsChanged.has(ref);
             w.waiting = { ...NONE };
             w.refsChanged.clear();
+            w.paths.clear();
             this.changed.fire(fired);
         }, this.delay);
     }

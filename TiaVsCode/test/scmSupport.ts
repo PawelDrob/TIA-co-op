@@ -144,8 +144,8 @@ export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, f
 export function checks(changes: ChangesTree): () => Promise<void> {
     const begun: Promise<void>[] = [];
     const check = changes.refreshIfChanged.bind(changes);
-    changes.refreshIfChanged = (top) => {
-        const p = check(top);
+    changes.refreshIfChanged = (top, paths) => {
+        const p = check(top, paths);
         begun.push(p);
         return p;
     };

@@ -20,14 +20,18 @@
 //                           git rm --cached -q -- <those of remove added with intent>, then git clean -f -q --
 //                           <remove>: deleted from disk. Ignored files are in neither
 //   repoState(top)          -> a text that differs whenever what diff_manifest reads of HEAD, the index or the working
-//                           tree can: git status --porcelain=v2 --branch (HEAD's commit, each file whose index or
-//                           working tree differs, with its ids at HEAD and in the index; each untracked file), and the
-//                           sha1 of each of those files on disk. A file git ignores is not in it, as the worker reads
-//                           none (changes.py, worktree: ls-files --exclude-standard)
+//                           tree can; undefined when git cannot give it. Of git status --porcelain=v2 --branch: HEAD's
+//                           commit (# branch.oid; not the other headers, the branch's name, its upstream and how far
+//                           ahead and behind it is, which diff_manifest does not read), each file whose index or
+//                           working tree differs, with its ids at HEAD and in the index, and each untracked file; and
+//                           the sha1 of each of those files on disk. A file git ignores is not in it, as the worker
+//                           reads none (changes.py, worktree: ls-files --exclude-standard)
+//   ignored(top, paths)     -> those of the paths git ignores (git check-ignore), which the worker does not read. A
+//                           tracked file is not ignored: git and the worker read it whatever .gitignore says
 //   blob(top, rev, path)    -> the id of a file's blob at a commit or STAGED (the index); '' where it is not, and for
 //                           WORKTREE (the disk has no blob)
 //   blobText(top, id)       -> the blob's text; '' for no id
-//   git(top, args)          -> git's stdout, run as said below
+//   git(top, args, input?)  -> git's stdout, input its stdin, run as said below
 //
 // Each write holds in every state git status gives a file (its two letters: changed, new, removed, renamed; staged,
 // not, or both; a staged removal or rename whose file is written again; added with intent, also as the new name of a
@@ -40,7 +44,8 @@
 // Paths are the repo's, with /, as the worker names them. What a person's git config could change in what git.ts reads
 // is pinned on each command:
 //   every command      -C <the top folder> (toplevel: the folder), so diff.relative has nothing to cut;
-//                      --literal-pathspecs, as a TIA name may hold a character a glob reads ([, *, ?);
+//                      --literal-pathspecs, as a TIA name may hold a character a glob reads ([, *, ?), but for
+//                      check-ignore, which refuses it and reads its paths as they are;
 //                      --no-optional-locks, so a read writes no index (and gives no event of it, repos.ts);
 //                      core.quotepath=off, and -z wherever git lists paths, which it then writes as they are, a TIA
 //                      name outside ASCII too
@@ -50,10 +55,12 @@
 //   git status         --no-renames as git diff; --untracked-files=all whatever status.showUntrackedFiles says;
 //                      --porcelain=v2, which no status.* setting changes
 //   ls-files, ls-tree  -z; no setting changes which paths they list
+//   check-ignore       -z --stdin; it reads the ignore files that the worker's ls-files --exclude-standard reads,
+//                      core.excludesFile among them
 //   rev-parse, cat-file blob  an id, a folder, or the blob as stored: no setting changes them
 // What git does with a file's content (core.autocrlf, its attributes) is the person's, as Git's own Stage does it.
 // Each command runs with no name git reads a repo from in its environment (python.processEnv). git is the one on PATH,
-// as the worker's. A command that fails throws GitError with git's words.
+// as the worker's. A command that fails throws GitError with git's words and its exit code.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -62,25 +69,29 @@ import { processEnv } from './python';
 import { STAGED, WORKTREE } from './workerClient';
 
 export class GitError extends Error {
-    constructor(message: string) {
+    constructor(message: string, readonly code?: number) {
         super(message);
         this.name = 'GitError';
     }
 }
 
-export function git(top: string, args: string[]): Promise<string> {
+// input, when given, is git's stdin
+export function git(top: string, args: string[], input = ''): Promise<string> {
     return new Promise((resolve, reject) => {
-        execFile('git', ['-C', top, '-c', 'core.quotepath=off', '--literal-pathspecs', '--no-optional-locks',
+        const literal = args[0] === 'check-ignore' ? [] : ['--literal-pathspecs'];
+        const child = execFile('git', ['-C', top, '-c', 'core.quotepath=off', ...literal, '--no-optional-locks',
             ...args],
             { env: processEnv(process.env), windowsHide: true, maxBuffer: 1 << 30, encoding: 'utf8' },
             (e, stdout, stderr) => {
                 if (e) {
                     const said = String(stderr).trim() || e.message;
-                    reject(new GitError(`git ${args[0]} in ${top}: ${said}`));
+                    reject(new GitError(`git ${args[0]} in ${top}: ${said}`,
+                        typeof e.code === 'number' ? e.code : undefined));
                 } else {
                     resolve(stdout);
                 }
             });
+        child.stdin?.end(input);
     });
 }
 
@@ -183,10 +194,16 @@ export async function discard(top: string, plan: DiscardPlan): Promise<void> {
 // A record of git status --porcelain=v2 -z: "# <header>", "1 <XY> <6 fields> <path>", "u <XY> <8 fields> <path>",
 // "? <path>"; with --no-renames no "2" record. The path of each, after the fields before it
 const BEFORE_PATH: Record<string, number> = { '1': 8, u: 10, '?': 1 };
+const HEAD_COMMIT = '# branch.oid ';
 
-export async function repoState(top: string): Promise<string> {
-    const records = names(await git(top, ['status', '--porcelain=v2', '--branch', '-z', '--no-renames',
-        '--untracked-files=all']));
+export async function repoState(top: string): Promise<string | undefined> {
+    let out: string;
+    try {
+        out = await git(top, ['status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--untracked-files=all']);
+    } catch {
+        return undefined;
+    }
+    const records = names(out).filter((r) => !r.startsWith('# ') || r.startsWith(HEAD_COMMIT));
     const files = await Promise.all(records.map(async (r) => {
         const fields = BEFORE_PATH[r[0]];
         if (fields === undefined) {
@@ -200,6 +217,20 @@ export async function repoState(top: string): Promise<string> {
         }
     }));
     return records.map((r, i) => `${r}\t${files[i]}`).join('\n');
+}
+
+export async function ignored(top: string, paths: string[]): Promise<Set<string>> {
+    if (!paths.length) {
+        return new Set();
+    }
+    try {
+        return new Set(names(await git(top, ['check-ignore', '-z', '--stdin'], paths.join('\0'))));
+    } catch (e) {
+        if (e instanceof GitError && e.code === 1) {        // none of them ignored
+            return new Set();
+        }
+        throw e;
+    }
 }
 
 export async function blob(top: string, rev: string, p: string): Promise<string> {

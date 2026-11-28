@@ -9,7 +9,9 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { blob, blobText, discard, discardPlan, hasHead, repoState, stage, toplevel, unstage } from '../src/git';
+import {
+    blob, blobText, discard, discardPlan, hasHead, ignored, repoState, stage, toplevel, unstage,
+} from '../src/git';
 import { BLOCK, git, OTHER, put, read, repo, status } from './scmSupport';
 import { tempDir } from './support';
 
@@ -395,3 +397,42 @@ test('repoState differs when what diff_manifest reads does: a file changed again
     await same('a file touched', () => undefined);
     assert.equal(fs.statSync(index).mtimeMs, before, 'the index as it was');
 });
+
+test("repoState holds HEAD's commit of git status's headers: not the branch's name, its upstream, nor how far "
+    + 'ahead and behind it is; undefined where git gives none', async (t) => {
+    const top = repo(t);
+    const remote = path.join(tempDir(t), 'remote.git');
+    git(top, 'clone', '-q', '--bare', top, remote);
+    git(top, 'remote', 'add', 'origin', remote);
+    git(top, 'fetch', '-q', 'origin');
+    const first = git(top, 'symbolic-ref', '--short', 'HEAD').trim();
+    const was = await repoState(top);
+    git(top, 'switch', '-q', '-c', 'other');
+    assert.equal(await repoState(top), was, 'a branch at the same commit, switched to');
+    git(top, 'branch', '-q', '-u', `origin/${first}`);
+    assert.equal(await repoState(top), was, 'an upstream');
+    const elsewhere = path.join(tempDir(t), 'elsewhere');
+    git(tempDir(t), 'clone', '-q', remote, elsewhere);
+    git(elsewhere, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty',
+        '-m', 'later');
+    git(elsewhere, 'push', '-q', 'origin', 'HEAD');
+    git(top, 'fetch', '-q', 'origin');
+    assert.match(git(top, 'status', '--porcelain=v2', '--branch'), /# branch\.ab \+0 -1/, 'one behind');
+    assert.equal(await repoState(top), was, 'fetched: one behind');
+    git(top, 'commit', '-q', '--allow-empty', '-m', 'mine');
+    assert.notEqual(await repoState(top), was, 'a commit');
+    assert.equal(await repoState(tempDir(t)), undefined, 'no repo');
+});
+
+test('ignored: the paths git ignores, as the worker does not read them; a tracked file never; a name read as it is',
+    async (t) => {
+        const top = repo(t);
+        put(top, { '.gitignore': 'logs/\n*.partial\nx[1].s7dcl\n', 'logs/kept.json': '{}' });
+        git(top, 'add', '-f', '.gitignore', 'logs/kept.json');
+        const asked = ['logs/a.json', 'logs/kept.json', 'plc/blocks.0123abcd.partial', 'plc/blocks/A.s7dcl',
+            'x[1].s7dcl', 'x1.s7dcl', 'Größe *.s7dcl'];
+        assert.deepEqual([...await ignored(top, asked)].sort(),
+            ['logs/a.json', 'plc/blocks.0123abcd.partial', 'x1.s7dcl']);
+        assert.deepEqual([...await ignored(top, ['plc/blocks/A.s7dcl'])], [], 'none ignored: git exits with 1');
+        await assert.rejects(ignored(path.join(tempDir(t), 'none'), ['a']), /check-ignore/);
+    });

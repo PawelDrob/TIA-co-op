@@ -194,19 +194,191 @@ for (const [write, before, where, after] of WRITE_CASES) {
         assert.equal(await asks(v, async () => command(row)),
             'Changes diffManifest diffManifest', "the write's own read");
         assert.deepEqual(status(top), after);
-        const w = watcher(top);
-        const events = (...rels: string[]) => asks(v, async () => {
-            for (const rel of rels) {
-                w.changed.fire(Uri.file(path.join(top, ...rel.split('/'))));
-            }
-            await delay(DELAYS.refresh * 3);
-            await v.settled();
-        });
-        assert.equal(await events('.git/index.lock', '.git/index', ...BLOCK), '', "the write's events: read already");
+        assert.equal(await events(v, top, '.git/index.lock', '.git/index', ...BLOCK), '',
+            "the write's events: read already");
+        assert.equal(await events(v, top, BLOCK[0]), READ, 'the next event of a file of the write: not its own');
         put(top, { [OTHER]: 'b3\n' });
-        assert.equal(await events(OTHER), 'Changes diffManifest diffManifest', 'a change after the write');
+        assert.equal(await events(v, top, OTHER), READ, 'a change after the write');
     });
 }
+
+const READ = 'Changes diffManifest diffManifest';
+
+// The repo's files (rels, with /) changed, as the watcher of its top folder gives it; what that asked again, once
+// each check it began has ended (asks)
+function events(v: ReturnType<typeof views>, top: string, ...rels: string[]): Promise<string> {
+    return asks(v, async () => {
+        for (const rel of rels) {
+            watcher(top).changed.fire(Uri.file(path.join(top, ...rel.split('/'))));
+        }
+        await delay(DELAYS.refresh * 3);
+        await v.settled();
+    });
+}
+
+// The views over a repo whose manifests wait for the test while h.hold is true; ok answers the rest. answer(i), with
+// h.hold false: the read whose first manifest is v.asked[i] answered, its second asked (and answered by ok)
+function holding(t: Parameters<typeof repo>[0], top: string, ok = answers()) {
+    const h = { hold: true };
+    const v = views(t, [top], (a) => (h.hold && a.method === 'diffManifest' ? undefined : ok(a)));
+    const answer = async (i: number) => {
+        const asked = v.asked.length;
+        v.asked[i].answer(ok(v.asked[i]));
+        await until('its second manifest', () => v.asked.length > asked);
+    };
+    return { v, h, answer };
+}
+
+test('a file of the working tree that git does not ignore: TIA Changes reads again though git gives the repo as '
+    + 'read, as the file may have changed and changed back while the manifests read it', async (t) => {
+    const top = repo(t);
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    assert.equal(await events(v, top, BLOCK[0]), READ);
+});
+
+for (const back of ['before the manifests end', 'after they end']) {
+    test(`a file removed and written again as it was while the manifests are read, back ${back}: TIA Changes reads `
+        + 'again', async (t) => {
+        const top = repo(t);
+        const { v, h, answer } = holding(t, top);
+        const drawn = draw(tree(CHANGES_VIEW));
+        await until('the first manifest asked', () => v.asked.length === 1);
+        fs.rmSync(path.join(top, BLOCK[0]));
+        if (back.startsWith('before')) {
+            put(top, { [BLOCK[0]]: 'a1\n' });
+        }
+        h.hold = false;
+        await answer(0);
+        await drawn;
+        if (back.startsWith('after')) {
+            put(top, { [BLOCK[0]]: 'a1\n' });
+        }
+        assert.equal(await events(v, top, BLOCK[0], BLOCK[0]), READ);
+    });
+}
+
+for (const after of ['stays so', 'is changed back after they end']) {
+    test(`the index changed while the manifests are read, and ${after}: TIA Changes reads again, as git's state `
+        + 'after them was not the one before', async (t) => {
+        const top = repo(t);
+        put(top, { [OTHER]: 'b2\n' });
+        const { v, h, answer } = holding(t, top);
+        const drawn = draw(tree(CHANGES_VIEW));
+        await until('the first manifest asked', () => v.asked.length === 1);
+        git(top, 'add', '--', OTHER);
+        h.hold = false;
+        await answer(0);
+        await drawn;                                    // the read ends with git's state after its manifests
+        if (after.includes('back')) {
+            git(top, 'reset', '-q', '--', OTHER);
+        }
+        assert.equal(await events(v, top, '.git/index'), READ);
+    });
+}
+
+test('a read whose manifest failed keeps no state: the next event reads, though git gives the repo as read',
+    async (t) => {
+        const top = repo(t);
+        let fail = true;
+        const ok = answers();
+        const v = views(t, [top], (a) => (a.method === 'diffManifest' && fail
+            ? new WorkerError(-32000, 'boom', 'diff_manifest') : ok(a)));
+        const p = tree(CHANGES_VIEW);
+        assert.ok((await draw(p)).includes('  Could not read the changes: boom'));
+        fail = false;
+        assert.equal(await events(v, top, '.git/index'), READ);
+        assert.ok(!drawn.Changes.some((l) => l.includes('boom')), 'the error line gone');
+        assert.equal(await events(v, top, '.git/index'), '', 'a read that did not fail keeps its state');
+    });
+
+// A check of an event that waits for the read kept, and a refresh meanwhile, the read kept and the newer one ending
+// in each order
+for (const first of ['the older read', 'the newer read']) {
+    test(`a check begun before a refresh leaves the newer read alone, ${first} ending first: one read more, the `
+        + "refresh's", async (t) => {
+        const top = repo(t);
+        const { v, h, answer } = holding(t, top);
+        const p = tree(CHANGES_VIEW);
+        const older = draw(p);
+        await until('the older read asks', () => v.asked.length === 1);
+        put(top, { [OTHER]: 'b2\n' });                  // a change: the check would refresh
+        watcher(top).changed.fire(Uri.file(path.join(top, OTHER)));
+        await delay(DELAYS.refresh * 3);                // the check begun, waiting for the older read
+        const before = fired(CHANGES_VIEW);
+        await stub.commands.get('tiaCoop.refreshChanges')!();
+        const newer = draw(p);
+        await until('the newer read asks', () => v.asked.length === 2);
+        h.hold = false;
+        if (first === 'the older read') {
+            await answer(0);
+            await v.settled();
+            await answer(1);
+        } else {
+            await answer(1);
+            await newer;
+            await answer(0);
+        }
+        await Promise.all([older, newer, v.settled()]);
+        assert.equal(fired(CHANGES_VIEW), before + 1, 'fired by the refresh alone');
+        assert.equal(v.asked.filter((a) => a.method === 'diffManifest').length, 4, 'two reads, a pair each');
+    });
+}
+
+test('a write that runs no git reads nothing: Discard answered no, Discard with nothing to discard, a Stage of a row '
+    + 'whose files git has nowhere', async (t) => {
+    const top = repo(t);
+    put(top, { [BLOCK[0]]: 'a2\n' });
+    const gone = ['plc/blocks/Z.s7dcl'];
+    const v = views(t, [top], answers(manifest([]), manifest([obj('A', ['Program blocks'], BLOCK, BLOCK),
+        obj('B', ['Program blocks'], [OTHER], [OTHER]), obj('Z', ['Program blocks'], gone, gone)])));
+    const p = tree(CHANGES_VIEW);
+    await draw(p);
+    const run = async (command: string, label: string) => {
+        const row = await node(p, label);
+        return asks(v, async () => stub.commands.get(command)!(row));
+    };
+    assert.equal(await run('tiaCoop.discardObject', 'A'), '', 'Discard answered no');
+    assert.equal(read(top, BLOCK[0]), 'a2\n');
+    assert.equal(await run('tiaCoop.discardObject', 'B'), '', 'nothing to discard');
+    assert.equal(await run('tiaCoop.stageObject', 'Z'), '', 'no path to stage');
+    assert.deepEqual(status(top), { [BLOCK[0]]: ' M' });
+    assert.equal(await events(v, top, BLOCK[0]), READ, 'an event of a file Discard did not write: not its own');
+});
+
+test("a branch made at HEAD's commit and switched to: TIA History reads, TIA Changes does not, as git's state holds "
+    + "HEAD's commit and not the branch's name", async (t) => {
+    const top = repo(t);
+    const v = views(t, [top], answers());
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    git(top, 'switch', '-q', '-c', 'other');
+    assert.equal(await events(v, top, '.git/HEAD'), 'History commits');
+});
+
+test("a write while a read is in flight: TIA Changes reads again once that read ends", async (t) => {
+    const top = repo(t);
+    put(top, { [BLOCK[0]]: 'a2\n' });
+    const ok = answers(manifest([]), manifest([obj('A', ['Program blocks'], BLOCK, BLOCK)]));
+    const { v, h, answer } = holding(t, top, ok);
+    const p = tree(CHANGES_VIEW);
+    h.hold = false;
+    await draw(p);
+    const row = await node(p, 'A');
+    h.hold = true;
+    v.changes.refresh(top);
+    const drawn = draw(p);
+    await until('the read asks', () => v.asked.length === 3);
+    const before = fired(CHANGES_VIEW);
+    const staged = stub.commands.get('tiaCoop.stageObject')!(row);
+    await delay(DELAYS.refresh);                        // git add runs, and the write waits for the read
+    h.hold = false;
+    await answer(2);
+    await Promise.all([drawn, staged]);
+    assert.equal(fired(CHANGES_VIEW), before + 1, 'read again');
+    assert.deepEqual(status(top), { [BLOCK[0]]: 'M ' });
+    await draw(p);
+});
 
 test("a change made while the write's read is in flight: TIA Changes reads again", async (t) => {
     const top = repo(t);
@@ -377,7 +549,8 @@ test('an event of a repo asks a view again only when what it shows can have chan
     w.changed.fire(Uri.file(path.join(top, 'plc', 'x.s7dcl')));
     await delay(DELAYS.refresh / 2);
     assert.equal(await fire('plc/y.s7dcl', 'created'), 'Changes diffManifest diffManifest', 'two events, one read');
-    assert.deepEqual(events, [{ top, files: true, head: false, refs: false, reports: false }]);
+    assert.deepEqual(events,
+        [{ top, files: true, head: false, refs: false, reports: false, paths: ['plc/x.s7dcl', 'plc/y.s7dcl'] }]);
     assert.equal(await fire('.git/index'), 'Changes diffManifest diffManifest');
     assert.equal(await fire('.git/objects/ab/cdef'), '');
     assert.equal(await fire('.git/logs/HEAD'), '');

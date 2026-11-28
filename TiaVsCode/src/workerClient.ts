@@ -10,9 +10,9 @@
 //   start()      starts the worker now, not at the first request
 //   restart()    a new worker, the requests waiting sent to it again; after the client gave up, it tries again. The
 //                SetupError when none can start, as a request is refused with it
-//   cloneChanged() the clone asked for again: when it is another than the last worker's, the client starts afresh,
-//                the ends it counted being the old clone's: a new worker now when one runs or requests wait (in a
-//                backoff), else at the next request; after it gave up, it tries again
+//   cloneChanged() -> whether the clone asked for again is another than the last worker's. If so, the client starts
+//                afresh, the ends it counted being the old clone's: a new worker now when one runs or requests wait
+//                (in a backoff), else at the next request; after it gave up, it tries again
 //   dispose()    ends the worker: its stdin is closed, which ends it, and it is killed if it has not ended in a while
 //
 // Started as <clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker [--cache-dir FOLDER] in the clone's folder,
@@ -200,15 +200,16 @@ export class WorkerClient {
         return this.replace();
     }
 
-    cloneChanged(): void {
+    cloneChanged(): boolean {
         if (this.disposed || this.opts.clone() === this.lastClone) {
-            return;
+            return false;
         }
         const wanted = this.proc !== undefined || this.pending.size > 0;
         this.afresh();
         if (wanted) {
             this.replace();
         }
+        return true;
     }
 
     dispose(): Promise<void> {

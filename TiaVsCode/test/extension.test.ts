@@ -11,7 +11,7 @@ import { VIEWER, type ObjectViewer } from '../src/objectViewer';
 import { SetupError } from '../src/python';
 import { CHANGES_VIEW, HISTORY_VIEW } from '../src/scm';
 import { WorkerGaveUp, WorkerStopped, type ViewResult } from '../src/workerClient';
-import { BLOCK, draw, repo, tree } from './scmSupport';
+import { BLOCK, draw, fired, repo, tree } from './scmSupport';
 import { delay, fakeClone, tempDir } from './support';
 import { agents, memento, stub, Uri } from './vscodeStub';
 import { host } from './webviewHost';
@@ -35,7 +35,7 @@ function start(t: T): Services & { restarts: () => number; cloneAsked: () => num
     t.after(close);
     let restarts = 0, cloneAsked = 0;
     services.worker.restart = () => { restarts++; return undefined; };
-    services.worker.cloneChanged = () => { cloneAsked++; };
+    services.worker.cloneChanged = () => { cloneAsked++; return false; };
     return { ...services, restarts: () => restarts, cloneAsked: () => cloneAsked, close };
 }
 
@@ -45,6 +45,32 @@ test('the commands: a new worker, and the output', (t) => {
     assert.equal(s.restarts(), 1);
     stub.commands.get('tiaCoop.showOutput')!();
     assert.equal(stub.outputShown, 1);
+});
+
+test('a new worker, by Restart the worker or on another clone: both Source Control views read again; the same clone, '
+    + 'or a worker that cannot start, neither', async (t) => {
+    const s = start(t);
+    stub.folders = [{ uri: { fsPath: repo(t) } }];
+    s.worker.diffManifest = async () => ({ manifest: 'm', before: '', after: '', objects: [], otherFiles: [],
+        notCompared: [] });
+    s.worker.commits = async () => ({ commits: [], more: false });
+    let another = false, fails: SetupError | undefined;
+    s.worker.cloneChanged = () => another;
+    s.worker.restart = () => fails;
+    const both = async (what: () => void) => {
+        const before = [fired(CHANGES_VIEW), fired(HISTORY_VIEW)];
+        what();
+        await delay(5);
+        return [fired(CHANGES_VIEW) - before[0], fired(HISTORY_VIEW) - before[1]];
+    };
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    assert.deepEqual(await both(() => stub.commands.get('tiaCoop.restartWorker')!()), [1, 1], 'Restart the worker');
+    assert.deepEqual(await both(() => stub.set('tiaCoop.clonePath', 'C:\\same')), [0, 0], 'the same clone');
+    another = true;
+    assert.deepEqual(await both(() => stub.set('tiaCoop.clonePath', 'C:\\other')), [1, 1], 'another clone');
+    fails = new SetupError('noVenv', 'The clone has no .venv.');
+    assert.deepEqual(await both(() => stub.commands.get('tiaCoop.restartWorker')!()), [0, 0], 'cannot start');
 });
 
 test('restarting a worker that cannot start says why, as for a request, and the output has it', async (t) => {
