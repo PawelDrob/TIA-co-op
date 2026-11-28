@@ -1,6 +1,9 @@
-// The extension's start on the stand-in of VS Code's API (vscodeStub.ts): its commands, the clone asked for again,
-// what the message of a request gone wrong offers and does for each item chosen, and for none (the message closed),
-// a worker that is down said once by all the views together, and the views of the agents it makes.
+// The extension's start on the stand-in of VS Code's API (vscodeStub.ts): its commands, a new worker that reads both
+// Source Control views again or cannot start and says why, the clone asked for again, what the message of a request
+// gone wrong offers and does for each item chosen, and for none (the message closed), a theme read that ends after the
+// window closed, a worker that is down said once by all the views together, and the views of the agents it makes.
+// Two tests are of the stand-in itself: the window's messages said in one tick, and the agents' tree with two asks
+// at once.
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
