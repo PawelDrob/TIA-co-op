@@ -24,7 +24,10 @@ test('the settings, with the defaults the code takes', () => {
 });
 
 test('every command registered is contributed, and none more', () => {
-    const registered = [...SRC.matchAll(/registerCommand\('([^']+)'/g)].map((m) => m[1]).sort();
+    // by its name, or by a constant of the sources that names it
+    const constants = new Map([...SRC.matchAll(/export const (\w+) = '([^']+)';/g)].map((m) => [m[1], m[2]]));
+    const registered = [...SRC.matchAll(/registerCommand\((?:'([^']+)'|(\w+),)/g)]
+        .map((m) => m[1] ?? constants.get(m[2])).sort();
     assert.deepEqual(PKG.contributes.commands.map((c: { command: string }) => c.command).sort(), registered);
 });
 

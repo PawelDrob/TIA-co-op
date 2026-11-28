@@ -5,17 +5,20 @@
 // The project is the one chosen with "Choose a Project" in the view's title bar (CHOOSE, from the snapshot's
 // projects), else the one the window has open (the snapshot's opened), else none; the view's description names it.
 // Its reports are asked for again when the project shown changes, or its reports do (a snapshot's reportsKey).
-// Only the answer of the last ask is shown.
+// Only the answer of the last ask is shown. With no snapshot (agents.ts) it lists nothing and says why. Its message
+// and description are set only when they changed, as VS Code sends each one set to the window.
 import * as vscode from 'vscode';
 import type { Agents } from './agents';
+import { notRead, READING } from './agentsTree';
 import type { ProjectReport, ProjectStatus } from './workerClient';
 
 export const REPORTS_VIEW = 'tiaCoop.reports';
 export const CHOOSE = 'tiaCoop.chooseReportsProject';
 export const OPEN_REPORT = 'tiaCoop.openReport';
+const CHOOSE_ONE = 'Open a project repo, or choose a project.';
 
 export interface ReportsServices {
-    agents: Pick<Agents, 'onDidChange' | 'latest'>;
+    agents: Pick<Agents, 'onDidChange' | 'latest' | 'error'>;
     worker: { statusProject(name: string): Promise<ProjectStatus> };
 }
 
@@ -25,14 +28,16 @@ export class ReportsTree implements vscode.TreeDataProvider<ProjectReport>, vsco
     private readonly view: vscode.TreeView<ProjectReport>;
     private readonly subscription: vscode.Disposable;
     private chosen?: string;
-    private read = '';                  // the project and reportsKey last asked for
+    private read?: string;              // what was last shown: the project and its reportsKey, or why none
     private asks = 0;
     private reports: ProjectReport[] = [];
+    private message?: string = READING;
+    private description?: string;
 
     constructor(private readonly services: ReportsServices) {
         this.view = vscode.window.createTreeView(REPORTS_VIEW, { treeDataProvider: this });
         this.subscription = services.agents.onDidChange(() => this.update());
-        this.view.message = 'Open a project repo, or choose a project.';
+        this.view.message = this.message;
     }
 
     // The project chosen by name; a name no project has is none
@@ -54,32 +59,47 @@ export class ReportsTree implements vscode.TreeDataProvider<ProjectReport>, vsco
         const s = this.services.agents.latest;
         const projects = s?.projects ?? [];
         const p = projects.find((x) => x.name === this.chosen) ?? projects.find((x) => x.name === s?.opened?.[0]);
-        const now = p ? JSON.stringify([p.name, p.reportsKey]) : '';
+        const error = this.services.agents.error;
+        const now = !s ? `none ${error}` : p ? JSON.stringify([p.name, p.reportsKey]) : '';
         if (now === this.read) {
             return;
         }
         this.read = now;
         const ask = ++this.asks;
-        this.view.description = p?.name;
+        this.describe(p?.name);
+        if (!s) {
+            this.show([], error === undefined ? READING : notRead(error));
+            return;
+        }
         if (!p) {
-            this.show([], 'Open a project repo, or choose a project.');
+            this.show([], CHOOSE_ONE);
             return;
         }
         void this.services.worker.statusProject(p.name).then((r) => {
             if (ask === this.asks) {
                 const reports = r.found ? r.reports : [];
-                this.show(reports, reports.length ? undefined : 'No change report yet.');
+                this.show(reports, reports.length ? undefined : s.words!.noReports);
             }
         }, (e: unknown) => {
             if (ask === this.asks) {
-                this.read = '';                 // asked again at the next snapshot
+                this.read = undefined;          // asked again at the next snapshot
                 this.show([], `The change reports could not be read: ${e instanceof Error ? e.message : String(e)}`);
             }
         });
     }
 
+    private describe(description: string | undefined): void {
+        if (description !== this.description) {
+            this.description = description;
+            this.view.description = description;
+        }
+    }
+
     private show(reports: ProjectReport[], message: string | undefined): void {
-        this.view.message = message;
+        if (message !== this.message) {
+            this.message = message;
+            this.view.message = message;
+        }
         if (JSON.stringify(reports) !== JSON.stringify(this.reports)) {
             this.reports = reports;
             this.changed.fire(undefined);

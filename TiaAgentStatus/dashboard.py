@@ -47,6 +47,16 @@ BOX_CLOSED = ('Cancel', 'Abort', 'No', 'NoToAll', 'Ok', 'handled')
 # names the bridge for what it knows of one, and the agent for who acts: who calls, asks, is gone, or is to be asked.
 IDLE = 'Bridge idle'
 NO_BRIDGE = 'No bridge connected'
+# the words of a bridge with no project and of a TIA no bridge holds, and of a projects root with no project yet: the
+# page's, and those of the views of the VS Code extension (TiaVsCode\worker\status.py)
+FREE_WHERE = 'A bridge with no project'
+FREE_TITLE = 'Bridges with no project'
+LOOSE_TITLE = 'TIA with no bridge'
+LOOSE_NOTE = 'Yours, or left by an agent that ended.'
+NO_PROJECT_YET = 'No project worked on yet.'
+NO_PROJECT_HOW = 'A project shows here once an agent has made a tool call on it through TiaBridge.'
+# the headings of the parts of a chosen project, by its slot
+PART_TITLES = {'now': 'Agent is calling', 'tia': 'TIA', 'reports': 'Change reports', 'history': 'History'}
 # the marks of dashboard.css's status standard, and the order of what comes first on the list
 MARKS = {'need': '●', 'fail': '!', 'run': '▸', 'quiet': '○', 'past': '!'}
 RANK = {'need': 0, 'fail': 1, 'run': 2, 'quiet': 3, 'past': 3}
@@ -743,7 +753,7 @@ def headline(needs):
 def summary_html(found, free):
     """The headline: every need and what to do about it, above the list and the pane, so that nothing chosen can hide one.
     Amber when anything waits for the person, red when only failures do. Returns also how many."""
-    needs = [(f'<a href="#{esc(project_hash(p["name"]))}">{esc(p["name"])}</a>' if p else '<a href="#bridges">A bridge with no project</a>', a)
+    needs = [(f'<a href="#{esc(project_hash(p["name"]))}">{esc(p["name"])}</a>' if p else f'<a href="#bridges">{esc(FREE_WHERE)}</a>', a)
              for p, a in needs_of(found, free)]
     if not needs:
         return '<p class="summary">Nothing needs you</p>', 0
@@ -755,11 +765,15 @@ def project_hash(name):
     return urllib.parse.quote(name, safe='')
 
 
+def no_project_how(root):
+    """How a project comes onto the list, and the projects root it is looked for in."""
+    return f'{NO_PROJECT_HOW} Projects root: {root}'
+
+
 def list_html(found, root):
     """The list as slots: a change on one row leaves the others as they are. It changes only when the projects do."""
     if not found:
-        return (f'<p class="goal">No project worked on yet. A project shows here once an agent has made a tool call on it '
-                f'through TiaBridge. Projects root: {esc(root)}</p>')
+        return f'<p class="goal">{esc(NO_PROJECT_YET)} {esc(no_project_how(root))}</p>'
     rows = ''.join(f'<a class="row" id="row-{esc(p["name"])}" href="#{esc(project_hash(p["name"]))}" data-project="{esc(p["name"])}"></a>' for p in found)
     return f'<div class="list-head"><span>Project</span><span>Last call</span></div><nav aria-label="Projects">{rows}</nav>'
 
@@ -783,10 +797,10 @@ def pane_html(found):
         f'<section class="chosen" id="project-{esc(p["name"])}" data-project="{esc(p["name"])}" hidden>'
         '<a class="back" href="#">All projects</a>'
         f'<h2 tabindex="-1">{esc(p["name"])}</h2>'
-        f'{part_html("Agent is calling", "now-" + p["name"])}{part_html("TIA", "tia-" + p["name"])}'
+        f'{part_html(PART_TITLES["now"], "now-" + p["name"])}{part_html(PART_TITLES["tia"], "tia-" + p["name"])}'
         f'{optional_part_html("preview-" + p["name"])}'
-        f'{part_html("Change reports", "reports-" + p["name"], True, "run-" + p["name"])}'
-        f'{part_html("History", "history-" + p["name"], True)}</section>'
+        f'{part_html(PART_TITLES["reports"], "reports-" + p["name"], True, "run-" + p["name"])}'
+        f'{part_html(PART_TITLES["history"], "history-" + p["name"], True)}</section>'
         for p in found)
     return f'<section class="nothing-chosen" data-project=""><p class="goal">Choose a project to see what happens on it.</p></section>{sections}'
 
@@ -909,11 +923,16 @@ def others_html(free, loose):
         time_ = free_more(a)
         note = f'<p class="plain">{esc(a["note"])}</p>' if a['note'] else ''
         rows.append(f'<div class="other">{state_html(a["state"], time_)}{tia_lines(a)}{note}</div>')
-    out = f'<section id="bridges"><h2>Bridges with no project</h2>{"".join(rows)}</section>' if rows else ''
+    out = f'<section id="bridges"><h2>{esc(FREE_TITLE)}</h2>{"".join(rows)}</section>' if rows else ''
     if loose:
-        tias = ''.join(f'<div class="other plain">Process {esc(t["pid"])}, {esc(t["memory"])} memory</div>' for t in loose)
-        out += f'<section><h2>TIA with no bridge</h2><p class="goal">Yours, or left by an agent that ended.</p>{tias}</section>'
+        tias = ''.join(f'<div class="other plain">{esc(loose_text(t))}</div>' for t in loose)
+        out += f'<section><h2>{esc(LOOSE_TITLE)}</h2><p class="goal">{esc(LOOSE_NOTE)}</p>{tias}</section>'
     return out
+
+
+def loose_text(t):
+    """A TIA no bridge holds (Dashboard.loose_tias) in words."""
+    return f'Process {t["pid"]}, {t["memory"]} memory'
 
 
 def call_html(c):

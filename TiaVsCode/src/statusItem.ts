@@ -5,8 +5,8 @@
 //                                                                     the needs
 //   TIA Plant: ○ Bridge idle · 2.4 GB                                 a project open, nothing needs a person
 //   TIA: ● 2 need you, TIA: Nothing needs you                         no project open
-//   TIA: not read                                                     no snapshot: its error in the tooltip, a click
-//                                                                     shows the output
+//   TIA: not read                                                     no snapshot (agents.ts): its error in the
+//                                                                     tooltip, a click shows the output
 //
 // The words "Free" or "busy" are not there: whether a TIA is free for a job is the job's to find out, and a person
 // may be working in a TIA whose bridge is idle.
@@ -16,7 +16,7 @@
 // answer or error.
 import * as vscode from 'vscode';
 import type { Agents } from './agents';
-import { agentWords, AGENTS_VIEW, OPEN_STATUS } from './agentsTree';
+import { AGENTS_VIEW, notRead, OPEN_STATUS } from './agentsTree';
 import type { StatusSnapshot } from './workerClient';
 
 export const STATUS_ITEM = 'tiaCoop.status';
@@ -34,9 +34,9 @@ export interface Shown {
 
 export function shown(s: StatusSnapshot | undefined, error: string | undefined): Shown {
     const agents = { command: `${AGENTS_VIEW}.focus`, title: 'Show TIA Agents' };
-    if (error || !s || s.error) {
+    if (!s) {
         return {
-            text: 'TIA: not read', tooltip: `The agents could not be read: ${error ?? s?.error ?? ''}`,
+            text: 'TIA: not read', tooltip: notRead(error ?? ''),
             command: { command: 'tiaCoop.showOutput', title: 'Show the TIA Bridge output' },
         };
     }
@@ -46,7 +46,7 @@ export function shown(s: StatusSnapshot | undefined, error: string | undefined):
     if (!p) {
         return { text: `TIA: ${needs || summary.text}`, tooltip: 'TIA Agents: what the agents do in TIA', command: agents };
     }
-    const tooltip = [p.name, ...p.agents.map(agentWords), needs].filter((x) => x).join('\n');
+    const tooltip = [p.name, ...p.agents.map((a) => a.line), needs].filter((x) => x).join('\n');
     const memory = p.memory.length ? ` · ${p.memory.join(', ')}` : '';
     return {
         text: plain(`TIA ${p.name}: ${p.row.mark} ${p.row.text}`) + memory + (needs ? ` · ${needs}` : ''), tooltip,

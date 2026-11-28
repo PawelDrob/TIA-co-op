@@ -4,7 +4,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
-import { NO_PROJECT } from '../src/agents';
+import { notRead, READING } from '../src/agentsTree';
 import { activate, type Services } from '../src/extension';
 import { SetupError } from '../src/python';
 import { WorkerGaveUp, WorkerStopped } from '../src/workerClient';
@@ -134,10 +134,13 @@ test('the views of the agents: their commands, and a report opened only when Cha
     await stub.commands.get('tiaCoop.openTiaStatus')!();
     await stub.commands.get('tiaCoop.chooseReportsProject')!();
     assert.deepEqual(agents.picks, [], 'no project known yet: nothing to choose from');
-    assert.deepEqual(agents.informations.map((m) => m.text), [NO_PROJECT, NO_PROJECT], 'and it says so');
+    assert.equal(agents.informations.length, 2, 'and it says why');
+    for (const m of agents.informations) {
+        assert.ok(m.text === READING || m.text.startsWith(notRead('')), m.text);
+    }
     await stub.commands.get('tiaCoop.openTiaStatus')!('Line');
     assert.deepEqual(agents.panels.map((p) => p.title), ['TIA Status: Line']);
-    stub.commands.get('tiaCoop.openReport')!('C:\Windows\System32\calc.exe');
+    stub.commands.get('tiaCoop.openReport')!('C:\\Windows\\System32\\calc.exe');
     assert.deepEqual(agents.opened, []);
     assert.deepEqual([...agents.trees.keys()].sort(), ['tiaCoop.agents', 'tiaCoop.reports']);
     assert.ok(agents.items.has('tiaCoop.status'));

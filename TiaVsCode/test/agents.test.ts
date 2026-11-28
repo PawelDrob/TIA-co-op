@@ -1,6 +1,8 @@
 // The poller of status_snapshot (agents.ts) on the stand-in of VS Code's API: one ask at a time, the delays with and
 // without the focus, an ask at once when the window gets the focus or its folders change, the folders passed, errors
-// in a row waiting longer each; and Change Reports, which asks for a project's reports only when they changed.
+// in a row waiting longer each, the snapshot before dropped after one, an ask made while a failing one was out
+// waiting too; and Change Reports, which asks for a project's reports only when they changed and sends the window
+// nothing when nothing changed.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Agents, ERROR_MS } from '../src/agents';
@@ -11,9 +13,13 @@ import { agents, EventEmitter, stub } from './vscodeStub';
 
 type Ask = { workspace?: string[]; resolve: (s: StatusSnapshot) => void; reject: (e: Error) => void };
 
+const WORDS = { free: 'A bridge with no project', freeTitle: 'Bridges with no project', looseTitle: 'TIA with no bridge',
+    looseNote: 'Yours, or left by an agent that ended.', none: 'No project worked on yet.', noneHow: 'A project shows here.',
+    noReports: 'No change report yet.' };
+
 function snapshot(n = 0): StatusSnapshot {
     return { projectsRoot: 'C:\\P', sessionsDir: 'C:\\P\\_bridge\\sessions', bridges: [], now: String(n), needs: [], projects: [],
-        free: [], loose: [], opened: [], summary: { count: 0, kind: '', mark: '', text: 'Nothing needs you' } };
+        free: [], loose: [], opened: [], summary: { count: 0, kind: '', mark: '', text: 'Nothing needs you' }, words: WORDS };
 }
 
 function start(t: { after: (fn: () => void) => void }, delays = { focused: 1e9, unfocused: 1e9 }) {
@@ -99,6 +105,41 @@ test('after an error the focus or the folders do not ask before its wait is over
     assert.equal(s.asks.length, 2, 'asked when the wait is over');
 });
 
+test('after an error the snapshot before is dropped; a snapshot with an error of its own is none, and no failure', async (t) => {
+    const s = start(t, { focused: 20, unfocused: 20 });
+    const next = async (n: number) => {
+        while (s.asks.length < n) {
+            await delay(2);
+        }
+    };
+    s.asks[0].resolve(snapshot(1));
+    await next(2);
+    s.asks[1].reject(new Error('down'));
+    await delay(1);
+    assert.deepEqual([s.a.latest, s.a.error], [undefined, 'down']);
+    await next(3);
+    s.asks.at(-1)!.resolve({ projectsRoot: null, sessionsDir: null, bridges: [], error: 'settings.json is not JSON' });
+    await delay(1);
+    assert.deepEqual([s.a.latest, s.a.error], [undefined, 'settings.json is not JSON']);
+    const asked = s.asks.length;
+    await delay(40);
+    assert.ok(s.asks.length > asked, 'the next ask after the delay of the focus, not of an error');
+    s.asks.at(-1)!.resolve(snapshot(2));
+    await delay(1);
+    assert.deepEqual([s.a.latest?.now, s.a.error], ['2', undefined]);
+});
+
+test('an ask made while a failing one was out waits as any after an error', async (t) => {
+    const s = start(t, { focused: 1e9, unfocused: 50 });
+    agents.focus(false);
+    agents.focus(true);                 // asked again while the first is out
+    s.asks[0].reject(new Error('down'));
+    await delay(1);
+    assert.equal(s.asks.length, 1, 'not at once');
+    await delay(70);
+    assert.equal(s.asks.length, 2, 'asked when the wait is over');
+});
+
 test('disposed, it asks no more and fires nothing', async (t) => {
     const s = start(t, { focused: 5, unfocused: 5 });
     s.a.dispose();
@@ -126,7 +167,8 @@ function reports(t: { after: (fn: () => void) => void }) {
     const report = (title: string) => ({ title, made: '2026-11-03 14:02', compared: 'b39bf4a to b764f2c', size: '41 KB',
         path: `C:\\P\\${title}.html` });
     const answer = async (i: number, titles: string[]) => {
-        asked[i].resolve({ name: asked[i].name, found: true, path: '', parts: {} as never, links: {}, reports: titles.map(report) });
+        asked[i].resolve({ name: asked[i].name, found: true, path: '', parts: {} as never, titles: {} as never, links: {},
+            reports: titles.map(report) });
         await delay(1);
     };
     return { tree, view: () => agents.trees.get('tiaCoop.reports')!, asked, set, answer };
@@ -143,8 +185,11 @@ test('Change Reports: the project open, asked again only when its reports change
     const shown = await r.view().shown();
     assert.deepEqual(shown.map((d) => [d.item.label, d.item.description]), [['Pump', '2026-11-03 14:02 · b39bf4a to b764f2c · 41 KB']]);
     assert.deepEqual([r.view().description, r.view().message], ['Line', undefined]);
+    const sent = r.view().sent.length;
     r.set(['Line'], { Line: '2' });
     assert.equal(r.asked.length, 2);
+    await r.answer(1, ['Pump']);
+    assert.equal(r.view().sent.length, sent, 'the same reports, the same project: nothing sent to the window');
 });
 
 test('Change Reports: the project chosen wins over the one open; only the last ask is shown', async (t) => {

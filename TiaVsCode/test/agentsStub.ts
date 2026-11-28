@@ -6,16 +6,22 @@
 //                       onDidChangeTreeData, and only then (shown() gives what the view shows: the lines asked for
 //                       last). Its badge takes a value that is a number, floored and made positive, or undefined; any
 //                       other value is passed over (HN.isViewBadge). VS Code draws no badge of 0 on the container
-//                       (the sum of its views' badges, shown while over 0): badgeShown() says so
-//   createStatusBarItem an item: each setter shows it again while it is shown; hide() takes it away; once disposed it
-//                       shows nothing more (DW.update returns). shown() gives what the bar shows
+//                       (the sum of its views' badges, shown while over 0): badgeShown() says so. sent: what went to
+//                       the window, as ExtHostTreeView sends it: each message set ($setMessage, by _onDidChangeData),
+//                       each title and description set ($setTitle), a badge only when its value or tooltip differ
+//                       from the one before ($setBadge), each onDidChangeTreeData (a refresh)
+//   createStatusBarItem an item: each setter, and show(), sends it again while it is shown, once for the setters of
+//                       one tick (DW.update: a timeout of 0, cleared by the next setter); hide() takes it away; once
+//                       disposed it sends nothing more. shown() gives what the bar shows, sends how often it went
 //   window.state        {focused, active}, true at the start (InitialState); onDidChangeWindowState fires with a new
 //                       state only when one of the two changed (onDidChangeWindowProperty)
 //   showWarningMessage  a notification: its text and items kept; the promise gives the item agents.reply names, or
 //   showInformationMessage  undefined (closed). showErrorMessage is vscodeStub.ts's (stub.errors, stub.reply)
 //   showQuickPick       the item agents.pick names, or undefined (closed)
-//   createWebviewPanel  a panel of webviewHost.ts with a title, reveal() and onDidChangeViewState, which fires when
-//                       it is hidden and shown again (behind another tab, in front again)
+//   createWebviewPanel  a panel of webviewHost.ts with a title, active, viewColumn, reveal() and
+//                       onDidChangeViewState, which fires when active, visible or viewColumn changed, as
+//                       _updateViewState does: behind() another tab in front of it, reveal() in front again, blur()
+//                       and focus() the focus in another group and back, move(column). writes: the html set
 //   env.openExternal    the resource kept, true
 //   memento()           a globalState: get, update, as VS Code's Memento
 import type { WebviewOptions } from 'vscode';
@@ -67,6 +73,7 @@ export class Tree {
     disposed = false;
     fired = 0;                          // the onDidChangeTreeData since the view was made
     asked = 0;                          // the times VS Code asked the provider for the lines
+    sent: string[] = [];                // what went to the window: message, title, badge, refresh
     private dirty = true;
     private drawn: Drawn[] = [];
     private readonly listening?: { dispose(): void };
@@ -74,6 +81,7 @@ export class Tree {
     constructor(readonly id: string, readonly provider: Provider) {
         this.listening = provider.onDidChangeTreeData?.(() => {
             this.fired++;
+            this.sent.push('refresh');
             this.dirty = true;
         });
     }
@@ -111,25 +119,41 @@ export class Tree {
                 return tree.badge;
             },
             set badge(b: unknown) {
+                let badge: { value: number; tooltip?: string } | undefined;
                 if (b === undefined) {
-                    tree.badge = undefined;
+                    badge = undefined;
                 } else if (typeof (b as { value?: unknown }).value === 'number'
                     && ((b as { tooltip?: unknown }).tooltip === undefined || typeof (b as { tooltip?: unknown }).tooltip === 'string')) {
                     const v = b as { value: number; tooltip?: string };
-                    tree.badge = { value: Math.floor(Math.abs(v.value)), tooltip: v.tooltip };
+                    badge = { value: Math.floor(Math.abs(v.value)), tooltip: v.tooltip };
+                } else {
+                    return;
                 }
+                if (tree.badge?.value !== badge?.value || tree.badge?.tooltip !== badge?.tooltip) {
+                    tree.sent.push('badge');
+                }
+                tree.badge = badge;
             },
             get message() {
                 return tree.message;
             },
             set message(m: string | undefined) {
                 tree.message = m;
+                tree.sent.push('message');
+            },
+            get title() {
+                return tree.title;
+            },
+            set title(t: string | undefined) {
+                tree.title = t;
+                tree.sent.push('title');
             },
             get description() {
                 return tree.description;
             },
             set description(d: string | undefined) {
                 tree.description = d;
+                tree.sent.push('title');
             },
             dispose: () => {
                 tree.disposed = true;
@@ -144,9 +168,10 @@ export class StatusItem {
     tooltip?: string;
     command?: unknown;
     name?: string;
-    shows = 0;                          // the times it was sent to the window
+    sends = 0;                          // the times it was sent to the window
     private visible = false;
     private disposed = false;
+    private timer?: NodeJS.Timeout;
     private last?: { text: string; tooltip?: string; command?: unknown };
 
     constructor(readonly id: string, readonly alignment: StatusBarAlignment, readonly priority?: number) {}
@@ -161,8 +186,11 @@ export class StatusItem {
         const s = this;
         const update = () => {
             if (!s.disposed && s.visible) {
-                s.shows++;
-                s.last = { text: s.text, tooltip: s.tooltip, command: s.command };
+                clearTimeout(s.timer);
+                s.timer = setTimeout(() => {
+                    s.sends++;
+                    s.last = { text: s.text, tooltip: s.tooltip, command: s.command };
+                }, 0);
             }
         };
         return {
@@ -199,10 +227,12 @@ export class StatusItem {
                 update();
             },
             hide: () => {
+                clearTimeout(s.timer);
                 s.visible = false;
                 s.last = undefined;
             },
             dispose: () => {
+                clearTimeout(s.timer);
                 s.visible = false;
                 s.last = undefined;
                 s.disposed = true;
@@ -216,27 +246,51 @@ export function panel(viewType: string, title: string, options: WebviewOptions) 
     const viewState = new EventEmitter<unknown>();
     h.webview.options = options;
     const { reveal, hide, dispose } = h;
+    // each html set counted, as each goes to the window
+    const webview = h.webview;
+    const html = Object.getOwnPropertyDescriptor(webview, 'html')!;
+    let writes = 0;
+    Object.defineProperty(webview, 'html', {
+        configurable: true, get: html.get, set(v: string) {
+            html.set!.call(webview, v);
+            writes++;
+        },
+    });
+    // the state as VS Code gives it: an event only when active, visible or the column changed
+    const state = (active: boolean, column: number) => {
+        if (active !== p.active || h.visible !== seen || column !== p.viewColumn) {
+            p.active = active;
+            p.viewColumn = column;
+            seen = h.visible;
+            viewState.fire({ webviewPanel: p });
+        }
+    };
+    let seen = true;
     const p = Object.assign(h, {
-        viewType, title, revealed: 0, onDidChangeViewState: viewState.event,
-        // shown in front, as VS Code's reveal: the view state changes when it was hidden
+        viewType, title, revealed: 0, active: true, viewColumn: 1, onDidChangeViewState: viewState.event,
+        // shown in front and given the focus, as VS Code's reveal; one in front is not made again
         reveal: () => {
             p.revealed++;
             if (!h.visible) {
                 reveal();
-                viewState.fire({ webviewPanel: p });
             }
+            state(true, p.viewColumn);
         },
         // another tab in front of it
         behind: () => {
             hide();
-            viewState.fire({ webviewPanel: p });
+            state(false, p.viewColumn);
         },
+        // the focus in another group beside it, and back
+        blur: () => state(false, p.viewColumn),
+        focus: () => state(true, p.viewColumn),
+        move: (column: number) => state(p.active, column),
         dispose: () => {
             dispose();
             viewState.dispose();
         },
     });
-    return p;
+    return Object.defineProperty(p, 'writes', { get: () => writes }) as typeof p & { readonly writes: number };
 }
 
 export type Panel = ReturnType<typeof panel>;

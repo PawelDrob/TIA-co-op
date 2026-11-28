@@ -1,8 +1,9 @@
 // The views of the agents over the grid of the worker (TiaVsCode\worker\tests\grid.py, run on the clone's .venv): a
 // project in each state, bridges with no project, a TIA no bridge holds. For every cell, the rules: a line says what
 // the snapshot gives for it and no words of a state that is not its own; what needs a person is counted once, the same
-// in the badge, the status bar and the list; each need is said once. With TIA_STATUS_PAGES set to a folder, the TIA
-// Status tab of five projects is written there in a light and a dark VS Code, as pictures for a person.
+// in the badge, the status bar and the list; each need is said once; after a failed ask every view says the same and
+// nothing is said; a tick that changes nothing sends nothing to the window. With TIA_STATUS_PAGES set to a folder, the
+// TIA Status tab of six projects is written there in a light and a dark VS Code, as pictures for a person.
 import * as assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -11,6 +12,7 @@ import { test } from 'node:test';
 import type * as vscode from 'vscode';
 import { registerAgents, type Agents } from '../src/agents';
 import { OPEN_STATUS } from '../src/agentsTree';
+import { CHOOSE } from '../src/reportsTree';
 import { shellHtml } from '../src/webview';
 import type { ProjectStatus, StatusSnapshot } from '../src/workerClient';
 import type { Drawn } from './agentsStub';
@@ -39,10 +41,13 @@ type T = { after: (fn: () => void) => void };
 function start(t: T, snapshot: StatusSnapshot = G.snapshot) {
     stub.reset();
     agents.reset();
-    const state = { snapshot, projectAsks: 0, answered: 0 };
+    const state = { snapshot, projectAsks: 0, answered: 0, fail: undefined as string | undefined };
     const worker = {
         statusSnapshot: async () => {
             state.answered = performance.now();
+            if (state.fail) {
+                throw new Error(state.fail);
+            }
             return state.snapshot;
         },
         statusProject: async (name: string) => {
@@ -161,7 +166,8 @@ test('the bridges with no project and the TIA no bridge holds', async (t) => {
         G.snapshot.free!.map((a) => [`${a.state.short}${a.more}`, a.tiaTexts.join(' · ')]));
     assert.equal(free[0].item.command, undefined, 'nothing to open');
     const loose = section(drawn, 'TIA with no bridge')!;
-    assert.deepEqual(loose.children.map((l) => [l.item.label, l.item.description]), [['Process 6000', '2.0 GB memory']]);
+    assert.equal(loose.item.description, 'Yours, or left by an agent that ended.');
+    assert.deepEqual(loose.children.map((l) => [l.item.label, l.item.description]), [['Process 6000, 2.0 GB memory', undefined]]);
 });
 
 test('each need is said once, a warning for what waits and an error for what failed; Show opens its tab', async (t) => {
@@ -210,21 +216,71 @@ test('Show of a notification opens the TIA Status tab of its project', async (t)
     assert.deepEqual(agents.panels.map((p) => p.title), [`TIA Status: ${G.snapshot.needs![0].project}`]);
 });
 
-test('a snapshot that changes no line asks VS Code for nothing: the tree fires not, the item is not set', async (t) => {
+// Everything the views send to the window: the trees' messages, titles, badges and refreshes, the status bar's item,
+// the tab's html and its messages
+function sent() {
+    const panel = agents.panels[0];
+    return {
+        agents: agents.trees.get('tiaCoop.agents')!.sent.length, reports: agents.trees.get('tiaCoop.reports')!.sent.length,
+        item: agents.items.get('tiaCoop.status')!.sends, writes: panel?.writes ?? 0, posted: panel?.posted.length ?? 0,
+    };
+}
+
+test('a tick that changes nothing sends nothing to the window: the trees, the item, the tab', async (t) => {
     const { ask } = start(t);
     await delay(5);
+    agents.pick = 'NoBridge';
+    await stub.commands.get(CHOOSE)!();
+    await stub.commands.get(OPEN_STATUS)!('Asks');
+    await delay(10);
     const tree = agents.trees.get('tiaCoop.agents')!;
-    const item = agents.items.get('tiaCoop.status')!;
     await tree.shown();
-    const [fired, shows] = [tree.fired, item.shows];
+    const before = sent();
+    assert.ok(before.writes === 1 && before.reports > 0, JSON.stringify(before));
     await ask({ ...G.snapshot, now: 'later' });
     await ask();
-    assert.deepEqual([tree.fired, item.shows], [fired, shows]);
+    agents.panels[0].blur();
+    agents.panels[0].focus();
+    await ask();
+    assert.deepEqual(sent(), before);
     const s: StatusSnapshot = JSON.parse(JSON.stringify(G.snapshot));
+    s.projects![0].line = 'TIA asks a question again';
     s.projects![0].row.text = 'TIA asks a question again';
     s.summary!.text = '7 need you still';
     await ask(s);
-    assert.deepEqual([tree.fired, item.shows > shows], [fired + 1, true]);
+    const after = sent();
+    assert.deepEqual([after.agents - before.agents, after.item > before.item, after.writes], [2, true, 1],
+        'a line changed: a refresh and the badge, the item');
+});
+
+test('after a failed ask every view shows no snapshot from before, alike, and nothing is said from it', async (t) => {
+    const calm = { ...G.snapshot, needs: [], summary: { count: 0, kind: '' as const, mark: '', text: 'Nothing needs you' } };
+    const { state, agents: polled } = start(t, calm);
+    await delay(5);
+    agents.pick = 'NoBridge';
+    await stub.commands.get(CHOOSE)!();
+    await stub.commands.get(OPEN_STATUS)!('Asks');
+    await delay(10);
+    agents.focus(false);
+    state.snapshot = G.snapshot;
+    stub.setFolders(['C:\\Other']);    // the needs come while the window has no focus: nothing is said
+    await delay(5);
+    state.fail = 'the worker ended';
+    agents.focus(true);                 // the focus got, and its ask fails
+    await delay(10);
+    const tree = agents.trees.get('tiaCoop.agents')!;
+    const said = 'The agents could not be read: the worker ended';
+    assert.deepEqual([await tree.shown(), tree.badge, tree.badgeShown(), tree.message], [[], undefined, undefined, said]);
+    assert.deepEqual([agents.items.get('tiaCoop.status')!.shown()!.text, agents.items.get('tiaCoop.status')!.shown()!.tooltip],
+        ['TIA: not read', said]);
+    assert.deepEqual([await agents.trees.get('tiaCoop.reports')!.shown(), agents.trees.get('tiaCoop.reports')!.message], [[], said]);
+    assert.match(agents.panels[0].page, /The agents could not be read: the worker ended/);
+    assert.deepEqual([agents.warnings.length, stub.errors.length], [0, 0], 'nothing said from the snapshot before');
+    state.fail = undefined;
+    polled.ask();
+    await delay(10);
+    assert.equal(agents.warnings.length + stub.errors.length, G.snapshot.needs!.length, 'the next answer says them');
+    assert.equal(tree.badge?.value, G.snapshot.summary!.count);
 });
 
 test('a tick of the grid: from the answer to the views drawn', async (t) => {
@@ -247,7 +303,7 @@ test('a tick of the grid: from the answer to the views drawn', async (t) => {
         + `median ${times[20].toFixed(2)} ms, slowest ${times[39].toFixed(2)} ms`);
 });
 
-// The TIA Status tab of five telling projects, light and dark, for a person to look at
+// The TIA Status tab of six telling projects, light and dark, for a person to look at
 const PAGES = process.env.TIA_STATUS_PAGES;
 const THEMES: Record<string, string> = {
     light: '--vscode-foreground:#3b3b3b;--vscode-descriptionForeground:#717171;--vscode-widget-border:#e5e5e5;'

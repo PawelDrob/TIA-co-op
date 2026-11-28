@@ -10,11 +10,15 @@ with nothing changed, of three:
   main       the live state files read, nothing else: all status_snapshot did before it gave the dashboard's model
   dashboard  the dashboard's own round (Dashboard.read), each file read again each round
   worker     the worker's (status.Status.snapshot), a file read only when it changed
+  dead       the worker's, with the record of an HMI preview whose process runs and whose address gives no answer
+             (a port nothing listens on), DEAD_ROUNDS rounds after the first, a second apart: one ask of it
+             takes up to dashboard.PREVIEW_SECONDS
 and status_project of one project, first (git asked for the subjects of its reports) and again.
 """
 import datetime
 import json
 import os
+import socket
 import statistics
 import subprocess
 import sys
@@ -27,6 +31,7 @@ from TiaVsCode.worker import status
 
 PING = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'PING.EXE')
 LOGS, REPORTS = 200, 3
+DEAD_ROUNDS = 15
 
 
 def stand_in():
@@ -80,6 +85,18 @@ def make(root, n, procs):
             os.utime(p, (then, then))
 
 
+def dead_preview(root, procs):
+    """The record of an HMI preview of the first project whose process runs, at a port nothing listens on."""
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    p = stand_in()
+    procs.append(p)
+    with open(os.path.join(dashboard.previews_folder(), f'{p.pid}.json'), 'w', encoding='utf-8') as f:
+        json.dump({'repo': os.path.join(root, 'Plant00'), 'url': f'http://127.0.0.1:{port}/', 'pid': p.pid,
+                   'started': iso(datetime.datetime.now(datetime.timezone.utc))}, f)
+
+
 def ms(f):
     t = time.perf_counter()
     f()
@@ -93,13 +110,14 @@ def rounds(f, n):
 
 
 def main(n_rounds=20):
-    os.environ.setdefault(dashboard.PREVIEW_FOLDER_ENV, os.path.join(tempfile.gettempdir(), 'tia-timing-no-previews'))
     win = WinProcesses()
     print(f'{"projects":>8}  {"of":<10} {"first ms":>9} {"median ms":>10} {"slowest ms":>11}  {"answer":>9}')
     for n in (1, 5, 20):
         procs = []
         try:
             with tempfile.TemporaryDirectory(prefix='tia-timing-') as root:
+                os.environ[dashboard.PREVIEW_FOLDER_ENV] = os.path.join(root, '_previews')
+                os.makedirs(dashboard.previews_folder())
                 make(root, n, procs)
                 folder = state.sessions_dir(root)
                 d = dashboard.Dashboard(win, dashboard.NoHerdr(), root)
@@ -115,6 +133,16 @@ def main(n_rounds=20):
                 first = ms(lambda: s.project('Plant00', root))
                 again = ms(lambda: s.project('Plant00', root))
                 print(f'{n:>8}  {"project":<10} {first:>9.1f} {again:>10.2f}')
+                dead_preview(root, procs)
+                s = status.Status(win)
+
+                def a_second_later():
+                    time.sleep(1)
+                    return ms(lambda: s.snapshot(root))
+                times = [ms(lambda: s.snapshot(root))] + [a_second_later() for _ in range(DEAD_ROUNDS)]
+                after = sorted(times[1:])
+                print(f'{n:>8}  {"dead":<10} {times[0]:>9.1f} {statistics.median(after):>10.2f} {after[-1]:>11.2f}'
+                      f'  mean {statistics.mean(after):.1f} ms, a round a second')
         finally:
             for p in procs:
                 p.kill()

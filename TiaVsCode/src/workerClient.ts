@@ -523,6 +523,7 @@ export type NeedName = 'orphan' | 'closed' | 'asks' | 'quiet' | 'failed' | '';
 export interface Need {
     key: string;                // the same while it is the same thing (status.py, NEED_KEYS)
     project: string | null;     // null: a bridge with no project
+    where: string;              // the project, else the worker's words for a bridge with no project
     kind: StateKind;
     mark: string;
     need: NeedName;
@@ -544,6 +545,7 @@ export interface AgentLine {
     tiaTexts: string[];
     prompt: string;
     key: string;
+    line: string;               // the bridge in words: whose, its state, its TIA, its note
 }
 
 export interface ProjectLine {
@@ -552,6 +554,7 @@ export interface ProjectLine {
     open: boolean;
     when: string;
     row: { kind: StateKind; mark: string; text: string };
+    line: string;               // when, the clients and the row's text
     state: AgentState;
     more: string;
     clients: string[];
@@ -576,9 +579,21 @@ export interface StatusSnapshot {
     summary?: { count: number; kind: StateKind | ''; mark: string; text: string };
     needs?: Need[];
     projects?: ProjectLine[];
-    free?: (AgentLine & { more: string })[];
-    loose?: { pid: number; memory: string }[];
+    free?: (AgentLine & { more: string; head: string; rest: string })[];
+    loose?: { pid: number; memory: string; line: string }[];
     opened?: string[];
+    words?: Words;
+}
+
+// The words of the views that are the dashboard's, and the worker's own (status.py, WORDS)
+export interface Words {
+    free: string;               // a bridge with no project, in the needs
+    freeTitle: string;          // the section of the bridges with no project
+    looseTitle: string;         // the section of the TIAs no bridge holds
+    looseNote: string;
+    none: string;               // a projects root with no project yet
+    noneHow: string;            // how a project comes, and the projects root
+    noReports: string;          // a project with no change report
 }
 
 export interface ProjectReport {
@@ -596,6 +611,7 @@ export type ProjectStatus =
         found: true;
         path: string;
         parts: Record<'summary' | 'now' | 'tia' | 'preview' | 'run' | 'reports' | 'history', string>;
+        titles: Record<'now' | 'tia' | 'reports' | 'history', string>;      // the headings of the parts
         links: Record<string, { kind: 'file' | 'url'; target: string }>;
         reports: ProjectReport[];
     };

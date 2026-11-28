@@ -5,19 +5,25 @@
 //   new Agents(source, options)    asks at once, then POLL.focused ms after each answer while the window has the
 //                                  focus, POLL.unfocused ms while it has not; at once when the window gets the focus
 //                                  or the workspace's folders change, but after an error (below)
-//   latest / error                 the last snapshot answered, and the error of the last ask (undefined after one
-//                                  that was answered)
+//   latest / error                 the snapshot of the last ask, or why there is none: the ask's error, or the
+//                                  snapshot's own (the bridge's settings that do not read). One of the two once an
+//                                  ask ended, neither before
 //   onDidChange                    fires after each answer and each error; each view draws again only what changed
 //   dispose()                      asks no more
 //
+// After an error no view shows a snapshot from before it, as none can tell what of it is still true: latest is
+// dropped, TIA Agents shows no line and no badge, the status bar says "TIA: not read", Change Reports and each TIA
+// Status tab say the agents could not be read, and no notification is said. The next answer shows again.
+//
 // One ask at a time: the worker answers one request at a time, and an ask while one is out is made when it is
-// answered, with the workspace's folders as they are then. An error is logged and shown by the views, not in a
-// message: no person asked for this. After the nth error in a row the next ask waits POLL.unfocused * 2^(n-1) ms, at
-// most ERROR_MS, so that a worker that cannot start is not started every second.
+// answered, with the workspace's folders as they are then; when that ask failed, it waits as any ask after an error.
+// An error is logged and shown by the views, not in a message: no person asked for this. After the nth error in a row
+// the next ask waits POLL.unfocused * 2^(n-1) ms, at most ERROR_MS, so that a worker that cannot start is not started
+// every second; the focus got and the folders changed do not ask before.
 import * as vscode from 'vscode';
-import { AGENTS_VIEW, AgentsTree } from './agentsTree';
+import { AGENTS_VIEW, AgentsTree, notRead, OPEN_STATUS, READING } from './agentsTree';
 import { NeedsYou, type Memento } from './needsYou';
-import { ReportsTree } from './reportsTree';
+import { CHOOSE, OPEN_REPORT, ReportsTree } from './reportsTree';
 import { StatusItem } from './statusItem';
 import { TiaStatusTabs, type TabServices } from './tiaStatus';
 import type { Log, Need, StatusSnapshot } from './workerClient';
@@ -86,10 +92,11 @@ export class Agents implements vscode.Disposable {
         this.asking = true;
         this.again = false;
         void this.source.statusSnapshot(undefined, this.options.workspace()).then((s) => {
-            this.latest = s;
-            this.error = undefined;
+            this.latest = s.error ? undefined : s;
+            this.error = s.error;
             this.failures = 0;
         }, (e: unknown) => {
+            this.latest = undefined;
             this.error = e instanceof Error ? e.message : String(e);
             this.failures++;
             this.options.log('warn', `status_snapshot: ${this.error}`);
@@ -99,7 +106,7 @@ export class Agents implements vscode.Disposable {
                 return;
             }
             this.changed.fire();
-            if (this.again) {
+            if (this.again && !this.failures) {
                 this.ask();
             } else {
                 const wait = this.failures ? Math.min(ERROR_MS, this.delays.unfocused * 2 ** (this.failures - 1))
@@ -126,8 +133,9 @@ export class Agents implements vscode.Disposable {
 //   tiaCoop.openReport             a report Change Reports lists, in the browser
 // and a notification for each new thing that needs a person (needsYou.ts), with "Show": that project's TIA Status
 // tab, or TIA Agents for a bridge with no project. A need waiting for a person is a warning, a failure an error. The
-// needs are looked at with each answer, so the window getting the focus says what the answer it asks then gives.
-// A command that has no project to choose from says so.
+// needs are looked at with each answer, and never after an error, so the window getting the focus says what the
+// answer it asks then gives. A command that has no project to choose from says why: none read yet, none could be
+// read, or the worker's words for a projects root with no project yet.
 export interface AgentsServices {
     worker: AgentsSource & TabServices['worker'];
     shells: TabServices['shells'];
@@ -137,7 +145,6 @@ export interface AgentsServices {
 }
 
 export const SHOW = 'Show';
-export const NO_PROJECT = 'No TIA project yet. A project shows once an agent has worked on it through TiaBridge.';
 
 export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     const settings = () => vscode.workspace.getConfiguration('tiaCoop');
@@ -152,7 +159,8 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     const pick = async (placeHolder: string) => {
         const names = reports.projects();
         if (!names.length) {
-            void vscode.window.showInformationMessage(NO_PROJECT);
+            void vscode.window.showInformationMessage(agents.error ? notRead(agents.error)
+                : agents.latest?.words?.none ?? READING);
             return undefined;
         }
         return vscode.window.showQuickPick(names, { placeHolder });
@@ -165,7 +173,7 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
         }
     };
     const said = new NeedsYou<Need>(s.memento, (n) => {
-        const text = `${n.project ?? 'A bridge with no project'}: ${n.what} ${n.do}`;
+        const text = `${n.where}: ${n.what} ${n.do}`;
         const shown = n.kind === 'need' ? vscode.window.showWarningMessage(text, SHOW)
             : vscode.window.showErrorMessage(text, SHOW);
         void Promise.resolve(shown).then((chosen) => {
@@ -178,19 +186,20 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
             }
         });
     });
+    // after an error there is no snapshot, and so nothing to say
     const needs = () => said.seen(agents.latest?.needs ?? [], vscode.window.state.focused,
         settings().get<boolean>('notifyOnNeedsYou', true));
     return [
         agents, new AgentsTree(agents), new StatusItem(agents), reports, tabs,
         agents.onDidChange(needs),
-        vscode.commands.registerCommand('tiaCoop.openTiaStatus', openStatus),
-        vscode.commands.registerCommand('tiaCoop.chooseReportsProject', async () => {
+        vscode.commands.registerCommand(OPEN_STATUS, openStatus),
+        vscode.commands.registerCommand(CHOOSE, async () => {
             const name = await pick('The project whose change reports to show');
             if (name) {
                 reports.choose(name);
             }
         }),
-        vscode.commands.registerCommand('tiaCoop.openReport', (path: unknown) => {
+        vscode.commands.registerCommand(OPEN_REPORT, (path: unknown) => {
             if (typeof path === 'string' && reports.lists(path)) {
                 void openExternal(vscode.Uri.file(path));
             }

@@ -1,6 +1,8 @@
 // The TIA Status tab on the stand-in of VS Code's API: written whole first, then a part that changed by message; asked
-// for only while it is visible, written whole when shown again; one ask at a time;
-// a click on a link opens what the worker's links name and nothing else; a project gone.
+// for only while it is visible, written whole when shown again with parts posted since, not when only the focus or
+// the group changed; a part that changed while the page was being written on the page that lands; one ask at a
+// time; after an error, a notice and no older answer; a click on a link opens what the worker's links name and nothing
+// else; a project gone.
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as vscode from 'vscode';
@@ -20,8 +22,10 @@ function parts(more: Partial<Parts> = {}): Parts {
     };
 }
 
+const TITLES = { now: 'Agent is calling', tia: 'TIA', reports: 'Change reports', history: 'History <of> it' };
+
 function found(more: Partial<Parts> = {}, links: Record<string, { kind: 'file' | 'url'; target: string }> = {}): ProjectStatus {
-    return { name: 'Line', found: true, path: 'C:\\P\\Line', parts: parts(more), links, reports: [] };
+    return { name: 'Line', found: true, path: 'C:\\P\\Line', parts: parts(more), links, reports: [], titles: TITLES };
 }
 
 // A tab of the project Line: answer(p) the next ask with p, writes the pages shown by the shell
@@ -33,9 +37,12 @@ function start(t: { after: (fn: () => void) => void }) {
     const writes: string[] = [];
     const opened: string[] = [];
     let shown = 0;
+    const source = {
+        onDidChange: changed.event, error: undefined as string | undefined,
+        latest: { projectsRoot: 'C:\\P', sessionsDir: null, bridges: [], projects: [{ name: 'Other' }] },
+    };
     const tabs = new TiaStatusTabs({
-        agents: { onDidChange: changed.event, latest: { projectsRoot: 'C:\\P', sessionsDir: null, bridges: [],
-            projects: [{ name: 'Other' }] } } as never,
+        agents: source as never,
         worker: { statusProject: () => new Promise<ProjectStatus>((resolve) => asked.push(resolve)) },
         shells: { show: async (h, _title, body) => { writes.push(body); h.webview.html = body; } },
         log: () => undefined,
@@ -49,7 +56,7 @@ function start(t: { after: (fn: () => void) => void }) {
         asked.shift()!(p);
         await delay(1);
     };
-    return { tabs, changed, asked, writes, opened, panel, answer, agentsShown: () => shown };
+    return { tabs, changed, source, asked, writes, opened, panel, answer, agentsShown: () => shown };
 }
 
 test('written whole first, then only the parts that changed, by message', async (t) => {
@@ -58,6 +65,7 @@ test('written whole first, then only the parts that changed, by message', async 
     await s.answer(found());
     assert.equal(s.writes.length, 1);
     assert.match(s.writes[0], /<div id="part-now"><p class="plain">Calling nothing right now<\/p><\/div>/);
+    assert.match(s.writes[0], /<h3>Agent is calling<\/h3>.*<h3>History &lt;of&gt; it<\/h3>/, "the worker's headings, escaped");
     s.changed.fire();
     await s.answer(found({ now: '<p class="doing">export 0:02</p>' }));
     assert.equal(s.writes.length, 1);
@@ -103,6 +111,94 @@ test('hidden while an ask was out: the part posted is lost, and shown again it i
     await s.answer(found({ now: '<p>a</p>' }));
     assert.equal(s.writes.length, 2, 'the page VS Code makes from its html has none of the parts posted');
     assert.match(s.writes[1], /<p>a<\/p>/);
+});
+
+test('the focus got or lost, or another group, writes nothing; shown again with nothing posted since, nothing', async (t) => {
+    const s = start(t);
+    await s.answer(found());
+    s.panel().blur();
+    s.panel().focus();
+    s.panel().move(2);
+    while (s.asked.length) {
+        await s.answer(found());
+    }
+    assert.deepEqual([s.writes.length, s.panel().writes, s.panel().posted.length], [1, 1, 0]);
+    s.panel().behind();
+    s.panel().reveal();
+    await s.answer(found());
+    assert.equal(s.panel().writes, 1, 'its html is the page as it is');
+    s.changed.fire();
+    await s.answer(found({ now: '<p>b</p>' }));
+    s.panel().behind();
+    s.panel().reveal();
+    await s.answer(found({ now: '<p>b</p>' }));
+    assert.equal(s.panel().writes, 2, 'a part posted since: written whole');
+});
+
+test('a part that changed while the page was being written is on the page that lands', async (t) => {
+    stub.reset();
+    agents.reset();
+    const changed = new EventEmitter<void>();
+    const asked: ((p: ProjectStatus) => void)[] = [];
+    const shows: { h: { webview: { html: string } }; body: string; done: () => void }[] = [];
+    let n = 0;
+    const tabs = new TiaStatusTabs({
+        agents: { onDidChange: changed.event, latest: undefined } as never,
+        worker: { statusProject: () => new Promise<ProjectStatus>((resolve) => asked.push(resolve)) },
+        // as Shells: the html set once the theme is read, and of two shows the later one only
+        shells: { show: (h, _title, body) => new Promise<void>((done) => {
+            const show = ++n;
+            shows.push({ h, body, done: () => {
+                if (show === n) {
+                    h.webview.html = body;
+                }
+                done();
+            } });
+        }) },
+        log: () => undefined, openExternal: async () => true, showAgents: () => undefined,
+    });
+    t.after(() => tabs.dispose());
+    tabs.open('Line');
+    const panel = agents.panels[0];
+    asked.shift()!(found());
+    await delay(1);
+    changed.fire();
+    asked.shift()!(found({ now: '<p>newer</p>' }));
+    await delay(1);
+    assert.deepEqual(panel.posted, [], 'nothing posted to a page not there yet');
+    shows[0].done();                    // the first show ends, its html not set: the later one is
+    await delay(1);
+    changed.fire();
+    asked.shift()!(found({ now: '<p>newer still</p>' }));
+    await delay(1);
+    assert.deepEqual(panel.posted, [], 'nor while the later show is not done');
+    for (const sh of shows.slice(1)) {
+        sh.done();
+    }
+    await delay(1);
+    assert.match(panel.page, /<p>newer still<\/p>/);
+    changed.fire();
+    asked.shift()!(found({ now: '<p>newest</p>' }));
+    await delay(1);
+    assert.deepEqual(panel.posted, [{ type: PARTS, parts: { now: '<p>newest</p>' } }], 'once there, by message');
+});
+
+test('after an error it says so, and an answer still out is not drawn', async (t) => {
+    const s = start(t);
+    await s.answer(found());
+    const source = s.source;
+    s.changed.fire();
+    source.error = 'down';
+    s.changed.fire();
+    assert.match(s.writes.at(-1)!, /The agents could not be read: down/);
+    await s.answer(found({ now: '<p>old</p>' }));
+    s.changed.fire();
+    assert.equal(s.writes.length, 2, 'the same notice is not written again');
+    assert.equal(s.panel().posted.length, 0);
+    source.error = undefined;
+    s.changed.fire();
+    await s.answer(found());
+    assert.equal(s.writes.length, 3, 'the next answer: written whole');
 });
 
 test('open() of a tab there shows it, and a tab disposed is made again', async (t) => {

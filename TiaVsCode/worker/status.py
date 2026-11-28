@@ -3,9 +3,9 @@ of projectsRoot, read by the dashboard's own rules (Dashboard.read) for the view
 dashboard's model, not its page: the words of each line, what needs a person and what to do about it.
 
   status_snapshot(projectsRoot=None, workspace=None)
-      -> {projectsRoot, sessionsDir, bridges, error?, now, summary, needs, projects, free, loose, opened}
+      -> {projectsRoot, sessionsDir, bridges, error?, now, summary, needs, projects, free, loose, opened, words}
   status_project(name, projectsRoot=None)
-      -> {name, found, path, parts, links, reports}
+      -> {name, found, path, parts, titles, links, reports}
 
 projectsRoot: the folder whose bridges are read; None: TiaBridge\\settings.json's, else the bridge's default
 (state.projects_root). A settings file the bridge's folder cannot be read from gives error, which says why, and nothing
@@ -18,38 +18,76 @@ status_snapshot, each tick of the extension:
             kind need (amber) when any waits for the person, else fail (red); text "1 needs you", "2 need you". count
             0: kind and mark '' and text "Nothing needs you"
   needs     what needs a person, the dashboard's headline in its order: [{key, project (None for a bridge with no
-            project), kind, mark, need, what, do}]. key names the thing (NEED_KEYS), the same while it is the same thing
-  projects  the dashboard's list in its order, what needs a person first: [{name, path, open, when, row, state, more,
-            clients, bridges, calls, lastCall, reports, reportsKey, previews, agents, job}]
+            project), where (the project, else "A bridge with no project"), kind, mark, need, what, do}]. key names the
+            thing (NEED_KEYS), the same while it is the same thing
+  projects  the dashboard's list in its order, what needs a person first: [{name, path, open, when, row, line, state,
+            more, clients, bridges, calls, lastCall, reports, reportsKey, previews, agents, memory, job}]
               row       what the row says in the end: {kind, mark, text}: the state and its words, but while a report
-                        run or a job runs and no need is on the project, that run: "VS Code runs the job archive:
+                        run or a job runs and no need is on the project, that run: "editor-a runs the job archive:
                         connect 0:12"
+              line      when, the clients and the row's text: "14:02 · agent-b · Bridge idle"
               state, more, when   the dashboard's row (dashboard.row_state): the state, the words after it, when the
                         last call was (hh:mm today, else the date)
               clients   the names the clients of its bridges gave (clientName), in the order of its bridges, each once
               agents    a line each bridge: {state, doing, time, since, note, ended, gone, program, client, tia,
-                        tiaTexts, prompt, key}
+                        tiaTexts, prompt, key, line}; line in words: whose bridge (the program of its job, else the
+                        name its client gave), its state, its TIA, its note
               memory    the memory of each TIA its bridges hold, as the dashboard writes it ("2.4 GB")
               job       while a report run or a job runs: {what, doing, time}, else None
-              reportsKey  changes when its change reports do, a page added, removed or replaced (status_project
-                        gives them)
-  free      the bridges with no project: their agent lines, with more (dashboard.free_more)
-  loose     the TIAs no bridge holds: [{pid, memory}]
+              reportsKey  changes when what status_project gives of its change reports can: a page added, removed,
+                        replaced or written again in place, what its change_report call compared, its commit's subject
+                        given by git, or git to be asked for it again
+  free      the bridges with no project: their agent lines, with more (dashboard.free_more), head (the state and more)
+            and rest (its TIA and its note) as the page's line has them
+  loose     the TIAs no bridge holds: [{pid, memory, line}], line "Process 6000, 2.0 GB memory"
   opened    the names of the projects that a folder of workspace is, or lies in, in the order of workspace
+  words     the views' words that are the dashboard's (WORDS): of a bridge with no project in the needs, of the
+            sections of the bridges with no project and of the TIAs no bridge holds, of a root with no project yet and
+            how one comes (noneHow, with the projects root); and the worker's of a project with no change report
 
 status_project, for the TIA Status tab of one project: parts are the dashboard's own html of each part (summary, now,
 tia, preview, run, reports, history), from the snapshot's last round (one first if none was made); the run part shows
-the run that runs, else how the last report run ended, and never the dashboard's button. links: {href in the parts:
+the run that runs, else how the last report run ended, and never the dashboard's button. titles: the dashboard's
+headings of the parts that have one (dashboard.PART_TITLES: now, tia, reports, history). links: {href in the parts:
 {kind: file|url, target}}, a report's page and a preview's address. reports: the change reports, newest made first, as
 the dashboard lists them: [{title, made, compared, size, path}]. found False (and name, nothing else) for a name no
 project has.
 
-What a round reads: the state files, the records of the runs and jobs and of the HMI previews, each only when its
-stat (time, size, file id) changed since it was last read (Files); a project's logs folder listed again only when it
-changed, a tool log read once, one that does not read again only when it changed. A preview's server is asked once
-while its record is the same and its process runs. No process is started by status_snapshot. status_project takes
-the previews of the last round; it reads no file either, but git is asked for the commit subject of each change
-report once, and for one it did not give again after a minute (the dashboard's Subjects).
+What a round touches. A stat is a file's time, size and file id; a file is read again when they changed, or when it
+was read under RACY_NS after its time (kept). A file that did not read is kept as its error's text until it changes.
+
+  what                                  each round                       read or asked again when
+  the bridge's settings file, when no   a stat                           it changed (Status.projects_root); none
+    projectsRoot is asked for                                              there: once one is
+  the projects root                     listed; a stat of each folder's  -
+                                          logs and changes\reports
+  the sessions folder, each state file  listed; a stat each              a file changed (Files)
+  the records of the runs and jobs, and listed; a stat each              a record changed (Files)
+    of the HMI previews
+  each logs folder                      a stat                           it changed: listed again, a new log read
+                                                                           once, one that did not read again when
+                                                                           it changed (Logs)
+  each changes\reports folder           a stat and an lstat              it changed: listed again (ReportLists)
+  each change report                    a stat                           never: a round reads no page
+  the process table                     one snapshot of Windows' table,  -
+                                          the memory and times of the
+                                          processes the files name
+  each preview's address                asked only while its record's    its record changed: at once; it answered:
+                                          process runs, on a thread of     not again; it gave no answer: PREVIEW_RETRY
+                                          its own: the round waits         later, then each time twice as long, at
+                                          PREVIEW_WAIT at most (Ask)       most PREVIEW_RETRY_MAX
+  git                                   never                            -
+
+So a round with nothing changed opens no file, asks no address and starts no process. status_project takes the model
+and the previews of the last round and opens no file either; it asks git for the commit subject of each change report
+once, and for one git did not give again after a minute (the dashboard's Subjects), the only process the worker starts.
+
+What is kept, and when it is let go: what a file read as, for its round and the next (Files: a file gone is
+forgotten); a logs folder's names, and a tool log's line while it is among the newest CALLS_SHOWN or a change_report
+call (Logs.forget, when the folder is listed again); a reports folder's list while it is there (ReportLists); a
+commit's subject, for good (Subjects, one per report); a preview's answer or wait while its record is the same and its
+process runs; the watcher's row of a bridge while it runs, and its CPU over the last minute; a board per projects root
+asked for.
 
 NEED_KEYS: what makes a need the same thing still, in the snapshots that follow, and a new thing:
   orphan  a TIA without a window left running: its process (pid and start time)
@@ -64,6 +102,7 @@ import html
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 
@@ -92,7 +131,9 @@ def kept(hit, now_stamp):
 
 class Files:
     """What files read as, kept while a file's stamp is the same: a file is read again only when it changed or is new
-    (kept, RACY_NS). What failed is kept too. Kept for the round that read it and the next: a file gone is forgotten."""
+    (kept, RACY_NS). What failed is kept too, as the error's type and text, and raised anew each time: an error raised
+    again would gather the frames of each raise in its traceback. Kept for the round that read it and the next: a file
+    gone is forgotten."""
 
     def __init__(self):
         self.now, self.before = {}, {}
@@ -113,17 +154,19 @@ class Files:
                 try:
                     hit = (at, read_at, load(path), None)
                 except (OSError, ValueError) as e:
-                    hit = (at, read_at, None, e)
+                    hit = (at, read_at, None, (OSError if isinstance(e, OSError) else ValueError, str(e)))
             self.now[path] = hit
             if hit[3]:
-                raise hit[3]
+                kind, text = hit[3]
+                raise kind(text)
             return hit[2]
         return read
 
 
 class Logs(dashboard.Logs):
     """The dashboard's tool logs, a folder listed again only when it changed, and a log that does not read (still being
-    written) read again only when it changed (kept)."""
+    written) read again only when it changed (kept). A folder listed again lets go of the logs a round reads no more:
+    all but its newest CALLS_SHOWN and its change_report calls (forget)."""
 
     def __init__(self):
         super().__init__()
@@ -137,7 +180,15 @@ class Logs(dashboard.Logs):
         if not kept(hit, at):
             read_at = time.time_ns()
             hit = self.listed[folder] = (at, read_at, super().names(folder))
+            self.forget(folder, hit[2])
         return hit[2]
+
+    def forget(self, folder, names):
+        """Let go of what is kept of the logs of folder that a round reads no more, or that are gone."""
+        keep = {os.path.join(folder, n) for i, n in enumerate(names) if i < dashboard.CALLS_SHOWN or '_change_report' in n}
+        for known in (self.read, self.unread):
+            for path in [p for p in known if os.path.dirname(p) == folder and p not in keep]:
+                del known[path]
 
     def calls(self, repo):
         """The dashboard's, kept while the folder's names are the same and each of its calls read."""
@@ -179,15 +230,18 @@ class Logs(dashboard.Logs):
 class Board(dashboard.Dashboard):
     """The dashboard of one projects root, kept between calls: the watcher's rounds tell a quiet TIA, the CPU over the
     last minute and the TIAs left by bridges that ended. The state files and records read through Files, the tool logs
-    through Logs; the change reports listed by name in a round (reports), with their subjects for status_project
-    (full_reports)."""
+    through Logs; the change reports listed in a round with a key each (reports), in full with their subjects for
+    status_project (full_reports). A preview's server asked on a thread of its own (running_previews, Ask)."""
 
-    def __init__(self, procs, root, now=None):
+    def __init__(self, procs, root, now=None, clock=time.monotonic):
         super().__init__(procs, dashboard.NoHerdr(), root, now=now, start_run=_no_run)
         self.files = Files()
         self.logs = Logs()
         self.watcher.read_states = lambda folder: state.read_states(folder, self.files.reader(state.load_json))
+        self.clock = clock      # of the waits of a preview's server that gave no answer
         self.asked = {}         # ((record path, its stamp), url) -> what its server said, while its process runs
+        self.missed = {}        # the same -> (when to ask again, the wait before it) of a server that gave no answer
+        self.asking = {}        # the same -> an Ask not answered by the end of the round that made it
         self.model = None
 
     def read(self):
@@ -200,9 +254,12 @@ class Board(dashboard.Dashboard):
 
     def running_previews(self):
         """The previews that run (dashboard.previews), a server that answered asked again only when its record
-        changed: previews asks a record's server right after it read the record, while its process runs."""
+        changed, one that gave no answer PREVIEW_RETRY later, then each time twice as long, at most PREVIEW_RETRY_MAX:
+        previews asks a record's server right after it read the record, while its process runs. A record that changed
+        is asked at once. A round waits PREVIEW_WAIT at most for the answer of an ask it makes (Ask), and not for one a
+        round before made: an answer that comes later is a later round's."""
         read = self.files.reader(dashboard.preview_record)
-        record, asked = [], {}
+        record, asked, missed, asking = [], {}, {}, {}
 
         def load(path):
             got = read(path)
@@ -211,20 +268,55 @@ class Board(dashboard.Dashboard):
 
         def ask(url):
             key = (record[0], url)
-            got = self.asked.get(key) or dashboard.about(url)
+            got, miss, job = self.asked.get(key), self.missed.get(key), self.asking.get(key)
             if got:
                 asked[key] = got
-            return got
+                return got
+            wait = 0                # for an ask of a round before: its answer is taken when it comes
+            if not job:
+                if miss and self.clock() < miss[0]:
+                    missed[key] = miss
+                    return None
+                job, wait = Ask(url), PREVIEW_WAIT
+            if not job.answered(wait):
+                asking[key] = job
+                if miss:
+                    missed[key] = miss
+                return None
+            if job.got:
+                asked[key] = job.got
+            else:
+                wait = min(PREVIEW_RETRY_MAX, miss[1] * 2) if miss else PREVIEW_RETRY
+                missed[key] = (self.clock() + wait, wait)
+            return job.got
         found = dashboard.previews(dashboard.previews_folder(), self.procs, load, ask)
-        self.asked = asked
+        self.asked, self.missed, self.asking = asked, missed, asking
         return found
 
     def reports(self, name, path):
         """The change reports by name only, as many as the dashboard lists: a project with reports is listed. Each
-        has what its folder read as (ReportLists), which a page added, removed or replaced changes."""
+        has a key that changes when what status_project gives of it can: what its folder read as (ReportLists), its
+        page's stat, what its change_report call compared, and its commit's subject as git gave it, else whether git
+        is to be asked again (Subjects). No page is read and git is not asked."""
         files = self.report_lists.of(path)
+        if not files:
+            return []
         seen = repr((self.report_lists.seen.get(path) or (None,))[0])
-        return [{'file': f, 'folder': seen} for f in sorted(files)]
+        told = self.logs.compared(path)
+        out = []
+        for f in sorted(files):
+            try:
+                st = os.stat(files[f])
+                page = [st.st_mtime_ns, st.st_size, st.st_ino]
+            except OSError:
+                page = None
+            m = dashboard.REPORT_NAME.match(f)
+            subject = None
+            if m:
+                got = self.subjects.known.get((path, m.group(3)))
+                subject = (got[1] or time.monotonic() - got[0] >= dashboard.SUBJECT_RETRY_SECONDS) if got else True
+            out.append({'file': f, 'key': [f, seen, page, told.get(f), subject]})
+        return out
 
     def full_reports(self, name, path):
         """The dashboard's change reports of a project with the file of each: [(report, its path)]. The folder is
@@ -233,6 +325,30 @@ class Board(dashboard.Dashboard):
         files = self.report_lists.of(path)
         return [(r, str(files[file])) for r in dashboard.Dashboard.reports(self, name, path)
                 for file in [urllib.parse.unquote(r['href'].rsplit('/', 1)[-1])] if file in files]
+
+
+# a preview's server that gave no answer is asked again this many seconds later, then twice as long each time, at most;
+# a round waits this long at most for an answer (a server on this machine that runs answers in a few ms)
+PREVIEW_RETRY, PREVIEW_RETRY_MAX = 2.0, 30.0
+PREVIEW_WAIT = 0.05
+
+
+class Ask:
+    """An ask of a preview's server (dashboard.about) on a thread of its own, so that a round waits for it only so
+    long: an address that gives no answer takes up to dashboard.PREVIEW_SECONDS. got: what it said, once answered."""
+
+    def __init__(self, url):
+        self.got = None
+        self.thread = threading.Thread(target=self.run, args=(url,), daemon=True)
+        self.thread.start()
+
+    def run(self, url):
+        self.got = dashboard.about(url)
+
+    def answered(self, wait):
+        self.thread.join(wait)
+        return not self.thread.is_alive()
+NO_REPORT = 'No change report yet.'
 
 
 def _no_run(repo):
@@ -245,6 +361,7 @@ class Status:
 
     def __init__(self, procs=None, now=None):
         self._procs, self.now, self.boards = procs, now, {}
+        self.settings = None        # (its stamp or None, read at, projectsRoot, why it does not read)
 
     def procs(self):
         if self._procs is None:
@@ -252,8 +369,28 @@ class Status:
             self._procs = WinProcesses()
         return self._procs
 
+    def projects_root(self):
+        """state.projects_root of the bridge's settings file, read again only when its stamp changed (kept); without a
+        file, once one is there. SettingsUnreadable with the text it gave."""
+        path = state.BRIDGE_SETTINGS
+        try:
+            at = stamp(path)
+        except OSError:
+            at = None
+        hit = self.settings
+        if not (hit and (kept(hit, at) if at else hit[0] is None)):
+            read_at = time.time_ns()
+            try:
+                hit = (at, read_at, state.projects_root(path), None)
+            except state.SettingsUnreadable as e:
+                hit = (at, read_at, None, str(e))
+            self.settings = hit
+        if hit[3] is not None:
+            raise state.SettingsUnreadable(hit[3])
+        return hit[2]
+
     def board(self, projects_root):
-        root = projects_root or state.projects_root()
+        root = projects_root or self.projects_root()
         if root not in self.boards:
             self.boards[root] = Board(self.procs(), root, self.now)
         return self.boards[root]
@@ -266,11 +403,12 @@ class Status:
         m = b.read()
         now = m['now']
         projects = [project_json(p, now) for p in m['found']]
-        free = [dict(agent_json(a, r), more=dashboard.free_more(a)) for a, r in zip(m['free'], m['free_rows'])]
+        free = [free_json(a, r) for a, r in zip(m['free'], m['free_rows'])]
         keys = {id(a): j['key'] for p, j in zip(m['found'], projects) for a, j in zip(p['agents'], j['agents'])}
         keys.update({id(a): j['key'] for a, j in zip(m['free'], free)})
         raw = dashboard.needs_of(m['found'], m['free'])
-        needs = [{'key': keys[id(a)], 'project': p['name'] if p else None, 'kind': a['state']['kind'],
+        needs = [{'key': keys[id(a)], 'project': p['name'] if p else None,
+                  'where': p['name'] if p else dashboard.FREE_WHERE, 'kind': a['state']['kind'],
                   'mark': a['state']['mark'], 'need': a['state']['need'], 'what': a['state']['what'],
                   'do': a['state']['do']} for p, a in raw]
         opened = []
@@ -283,7 +421,8 @@ class Status:
         return {'projectsRoot': b.root, 'sessionsDir': state.sessions_dir(b.root),
                 'bridges': [r['state'] for r in m['rows'] if not r.get('orphan')],
                 'now': now.astimezone().isoformat(timespec='seconds'), 'summary': summary(raw), 'needs': needs,
-                'projects': projects, 'free': free, 'loose': m['loose'], 'opened': opened}
+                'projects': projects, 'free': free, 'loose': [dict(t, line=dashboard.loose_text(t)) for t in m['loose']],
+                'opened': opened, 'words': dict(WORDS, noneHow=dashboard.no_project_how(b.root))}
 
     def project(self, name, projects_root=None):
         b = self.board(projects_root)
@@ -299,12 +438,12 @@ class Status:
         links.update({href: {'kind': 'url', 'target': href} for href in _hrefs(preview)})
         summary_html, _ = dashboard.summary_html(m['found'], m['free'])
         run = p['run']
-        return {'name': p['name'], 'found': True, 'path': p['path'], 'links': links,
+        return {'name': p['name'], 'found': True, 'path': p['path'], 'links': links, 'titles': dashboard.PART_TITLES,
                 'reports': [{'title': r['title'], 'made': r['made'], 'compared': r['compared'],
                              'size': dashboard.report_size(r), 'path': path} for r, path in listed], 'parts': {
             'summary': summary_html, 'now': dashboard.now_html(p), 'tia': dashboard.tia_html(p), 'preview': preview,
             'run': dashboard.run_html(run, p['name'], now) if run['running'] else dashboard.last_run_html(run, now),
-            'reports': ''.join(dashboard.report_html(r) for r in reports) or '<p class="plain">No change report yet.</p>',
+            'reports': ''.join(dashboard.report_html(r) for r in reports) or f'<p class="plain">{NO_REPORT}</p>',
             'history': dashboard.history_html(p)}}
 
 
@@ -360,11 +499,31 @@ def client_of(f):
 
 
 def agent_json(a, r):
-    """An agent of the dashboard (Dashboard.agent) of watcher row r, as JSON."""
+    """An agent of the dashboard (Dashboard.agent) of watcher row r, as JSON, with its line: whose bridge it is (the
+    program of its job, else the name its client gave), its state's words, its TIA, its note."""
+    client = client_of(r['state'])
+    texts = [t for _, t in dashboard.tia_texts(a)]
+    words = [a['program'] or client, a['state']['what'] or a['state']['short'], *texts, a['note']]
     return {'state': a['state'], 'doing': a['doing'], 'time': a['time'], 'since': a['since'], 'note': a['note'],
-            'ended': a['ended'], 'gone': a['gone'], 'program': a['program'], 'client': client_of(r['state']),
-            'tia': list(a['tia']) if a['tia'] else None, 'tiaTexts': [t for _, t in dashboard.tia_texts(a)],
-            'prompt': a['prompt'], 'key': need_key(r, a['state'])}
+            'ended': a['ended'], 'gone': a['gone'], 'program': a['program'], 'client': client,
+            'tia': list(a['tia']) if a['tia'] else None, 'tiaTexts': texts, 'prompt': a['prompt'],
+            'key': need_key(r, a['state']), 'line': dashboard.SEP.join(w for w in words if w)}
+
+
+def free_json(a, r):
+    """A bridge with no project as JSON (agent_json), with what its line on the page says: head, its state and since
+    when (dashboard.free_more, also more); rest, its TIA and its note."""
+    j = agent_json(a, r)
+    more = dashboard.free_more(a)
+    return dict(j, more=more, head=a['state']['short'] + more,
+                rest=dashboard.SEP.join(w for w in [*j['tiaTexts'], a['note']] if w))
+
+
+# the words of the views: the dashboard's of a bridge with no project in the needs, of the sections of the bridges with no
+# project and of the TIAs no bridge holds, of a projects root with no project yet; the worker's of a project with no
+# change report
+WORDS = {'free': dashboard.FREE_WHERE, 'freeTitle': dashboard.FREE_TITLE, 'looseTitle': dashboard.LOOSE_TITLE,
+         'looseNote': dashboard.LOOSE_NOTE, 'none': dashboard.NO_PROJECT_YET, 'noReports': NO_REPORT}
 
 
 def project_json(p, now):
@@ -385,10 +544,11 @@ def project_json(p, now):
     else:
         row = {'kind': s['kind'], 'mark': s['mark'], 'text': s['short'] + more}
     last = p['calls'][0] if p['calls'] else None
-    return {'name': p['name'], 'path': p['path'], 'open': False, 'when': when, 'row': row,
+    line = dashboard.SEP.join(w for w in [when, ', '.join(clients), row['text']] if w)
+    return {'name': p['name'], 'path': p['path'], 'open': False, 'when': when, 'row': row, 'line': line,
             'state': s, 'more': more, 'clients': clients, 'bridges': len(p['agents']), 'calls': p['total'],
             'lastCall': {'tool': last['tool'], 'at': last['at'].isoformat(), 'ok': last['ok'], 'what': last['what']}
-            if last else None, 'reports': len(p['reports']), 'reportsKey': json.dumps([[r['file'], r['folder']] for r in p['reports']]),
+            if last else None, 'reports': len(p['reports']), 'reportsKey': json.dumps([r['key'] for r in p['reports']]),
             'previews': len(p['previews']), 'agents': agents, 'job': job,
             'memory': [statusline.memory(r['info'].get('memory')) for r in p['rows']
                        if r['state'].get('tia') and r.get('info') and not r.get('orphan')]}

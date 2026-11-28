@@ -2,22 +2,32 @@
 // the worker gives them (TiaVsCode\worker\status.py). A section each:
 //
 //   What needs you              the snapshot's summary as its description ("2 need you", "Nothing needs you"); a
-//                               line per need: its project (or "A bridge with no project"), what and what to do
-//   Projects                    a line per project in the snapshot's order, what needs a person first: the name;
-//                               when its last call was, the names its bridges' clients gave, and its row
+//                               line per need: where it is (its project, or the worker's words for a bridge with no
+//                               project), what and what to do
+//   Projects                    a line per project in the snapshot's order, what needs a person first: the name and
+//                               its line (when its last call was, the names its bridges' clients gave, its row);
+//                               with none, the worker's words for a projects root with no project yet
 //   Bridges with no project     while there is one: a line each, its state and since when, its TIA
 //   TIA with no bridge          while there is one: a line each, its process and memory
 //
-// The badge on the view, and so on the TIA-co-op container, is the summary's count, none while nothing needs a
-// person. A line of a project or of a need of one opens that project's TIA Status tab; of a bridge with no project,
-// nothing more. The view's message says why there is no snapshot, or the worker's error of it. The tree is drawn
-// again only when a line of it changed: VS Code asks it again on each onDidChangeTreeData.
+// The last two sections' names and words are the worker's (the dashboard's); "What needs you" and "Projects" are this
+// view's own. The badge on the view, and so on the TIA-co-op container, is the summary's count, none while nothing
+// needs a person. A line of a project or of a need of one opens that project's TIA Status tab; of a bridge with no
+// project, nothing more. With no snapshot (agents.ts) the view has no line and no badge, and its message says why:
+// none read yet, or the error. The tree is drawn again only when a line of it changed, as VS Code asks it again on
+// each onDidChangeTreeData, and its message is set only when it changed, as VS Code sends each one set to the window.
 import * as vscode from 'vscode';
 import type { Agents } from './agents';
-import type { AgentLine, StateKind, StatusSnapshot } from './workerClient';
+import type { StateKind, StatusSnapshot } from './workerClient';
 
 export const AGENTS_VIEW = 'tiaCoop.agents';
 export const OPEN_STATUS = 'tiaCoop.openTiaStatus';
+
+// The views' own words of a snapshot that is not there (agents.ts): none read yet, or an error
+export const READING = 'Reading what the agents do...';
+export function notRead(error: string): string {
+    return `The agents could not be read: ${error}`;
+}
 
 export interface Line {
     id: string;
@@ -43,46 +53,39 @@ export function icon(kind: StateKind): vscode.ThemeIcon {
     return new vscode.ThemeIcon(id, colour ? new vscode.ThemeColor(colour) : undefined);
 }
 
-// A bridge of a project in a line: whose, its state, its TIA, a note
-export function agentWords(a: AgentLine): string {
-    return [a.program || a.client, a.state.what || a.state.short, ...a.tiaTexts, a.note].filter((x) => x).join(' · ');
-}
-
 // The lines of a snapshot, sections and all
 export function lines(s: StatusSnapshot): Line[] {
     const summary = s.summary!;
+    const words = s.words!;
     const needs: Line[] = s.needs!.map((n) => ({
-        id: `need:${n.key}`, label: n.project ?? 'A bridge with no project', description: n.what,
+        id: `need:${n.key}`, label: n.where, description: n.what,
         tooltip: `${n.what} ${n.do}`, kind: n.kind, project: n.project ?? undefined,
     }));
     const projects: Line[] = s.projects!.map((p) => ({
-        id: `project:${p.name}`, label: p.name, kind: p.row.kind, project: p.name,
-        description: [p.when, p.clients.join(', '), `${p.row.text}`].filter((x) => x).join(' · '),
-        tooltip: [p.path, ...p.agents.map(agentWords)].join('\n'),
+        id: `project:${p.name}`, label: p.name, kind: p.row.kind, project: p.name, description: p.line,
+        tooltip: [p.path, ...p.agents.map((a) => a.line)].join('\n'),
     }));
     const out: Line[] = [
         { id: 'needs', label: 'What needs you', description: summary.text, children: needs },
         {
             id: 'projects', label: 'Projects', children: projects.length ? projects : [{
-                id: 'projects:none', label: 'No project worked on yet',
-                tooltip: 'A project shows here once an agent has made a tool call on it through TiaBridge. '
-                    + `Projects root: ${s.projectsRoot}`,
+                id: 'projects:none', label: words.none,
+                tooltip: words.noneHow,
             }],
         },
     ];
     if (s.free!.length) {
         out.push({
-            id: 'free', label: 'Bridges with no project', children: s.free!.map((a, i) => ({
-                id: `free:${i}`, label: `${a.state.short}${a.more}`, kind: a.state.kind,
-                description: [...a.tiaTexts, a.note].filter((x) => x).join(' · '),
+            id: 'free', label: words.freeTitle, children: s.free!.map((a, i) => ({
+                id: `free:${i}`, label: a.head, kind: a.state.kind, description: a.rest,
                 tooltip: [a.state.what, a.state.do].filter((x) => x).join(' ') || undefined,
             })),
         });
     }
     if (s.loose!.length) {
         out.push({
-            id: 'loose', label: 'TIA with no bridge', description: 'Yours, or left by an agent that ended.',
-            children: s.loose!.map((t) => ({ id: `loose:${t.pid}`, label: `Process ${t.pid}`, description: `${t.memory} memory` })),
+            id: 'loose', label: words.looseTitle, description: words.looseNote,
+            children: s.loose!.map((t) => ({ id: `loose:${t.pid}`, label: t.line })),
         });
     }
     return out;
@@ -94,20 +97,24 @@ export class AgentsTree implements vscode.TreeDataProvider<Line>, vscode.Disposa
     private readonly view: vscode.TreeView<Line>;
     private roots: Line[] = [];
     private drawn = '';
+    private message?: string = READING;
     private readonly subscription: vscode.Disposable;
 
     constructor(private readonly agents: Agents) {
         this.view = vscode.window.createTreeView(AGENTS_VIEW, { treeDataProvider: this });
         this.subscription = agents.onDidChange(() => this.update());
-        this.view.message = 'Reading what the agents do...';
+        this.view.message = this.message;
     }
 
     private update(): void {
         const s = this.agents.latest;
-        const error = this.agents.error ?? s?.error;
-        this.view.message = error ? `The agents could not be read: ${error}` : undefined;
-        const roots = s && !s.error ? lines(s) : [];
-        const count = s && !s.error ? s.summary!.count : 0;
+        const message = s ? undefined : this.agents.error ? notRead(this.agents.error) : READING;
+        if (message !== this.message) {
+            this.message = message;
+            this.view.message = message;
+        }
+        const roots = s ? lines(s) : [];
+        const count = s ? s.summary!.count : 0;
         this.view.badge = count ? { value: count, tooltip: s!.summary!.text } : undefined;
         const now = JSON.stringify(roots);
         if (now !== this.drawn) {
