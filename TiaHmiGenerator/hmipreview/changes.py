@@ -380,7 +380,7 @@ _ASKED = {**{kind: ('number', 'uses', 'stripped') for kind in DRAWN},
 # A document is read once per content in a process that compares the same documents again and again (the VS Code
 # worker): most of a comparison's time went to parsing every screen of both sides, changed or not. The store
 # (_docs) keeps the newest up to its limit:
-#   KEPT_BYTES   documents, each counted as twice its bytes: for its bytes and its text
+#   KEPT_BYTES   bytes of documents, a document counted as twice its bytes: its bytes and its text
 KEPT_BYTES = 48 << 20
 _docs = Kept(KEPT_BYTES, lambda raw, doc: 2 * len(raw))     # bytes -> _Doc
 

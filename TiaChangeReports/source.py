@@ -340,8 +340,8 @@ def _names(out):
 LOADED = ('.s7dcl', '.s7res', '.libinfo', '.xml')       # the files load() reads of a block
 
 # What never changes is read once in a process that reads the same commits again and again (the VS Code worker), when
-# its caller gives the repo's state (repo_state, read once for a pair of revisions). Each read, what it depends on
-# beside the ids, and how that is held:
+# its caller gives the repo's state (as git rev-parse prints it with REPO_STATE, below; read once for a pair of
+# revisions). Each read, what it depends on beside the ids, and how that is held:
 #   git ls-tree -r <commit>, in a folder (commit_tree)   the repo, its replacements: the state; the folder: the key
 #   git cat-file --batch <blob> (_blob_contents)         the repo, its replacements: the state
 #   git grep -a ... <commit> -- <file> (paths)           the repo, its replacements: the state; the file's path and
