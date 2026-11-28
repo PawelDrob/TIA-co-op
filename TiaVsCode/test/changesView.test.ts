@@ -863,6 +863,8 @@ test('a worktree of git: its git folder and the common one, outside the tree, ar
     git(top, 'switch', '-q', '-c', 'm2');
     assert.equal(await gives(v, GIVES.newBranch(common, common, 'refs/heads/m2')), HISTORY,
         'a new branch in the main tree');
+    git(top, 'switch', '-q', '-');
+    assert.equal(await gives(v, GIVES.switch(common)), '', 'a switch in the main tree to a branch there');
 });
 
 test('the open folders changed: the repos looked for again, and the old ones no longer watched', async (t) => {

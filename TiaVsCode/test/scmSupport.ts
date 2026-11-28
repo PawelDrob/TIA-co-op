@@ -199,6 +199,9 @@ export const GIVES = {
     newBranch: (dir: string, common: string, branch: string): Given => [[at(common, `${branch}.lock`), 'created'],
         [at(dir, 'HEAD'), 'changed'], [at(dir, 'logs/HEAD'), 'changed'], [at(common, `logs/${branch}`), 'created'],
         [at(common, branch), 'created'], [at(common, `${branch}.lock`), 'deleted']],
+    // git switch to a branch at HEAD's commit: HEAD, the index, HEAD's log; no ref written
+    switch: (dir: string): Given => [[at(dir, 'index.lock'), 'created'], [at(dir, 'HEAD'), 'changed'],
+        [at(dir, 'index'), 'changed'], [at(dir, 'index.lock'), 'deleted'], [at(dir, 'logs/HEAD'), 'changed']],
     // git pull of a commit, fast-forward: FETCH_HEAD, ORIG_HEAD, the index, the logs, the branch, each file it changed
     pull: (top: string, dir: string, branch: string, changed: string[]): Given => [[at(dir, 'FETCH_HEAD'), 'created'],
         [at(dir, 'FETCH_HEAD'), 'changed'], [at(dir, 'ORIG_HEAD'), 'created'], [at(dir, 'index'), 'changed'],
