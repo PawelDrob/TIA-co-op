@@ -4,7 +4,7 @@ title: Decisions
 description: The decisions that shape the tools as they stand, one short entry each, with the reason.
 tags: [dev, decisions]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
 ---
 
 # Decisions
@@ -61,5 +61,7 @@ What holds today, and why. A decision with a long argument also has an [ADR](../
 - **The status views read, but for one button.** They write no state file and never touch TIA themselves. The TIA dashboard's button starts a report run, its own process, which attaches to TIA, exports, commits and makes the change report; one attach at a time, so it and a version-control job on its core refuse beside a bridge, and a bridge refuses beside them ([ADR 0004](../adr/0004-the-tia-dashboard-starts-a-report-run.md), [ADR 0005](../adr/0005-vs-code-extension-for-tia-vc-and-status.md)). They answer `127.0.0.1` only, as they have no login, and the button's request also carries the page's token and Origin.
 - **The dashboards use the standard library.** Their icon goes through `ctypes`, for no dependency and no licence to list, and everything a page loads comes from the repo.
 - **One Python environment,** pinned by `pyproject.toml` and `uv.lock`, called by absolute path, never `python` from `PATH`.
+- **The VS Code extension draws through one Python worker of the clone.** TypeScript holds the views; the worker draws with the change report's own code, so the extension parses no TIA format, and keeps its drawings in a SQLite cache ([ADR 0005](../adr/0005-vs-code-extension-for-tia-vc-and-status.md), [internals](tools/tia-vscode.md)).
+- **The extension comes as a `.vsix` of the clone, installed by first setup where VS Code is.** Setup installs it with `code --install-extension` and names the clone in `tiaCoop.clonePath`, as the installed extension lies in no clone; without VS Code it skips that, and nothing of it is missing. Node.js builds the `.vsix` and runs its tests; no user needs it, and the commit hook skips the npm tests without it.
 - **Tests need no TIA** (`CODING_STANDARDS.md`, Tests run headless), so every commit can be checked on any machine. How they run: [Testing](testing.md).
 - **Docs are an OKF bundle with its checker in the repo,** so a contributor needs nothing else to check them ([conventions](conventions.md)).

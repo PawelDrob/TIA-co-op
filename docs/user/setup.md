@@ -1,10 +1,10 @@
 ---
 type: How-To
 title: Setup
-description: How to set up this repository on a Windows PC for the AI client you use, with the setup window a person double-clicks or one command for agents, and what the window shows after the first run.
+description: How to set up this repository on a Windows PC for the AI client you use, with the setup window a person double-clicks or one command for agents; what it does for the VS Code extension; and what the window shows after the first run.
 tags: [setup, tia-portal]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T23:09:02-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
 sources:
   - id: setup
     resource: ../../tools/setup/
@@ -83,6 +83,26 @@ is created, and never over a file. An existing repo stays as it is, so copy file
 The settings of the bridge are in [TiaBridge](../../TiaBridge/README.md#settings). To work on this repository itself, see
 [CONTRIBUTING.md](../../CONTRIBUTING.md): it adds `--dev`.
 
+## The VS Code extension
+
+With VS Code installed, setup also sets up the [VS Code extension](../../TiaVsCode/README.md) of this clone, whichever AI
+client you use. It needs the extension's `.vsix` in the clone's `TiaVsCode` folder: build it there with `npm ci` and then
+`npm run package`, which need Node.js. Setup then:
+
+- installs the `.vsix` with `code --install-extension`, for your Windows user, unless VS Code has that version or a
+  newer one already;
+- sets `tiaCoop.clonePath` in your VS Code settings (`%APPDATA%\Code\User\settings.json`) to this clone, unless it names
+  another clone. The rest of the file stays as it is, its comments too. Without the setting, the extension finds no
+  clone when a project repo is open.
+
+Without VS Code, or with no `.vsix` and no extension installed, setup says it skipped this. Nothing of it counts as
+missing. A VS Code window that was open before the install takes the extension once reloaded: **Developer: Reload
+Window**.
+
+Install a `.vsix` yourself with `code --install-extension <file>`, or in VS Code with **Install from VSIX...** in the
+Extensions view's **...** menu. Do not double-click it: on a PC with Visual Studio, Windows hands it to Visual Studio's
+installer, which refuses it.
+
 ## The setup window
 
 `Setup.wsf` at the top of the clone. Windows runs it with Windows Script Host, so no console window opens. Where your
@@ -101,6 +121,7 @@ in which file, and changes nothing until you press its button. **Show what chang
 | Installed | uv, git, TIA Portal V20 with TIA Openness, the Windows group **Siemens TIA Openness** |
 | Bridge | The folder of your project repos (type it or pick it with Browse), and the bridge's other settings |
 | AI clients | VS Code, Cursor, Claude Code and Codex: **Add** on each one found (for Claude Code **Register**, and **Add rules** for its allow rules), and the server to paste into another client |
+| VS Code | The extension: **Install** (or **Update**) from the `.vsix`, then **Set** for the clone it runs on |
 | Block viewer | Two rows, each for your Windows user only. Block viewer (.s7dcl): Register, and a double-click on an `.s7dcl` file opens it in the viewer of this clone; Unregister takes it back. Block viewer in "Open with" (.xml): Register, and a right-click on an `.xml` file, Open with, offers Block viewer; what a double-click on one opens stays |
 | Dashboards | The [development dashboard](development-dashboard.md) and the [TIA dashboard](../../TiaAgentStatus/README.md): Start (no console window) or, while one runs, Open. Nothing starts with Windows; its icon's menu in the notification area stops it |
 | By hand | What only you can do |

@@ -8,7 +8,7 @@ You need Windows, [uv](https://docs.astral.sh/uv/) and [git](https://git-scm.com
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup/setup.ps1 --dev
 ```
 
-It makes the Python environment, turns on the commit checks and names what is missing. `--dev` also checks `.claude/settings.json` and adds the TIA row to Claude Code's status line in `~\.claude\settings.json`, unless you have a status line of your own. It does both with or without Claude Code on the PATH. With Claude Code, it also installs the plugin `mattpocock-skills@claude-plugins-official`. Add `--client` and your AI client for the bridge ([the setup guide](docs/user/setup.md), which has the rest). If you only work on code that needs no TIA, the two steps that matter are `uv sync` and `git config core.hooksPath .githooks`. A worktree needs its own `uv sync`.
+It makes the Python environment, turns on the commit checks and names what is missing. `--dev` also checks `.claude/settings.json` and adds the TIA row to Claude Code's status line in `~\.claude\settings.json`, unless you have a status line of your own. It does both with or without Claude Code on the PATH. With Claude Code, it also installs the plugin `mattpocock-skills@claude-plugins-official`. Add `--client` and your AI client for the bridge ([the setup guide](docs/user/setup.md), which has the rest). If you only work on code that needs no TIA, the two steps that matter are `uv sync` and `git config core.hooksPath .githooks`. A worktree needs its own `uv sync`. For the VS Code extension you also need [Node.js](https://nodejs.org/) with its npm, and `npm ci` in `TiaVsCode`, once per clone and per worktree: [The VS Code extension](#the-vs-code-extension).
 
 **`claude plugin list` shows the plugin many times.** Claude Code has been seen to add an entry of project scope for clones and worktrees where sessions ran, and to keep it after the folder is gone. Leave these entries: no harm has been seen from them, and removing one also changes the tracked `.claude/settings.json`.
 
@@ -54,6 +54,31 @@ powershell -NoProfile -File TiaBridge\Tests\parse.ps1
 **Scripts stay ASCII.** Windows PowerShell 5.1 reads a file with no BOM as ANSI, so `parse.ps1` refuses anything else.
 
 **The archive compare window's check runs by hand,** so the hook leaves it out: it opens windows on the desktop, some of them visible, takes the keyboard focus and overwrites the clipboard. [Its README](TiaArchiveCompare/window/README.md) has the command. On a PC in use, run it only on a hidden desktop: make one with the Windows call `CreateDesktop` and start the check with that desktop's name in `lpDesktop` of `STARTUPINFO`. A hidden desktop shares the clipboard, so keep nothing you need on it. The setup window's check runs by hand too, as it opens the window; it makes a desktop of its own, so it may run on a PC in use: `<py> tools\setup\tests\check_window.py --out <folder>` ([its README](tools/setup/window/README.md)).
+
+## The VS Code extension
+
+`TiaVsCode` builds with Node.js and npm; version 22 builds it. The packages come from its `package-lock.json`, once per clone and per worktree, in that folder:
+
+```
+npm ci
+```
+
+| What | Command, in `TiaVsCode` |
+|---|---|
+| The types | `npm run typecheck` |
+| The bundle, `out\extension.js` | `npm run build` |
+| The tests, headless; `-- <word>` runs the files whose name holds it | `npm test` |
+| The `.vsix`, `tia-vscode-<version>.vsix` in that folder | `npm run package` |
+
+The integration tests run the worker on the `.venv` of the clone the folder is in. The worker's own suite is Python, from a Windows terminal in the clone:
+
+```
+<clone>\.venv\Scripts\python.exe -X utf8 tools/hooks/run_tests.py -s TiaVsCode/worker/tests -t .
+```
+
+The commit hook runs both. On a PC without npm it skips the extension's tests and says so; with npm but no `TiaVsCode\node_modules` it refuses the commit until `npm ci`.
+
+To try a build in VS Code, run first setup in the main working tree, which installs the `.vsix` and sets `tiaCoop.clonePath` to that clone, or install it with `code --install-extension TiaVsCode\tia-vscode-<version>.vsix`. With `tiaCoop.clonePath` naming a worktree, the installed extension runs that worktree's worker. Do not double-click a `.vsix`: on a PC with Visual Studio, Windows hands it to Visual Studio's installer, which refuses it. How the extension is built: [TiaVsCode internals](docs/dev/tools/tia-vscode.md).
 
 ## The download of TIA Archive Compare
 

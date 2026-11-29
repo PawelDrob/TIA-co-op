@@ -4,7 +4,7 @@ title: Testing
 description: What each test suite covers and what it fakes, what the commit hook runs across tools, and what only a real TIA can show.
 tags: [dev, testing]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-24T22:18:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
 ---
 
 # Testing
@@ -26,7 +26,9 @@ No suite the hook runs needs TIA, a window or a person, so anyone can run them a
 | `TiaArchiveCompare\window\tests\` | The window's model, with no window and no process | |
 | `TiaArchiveCompare\package\tests\` | Which tracked files the download holds, and its version against the tag and the bridge's | A made-up repo for the versions |
 | `TiaAgentStatus\tests\` | Rows, orphans, labels, notifications, the page. One test starts a real bridge with no tools | A fake process table, a fake [herdr](https://herdr.dev) |
-| `tools\*\tests\` | Dashboard, session tool, first setup, the commit hook, the check for pointers to files that are gone, OKF checker | Temp git repos, a fake `claude` |
+| `TiaVsCode\worker\tests\` | The VS Code extension's worker: its JSON-RPC over lines, the order of answers and the snapshot beside a draw; `view_object` by kind; manifests and drawn objects between commits, the index and the working tree, the same as the report's, and the diff cache; pages of history; the status snapshot. A test that leaves an argument out reaches no file of the PC | Made-up project repos in temp folders; a made-up process table and clock (`grid.py`) |
+| `TiaVsCode\test\` (`npm test`, Node.js) | The extension's views, commands, worker client, jobs, theme and webview pages, headless. The integration tests run the real worker and the change report on the clone's `.venv` | A stand-in for VS Code's API (`test\vscodeStub.ts`); stand-in processes for the worker and the jobs |
+| `tools\*\tests\` | Dashboard, session tool, first setup, the commit hook, the check for pointers to files that are gone, OKF checker | Temp git repos, a fake `claude`; for first setup a fake `code`, VS Code's command line, and settings in a temp app data; for the hook a stand-in `npm` and a PATH without the PC's |
 
 ## What the hook adds
 
@@ -37,6 +39,7 @@ No suite the hook runs needs TIA, a window or a person, so anyone can run them a
 - The bridge's validator guard tests, on a change to the generator.
 - The generator's suite, on a change to `docs\agent\wincc-comfort-openness.md`: a test holds its list of the generator's calls (5.1) to the code and runs its worked screen (5.2).
 - The Archive Compare package tests, on a change to `TiaBridge\Mcp.ps1`: the download's version must equal the bridge's.
+- The VS Code extension's worker suite, on a change to `TiaChangeReports\`, `TiaHmiGenerator\hmipreview\` or `TiaAgentStatus\`: the worker draws and reads with them. The extension's npm suite runs on a change to `TiaVsCode\` alone, and is skipped, with a line that says so, on a PC without npm.
 
 A suite's tests run in worker processes at once: a Python suite's through `tools\hooks\run_tests.py`, each test on its own or a class with `setUpClass` whole, and the bridge's test files through `TiaBridge\Tests\run.ps1`. So a test shares the PC with the others of its suite. It keeps what it writes in a temp folder of its own, reads a file another process writes only once that file is whole, and waits for another process with a bound, so that a test that fails ends.
 
@@ -44,7 +47,7 @@ A suite's tests run in worker processes at once: a Python suite's through `tools
 
 **The Archive Compare window check** opens real windows, so it stays out of the hook. [Its README](../../TiaArchiveCompare/window/README.md) says how to run it.
 
-**The setup window check** (`tools\setup\tests\check_window.py`) opens the window, so it stays out of the hook. It runs on a desktop of its own and may run on a PC in use: a fresh clone in a temp folder with a temp home, the first and second double-click on `Setup.wsf`, every button pressed, pictures of every page, and a watch for console windows. [The window's README](../../tools/setup/window/README.md) has the command.
+**The setup window check** (`tools\setup\tests\check_window.py`) opens the window, so it stays out of the hook. It runs on a desktop of its own and may run on a PC in use: a fresh clone in a temp folder with a temp home, a fake `claude` and a fake `code`, the first and second double-click on `Setup.wsf`, every button pressed, pictures of every page, and a watch for console windows. [The window's README](../../tools/setup/window/README.md) has the command.
 
 **The check of the dashboards' icons** (`tools\dashboard\tests\tray_check.py`) shows real icons and moves the mouse, so it runs on a PC nobody is using. With `--hidden` it runs only its part on a desktop of its own, which shows nothing and may run on a PC in use: each dashboard where no taskbar is, and its end on Ctrl+C under `python.exe`. Its head says what each run covers.
 

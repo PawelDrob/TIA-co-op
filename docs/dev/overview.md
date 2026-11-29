@@ -1,10 +1,10 @@
 ---
 type: Overview
 title: Developer overview
-description: What this repository is for, how its five tools and their helpers fit together, and where to read on when you change them.
+description: What this repository is for, how its six tools and their helpers fit together, and where to read on when you change them.
 tags: [dev, overview]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:45:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
 ---
 
 # Developer overview
@@ -49,6 +49,9 @@ TiaBridge ---------- Openness ----------> TIA Portal V20
 | TiaHmiGenerator | Python; plain JavaScript in the browser | Nothing of the others | [TiaHmiGenerator](tools/tia-hmi-generator.md) |
 | TiaArchiveCompare | Python with tkinter | TiaBridge as a child, TiaChangeReports | [TiaArchiveCompare](tools/tia-archive-compare.md) |
 | TiaAgentStatus | Python | Reads the bridge's files; `tools\dashboard\` for its page; TiaBridge as a child for a report run and a version-control job | [TiaAgentStatus](tools/tia-agent-status.md) |
+| TiaVsCode | TypeScript; a Python worker | Its worker: TiaChangeReports, hmipreview and TiaAgentStatus; TiaAgentStatus `vc-job` for its jobs | [TiaVsCode](tools/tia-vscode.md) |
+
+TiaVsCode, the VS Code extension, sits beside the others as a view on them: its Python worker draws with the change report's code and reads the state files through TiaAgentStatus, and its jobs on an open TIA run as TiaAgentStatus's version-control jobs, which start the bridge.
 
 One clone holds them all ([why](decisions.md#scope)). Every Python tool runs on the one `.venv` of the clone.
 

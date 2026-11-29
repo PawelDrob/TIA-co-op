@@ -1,10 +1,10 @@
 ---
 type: Guide
 title: First setup internals
-description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; what the window keeps; how it tells a dashboard on a port from another program.
+description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; how it installs the VS Code extension and names the clone in VS Code's settings; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T00:09:33-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -19,7 +19,7 @@ window a person double-clicks ([Setup](../../user/setup.md)). Both run the steps
 ## Steps and findings
 
 A step is a function that looks and returns a list of `Finding`s: `ok`, `done`, `warning`, `missing`, `note` (a line
-under the one before), `question`, or `change`. A `change` is one not made yet: its text says what it would change and
+under the one before), `question`, `skipped` (an optional part left out, and why), or `change`. A `change` is one not made yet: its text says what it would change and
 in which file, and its `make()` makes it, reading the files again first, and returns the findings of the outcome. A
 step changes nothing until `make()` is called.
 
@@ -35,8 +35,8 @@ step changes nothing until `make()` is called.
 ## The steps and the AI clients
 
 `steps()` gives the steps in setup's order: git, the projects folder, TIA, the Openness group, then one step per AI client
-(`CLIENTS`: VS Code, Cursor, Claude Code, Codex), then with `--dev` the steps of working on this repo (the commit hook, the
-plugin, `.claude\settings.json`, the status line). The window shows no `--dev` step, and they carry no words for it.
+(`CLIENTS`: VS Code, Cursor, Claude Code, Codex), the two of the VS Code extension ([below](#the-vs-code-extension)), then
+with `--dev` the steps of working on this repo (the commit hook, the plugin, `.claude\settings.json`, the status line). The window shows no `--dev` step, and they carry no words for it.
 
 A client step gets `chosen`. The command passes the clients `--client` names; the window passes each client found
 (`found` of its entry in `CLIENTS`), whose change then waits for its button. A client not chosen but found gets an
@@ -152,6 +152,33 @@ the window keeps only which clones finished the first run, in `%LOCALAPPDATA%\TI
 viewer's registration goes through `TiaChangeReports\viewer\register.py`: `state()`, `register()`, `unregister()`, which
 the commands `--register` and `--unregister` run, and on a row of its own `xml_state()`, `register_xml()`,
 `unregister_xml()`, which `--register-xml` and `--unregister-xml` run.
+
+## The VS Code extension
+
+Two steps, by default, with no option: VS Code is no AI client here, and nothing of the bridge needs it. Both run only
+with VS Code's command line, `code`, on the PATH; without it the first says `skipped` and the second nothing. Nothing of
+them is ever `missing`: a failure is a `warning`, and the exit code stays as the other steps make it.
+
+- **`extension_step`** reads `code --list-extensions --show-versions` for `tia-co-op.tia-vscode`, and takes the `.vsix`
+  with the highest version of `TiaVsCode\` (`tia-vscode-<version>.vsix`, as `npm run package` names it). The `.vsix`'s
+  version or a newer one installed is `ok`; none, or an older one, is a change, `code --install-extension <vsix>`, the
+  window's Install (Update). With no `.vsix` and none installed it is `skipped`, with the commands that build one. An
+  install done asks a person to reload a VS Code window that was open.
+- **`clone_path_step`**, where the extension is installed: `tiaCoop.clonePath` in VS Code's user settings
+  (`%APPDATA%\Code\User\settings.json`, of the default profile). An extension installed from a `.vsix` lies in VS Code's
+  extensions folder, in no clone, and finds its clone by this setting ([TiaVsCode internals](tia-vscode.md#the-worker)).
+  This clone there is `ok`; another clone stays, with how to make it this one; none, an empty one or a value that is no
+  text is a change, the window's Set.
+
+VS Code writes its settings as JSON with comments and trailing commas, so setup edits the text and keeps the rest of
+it, the byte order mark and the line ends too (`with_clone_path`): the member goes in just after the object's `{`,
+indented as the file's first indented line, or its value is written over where the file has it once only. The text is
+read back before it is written; where it does not come back as the same settings with that one value, the file stays
+and the line to add goes to a person.
+
+The window shows the two on a page of their own, VS Code. The tests run a stand-in `code` (`tests\fake_code.py`), which
+keeps what it installs in the test's temp folder, and the settings of a temp app data, so no test reaches the VS Code of
+the PC it runs on.
 
 ## Dashboards on their ports
 

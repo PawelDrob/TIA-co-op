@@ -1,0 +1,96 @@
+---
+type: Guide
+title: TiaVsCode internals
+description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the custom editor and its selectors, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
+tags: [dev, vscode, change-report, dashboard]
+status: draft
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
+---
+
+# TiaVsCode internals
+
+The extension shows TIA exports, what changed in them and what agents do in TIA, in VS Code. What it does for a user, and how to install it: [its README](../../../TiaVsCode/README.md). Why it is one UI over the engines, and a Python worker: [ADR 0005](../../adr/0005-vs-code-extension-for-tia-vc-and-status.md).
+
+It parses no TIA format itself. TypeScript holds the views, and one Python process of the clone, the worker, draws every object with the change report's own code and reads the bridge's state files with TiaAgentStatus's. Each file's head says what it does in detail; this page says how they meet.
+
+| Folder | What |
+|---|---|
+| `src\extension.ts` | The start: the output, the worker client, the theme and the shells, then the views and editors |
+| `src\workerClient.ts`, `src\python.ts` | The worker's process and its requests; which clone, its `.venv`, the environment a process starts with |
+| `src\objectViewer.ts` | The TIA Viewer, a custom editor |
+| `src\scm.ts`, `changesView.ts`, `historyView.ts`, `diffView.ts`, `tiaTree.ts`, `git.ts`, `repos.ts` | TIA Changes, TIA History and the TIA Diff tab in the Source Control sidebar |
+| `src\agents.ts`, `agentsTree.ts`, `reportsTree.ts`, `statusItem.ts`, `tiaStatus.ts`, `needsYou.ts` | The views of what agents do: TIA Agents, Change Reports, the status bar item, the TIA Status tab, the notifications |
+| `src\jobs.ts`, `jobCommands.ts` | The version-control jobs and their commands |
+| `src\theme.ts`, `themeService.ts`, `webview.ts`, `shells.ts` | The colours a drawing takes, and the page every webview shows a fragment in |
+| `worker\` | The worker: `server.py` (the protocol), `objects.py`, `changes.py`, `cache.py`, `history.py`, `status.py` |
+| `scripts\` | `build.mjs`, `test.mjs`, `package.mjs`: what `npm run` runs |
+| `test\` | The extension's tests, headless; the worker's are in `worker\tests\` |
+
+## The worker
+
+One process per VS Code window: `<clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker`, started in the clone's folder at the first request, with none of the names git reads a repo from in its environment. It imports `TiaChangeReports`, `TiaHmiGenerator\hmipreview` and `TiaAgentStatus` from the clone, so a click draws without starting a process.
+
+**Which clone.** `tiaCoop.clonePath` when set, else the clone the extension lies in, else the one a folder of the workspace lies in (`python.ts`, `findClone`). A clone is a folder that holds `TiaVsCode\worker\__main__.py` and `TiaChangeReports\vscode_theme.py`. An extension installed from a `.vsix` lies in VS Code's extensions folder, in no clone, so first setup writes the setting ([First setup internals](setup.md#the-vs-code-extension)). The clone is asked for again when the setting or the workspace's folders change, and another clone starts the client afresh.
+
+**The contract** is JSON-RPC 2.0, one line of JSON each way: requests on stdin, answers on stdout, anything else on stderr, which the extension logs to the TIA Bridge output. The head of `worker\server.py` holds the error codes, `worker\__init__.py` the methods, and each method's module its parameters and answer:
+
+| Method | Answers | Asked by |
+|---|---|---|
+| `view_object(path, lang)` | One export file drawn: a block, a PLC tag table, an HMI object; else `raw_fallback` and why | The TIA Viewer |
+| `diff_manifest(repo, rev1, rev2, lang)` | The objects that changed between two of a commit, the index (`STAGED`) and the working tree (`WORKTREE`), paired as the report pairs them, with the other files | TIA Changes, TIA History |
+| `diff_object(manifest, object)` | One object of a manifest drawn as the report draws it, through the cache | The TIA Diff tab |
+| `commits(repo, skip, limit, rev)` | A page of the git log, each commit with its change reports and tool logs | TIA History |
+| `status_snapshot(projectsRoot, workspace)` | What the TIA dashboard shows, across every project under the projects root | The views of the agents, polled |
+| `status_project(name, projectsRoot)` | The dashboard's parts of one project | A TIA Status tab, Change Reports |
+
+The worker answers `status_snapshot` on a thread of its own, so the views of the agents do not wait for a draw, and every other request on one thread, one at a time in the order they came. An answer may so come before that of an older request, and the client matches each by its id. A request has a time limit by its method (`TIMEOUTS` in `workerClient.ts`), which runs only while it is the oldest one waiting. A request out of time ends the worker and starts a new one, which gets the requests still waiting: every method only reads, so asking again is safe. A worker that ends unasked is started again after a back-off that grows with each end in a row; once the back-offs (`BACKOFF`) are spent, the client gives up until **TIA: Restart the worker** or another clone.
+
+A manifest lives in the worker that made it: a new worker answers `diff_object` of an old one with `-32001`, and a working tree changed since the manifest with `-32002`. The view then asks for the manifest again.
+
+## The diff cache
+
+`diff_object` keeps each fragment it drew in SQLite, `%LOCALAPPDATA%\tia-co-op\diff-cache.sqlite`, which every window's worker shares, at most 2000 fragments, the least recently used going first. The key holds everything the fragment is drawn from: the commit of each side, the blob ids of the object's files and a hash of those of every file its kind is drawn with, the language, and `RENDERER`, a hash of the drawing code and of the Python and packages that run it. An edit of the report, the HMI preview or the worker so makes every key new. A fragment of the working tree is drawn only when the tree still is as its manifest read it, before and after the draw. A file SQLite cannot read is set aside, and the worker draws without a cache when it cannot have one. The head of `worker\cache.py` has the rest, `worker\changes.py` the key.
+
+## Colours
+
+Every fragment is drawn in TIA's own colours, so neither a fragment nor the cache depends on a theme. A webview lays the block of the theme chosen (`tiaCoop.theme`) over it, in the page's head, where it wins by its selector: `python -m TiaChangeReports.vscode_theme` makes the block from a VS Code theme file ([the report's side](tia-change-reports.md#for-the-vs-code-extension)). When the theme changes, each open page gets the new block as a message and keeps where it stands (`webview.ts`, `shells.ts`).
+
+Every webview has a Content Security Policy that fetches nothing and runs only scripts with the page's nonce.
+
+## The TIA Viewer
+
+A read-only custom editor (`CustomReadonlyEditorProvider`) under two view types of one provider, as VS Code takes one priority for all the selectors of a view type:
+
+| View type | Selectors | Priority |
+|---|---|---|
+| `tiaCoop.objectViewer` | `*.s7dcl`, `**/plc/**/*.xml`, `**/hmi/**/*.xml`, `**/library/**/*.xml` | default: a click opens it |
+| `tiaCoop.anyXmlViewer` | `*.xml` | option: Open With only, so an `.xml` of no TIA project opens as text |
+
+A view draws its file by `view_object`, again when the file or the `.s7res` beside an `.s7dcl` is written, and writes the page only when the drawing differs from the last one. A file at a git revision or one not on disk is not asked for: its notice says so.
+
+## The Source Control views
+
+VS Code has no API to make Git's own rows open another diff, so the extension adds two views beside Git's in the Source Control sidebar, and leaves Git's rows as they are. Each repo of the workspace is read on its own:
+
+- **TIA Changes**: Staged Changes is `diff_manifest` of HEAD to `STAGED`, Changes of `STAGED` to `WORKTREE`. A row is a TIA object, with its `.s7res` and `.libinfo`; Stage, Unstage and Discard act on all its files at once, through git (`git.ts`).
+- **TIA History**: `commits`, a page at a time; a commit opened lists the objects of `diff_manifest` of its first parent to it, kept, as a commit does not change.
+
+A row clicked opens the TIA Diff tab, `diff_object` of its manifest. A view reads again only on an event that can change what it shows: the table in the head of `scm.ts` says which, and `changesView.ts` how a read that an event overtakes is dropped.
+
+## The views of the agents
+
+`agents.ts` asks for `status_snapshot` again and again, more often while the window has the focus, one ask at a time. TIA Agents, the status bar item, Change Reports, the TIA Status tabs and the notifications draw from the last snapshot, in the worker's words, which are the TIA dashboard's (`TiaAgentStatus\dashboard.py`). After an error no view shows a snapshot from before it. A notification is said once per thing across windows and restarts, by a key the worker makes (`needsYou.ts`).
+
+## Version-control jobs
+
+The jobs of the TIA Changes title bar and of the TIA Status tab run without an agent, as `python -X utf8 -m TiaAgentStatus vc-job <job> --repo=<repo> --caller=<VS Code's name> ... --jsonl --detach` on the clone's `.venv` (`jobs.ts`, `commandLine`). `--detach` starts the job as a process of its own that outlives VS Code; its JSON lines (started, step, progress, result) come on the starter's stdout until it ends, and drive the progress bar and the TIA Bridge output. A job that runs, started in another window or before a restart, is followed from the snapshots. What a job does, how it attaches to TIA through the bridge's vc-ui mode and why it refuses beside a bridge: [TiaAgentStatus internals](tia-agent-status.md#version-control-jobs).
+
+## Build, package and tests
+
+`npm run build` checks the types and bundles `src\` with esbuild into `out\extension.js`, which needs no `node_modules`. `npm run package` builds it minified and packs `tia-vscode-<version>.vsix` in `TiaVsCode\` with three files: the bundle, `package.json` and the clone's `LICENSE`; it stops when `.vscodeignore` would let another file in. The `.vsix` is not tracked.
+
+`npm test` builds each `test\*.test.ts` with `test\vscodeStub.ts` in place of VS Code's API and runs them on Node's test runner, two files at a time, headless: no test starts VS Code. The integration tests (`*.integration.test.ts`) run the real worker on the clone's `.venv`. The worker's own suite is `unittest`, `worker\tests\`. The commit hook runs both, and skips the npm one on a PC without npm: [Testing](../testing.md). The commands: [CONTRIBUTING.md](../../../CONTRIBUTING.md#the-vs-code-extension).
+
+## Installed by first setup
+
+With VS Code's `code` on the PATH, first setup installs the newest `.vsix` of `TiaVsCode\` and sets `tiaCoop.clonePath`; without it, it skips both. [First setup internals](setup.md#the-vs-code-extension) has the steps.

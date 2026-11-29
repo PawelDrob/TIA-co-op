@@ -1,6 +1,6 @@
 # Overviews
 
-* [Developer overview](overview.md) - What this repository is for, how its five tools and their helpers fit together, and where to read on when you change them.
+* [Developer overview](overview.md) - What this repository is for, how its six tools and their helpers fit together, and where to read on when you change them.
 
 # Standards
 

@@ -1,5 +1,10 @@
 # Log
 
+## 2026-11-29
+* **Creation**: [TiaVsCode internals](dev/tools/tia-vscode.md): how the VS Code extension is built over one Python worker of the clone, the worker's contract and diff cache, the TIA Viewer's selectors, the Source Control views, the views of the agents, the detached version-control jobs, and its build, package and tests.
+* **Update**: [Setup](user/setup.md) and [First setup internals](dev/tools/setup.md): first setup installs the VS Code extension from its `.vsix` and sets `tiaCoop.clonePath` where VS Code is, and skips that without it; the setup window's page VS Code.
+* **Update**: [Testing](dev/testing.md), [Developer overview](dev/overview.md) and [Decisions](dev/decisions.md): the extension's two suites and when the hook runs them, its place among the tools, and how it is installed.
+
 ## 2026-11-27
 * **Move**: [Changing a TIA project through TiaBridge](agent/workflow/tia-change.md): the order of a change, from the skill `tia-change` (`.claude\skills\tia-change\SKILL.md`), for any agent; the skill now points here, and the bridge's MCP instructions name this file.
 * **Move**: [Changing a PLC block, data type or DB](agent/workflow/plc.md): from `.claude\skills\tia-change\plc.md`.
