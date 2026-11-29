@@ -94,6 +94,18 @@ class SetupCase(unittest.TestCase):
         self.extra_env = {}
         self.path = [str(self.fakes), str(Path(shutil.which('git')).parent), SYSTEM]
 
+    def put_vs_code_on_the_path(self):
+        """A stand-in for VS Code's command line (fake_code.py), laid out as VS Code's: bin\\code.cmd with Code.exe in the
+        folder above. It keeps what it installs in the temp folder: no test reaches the PC's VS Code."""
+        vscode = self.temp / 'VS Code'
+        (vscode / 'bin').mkdir(parents=True)
+        (vscode / 'Code.exe').write_bytes(b'')
+        shutil.copy(HERE / 'fake_code.py', vscode / 'bin')
+        (vscode / 'bin' / 'code.cmd').write_text(f'@"{sys.executable}" "%~dp0fake_code.py" %*\n')
+        self.extra_env['FAKE_CODE_DIR'] = str(self.temp / 'vscode-state')
+        self.path.insert(0, str(vscode / 'bin'))
+        return vscode
+
     def put_claude_on_the_path(self):
         self.fake('claude', f'@"{sys.executable}" "%~dp0fake_claude.py" %*')
 
@@ -2345,9 +2357,7 @@ class VsCodeExtension(SetupCase):
     def setUp(self):
         super().setUp()
         self.code_state = self.temp / 'vscode-state'
-        self.extra_env['FAKE_CODE_DIR'] = str(self.code_state)
-        shutil.copy(HERE / 'fake_code.py', self.fakes)
-        self.fake('code', f'@"{sys.executable}" "%~dp0fake_code.py" %*')
+        self.vscode = self.put_vs_code_on_the_path()
         self.settings = self.temp / 'appdata' / 'Code' / 'User' / 'settings.json'
 
     def put_vsix(self, name=VSIX):
@@ -2370,15 +2380,29 @@ class VsCodeExtension(SetupCase):
         return json.loads(self.settings.read_text(encoding='utf-8'))['tiaCoop.clonePath']
 
     def test_without_vs_code_it_is_skipped_and_nothing_is_missing(self):
-        (self.fakes / 'code.cmd').unlink()
+        self.path.remove(str(self.vscode / 'bin'))
         self.put_vsix()
 
         code, out = self.answered()
 
         self.assertEqual(code, 0, out)
-        self.assertIn('skipped  VS Code extension: no VS Code command (code) on the PATH, so no extension is installed\n', out)
+        self.assertIn("skipped  VS Code extension: no VS Code command (code, with VS Code's Code.exe in the folder above) on the PATH, "
+                      'so no extension is installed\n', out)
         self.assertFalse(self.settings.exists())
         self.assertEqual(self.code_calls(), [])
+
+    def test_a_code_of_another_editor_is_not_vs_codes(self):
+        # an editor may have a code of its own; the settings setup writes are VS Code's
+        (self.vscode / 'Code.exe').unlink()
+        (self.vscode / 'Editor.exe').write_bytes(b'')
+        self.put_vsix()
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn('skipped  VS Code extension: no VS Code command', out)
+        self.assertEqual(self.code_calls(), [])
+        self.assertFalse(self.settings.exists())
 
     def test_with_no_vsix_and_none_installed_it_is_skipped_and_says_how_to_build_one(self):
         code, out = self.answered()

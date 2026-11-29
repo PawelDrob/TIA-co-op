@@ -4,7 +4,7 @@ title: First setup internals
 description: How first setup's steps look before they change, so that the command and the setup window run the same checks and changes; which AI clients it finds and what it writes for each; how it installs the VS Code extension and names the clone in VS Code's settings; what the window keeps; how it tells a dashboard on a port from another program.
 tags: [dev, setup, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:30:24-05:00 }
 sources:
   - id: setup
     resource: ../../../tools/setup/
@@ -156,7 +156,8 @@ the commands `--register` and `--unregister` run, and on a row of its own `xml_s
 ## The VS Code extension
 
 Two steps, by default, with no option: VS Code is no AI client here, and nothing of the bridge needs it. Both run only
-with VS Code's command line, `code`, on the PATH; without it the first says `skipped` and the second nothing. Nothing of
+with VS Code's command line, `code`, on the PATH, and only one with VS Code's `Code.exe` in the folder above its own, as
+another editor may have a `code` too (`vscode_command`); without it the first says `skipped` and the second nothing. Nothing of
 them is ever `missing`: a failure is a `warning`, and the exit code stays as the other steps make it.
 
 - **`extension_step`** reads `code --list-extensions --show-versions` for `tia-co-op.tia-vscode`, and takes the `.vsix`

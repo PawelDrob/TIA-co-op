@@ -751,7 +751,8 @@ class T(unittest.TestCase):
 
 class TheExtensionsSuites(HookRepo):
     """TiaVsCode: the worker's suite for its Python and what it draws and reads with, the extension's typecheck and tests
-    for any change in the folder, through a stand-in npm that logs its calls; without npm on the PATH they are skipped."""
+    for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm on the PATH
+    they are skipped."""
     # A stand-in for npm: logs its arguments, and answers npm test as node's runner does, failing with NPM_FAILS set
     NPM = '''#!/bin/sh
 echo "$*" >> "%s"
@@ -835,6 +836,12 @@ echo "# fail 0"
         self.assertMade(result)
         self.assertIn('pre-commit: TiaVsCode worker tests\nRan 1 test', result.stderr)
         self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
+
+    def test_a_change_of_its_readme_alone_runs_neither(self):
+        result = self.commit_a_change_of('TiaVsCode/README.md')
+        self.assertMade(result)
+        self.assertNotIn('TiaVsCode', result.stderr)
+        self.assertEqual(self.npm_calls(), [])
 
     def test_a_change_of_what_the_worker_draws_with_runs_its_suite_alone(self):
         result = self.commit_a_change_of('TiaChangeReports/page.py')

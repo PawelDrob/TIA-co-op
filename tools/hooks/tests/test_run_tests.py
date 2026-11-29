@@ -94,7 +94,9 @@ import unittest
 
 class Dies(unittest.TestCase):
     def test(self):
-        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])     # stdout as the worker's
+        # stdout as the worker's; not its stderr, the run's err.txt, which a child ended only a moment before the
+        # cleanup still held on a busy PC (taskkill returns before the files are let go)
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stderr=subprocess.DEVNULL)
         with open(%r, 'w') as f:
             f.write(str(child.pid))
         os._exit(3)

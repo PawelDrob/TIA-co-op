@@ -78,7 +78,7 @@ The integration tests run the worker on the `.venv` of the clone the folder is i
 
 The commit hook runs both. On a PC without npm it skips the extension's tests and says so; with npm but no `TiaVsCode\node_modules` it refuses the commit until `npm ci`.
 
-To try a build in VS Code, run first setup in the main working tree, which installs the `.vsix` and sets `tiaCoop.clonePath` to that clone, or install it with `code --install-extension TiaVsCode\tia-vscode-<version>.vsix`. With `tiaCoop.clonePath` naming a worktree, the installed extension runs that worktree's worker. Do not double-click a `.vsix`: on a PC with Visual Studio, Windows hands it to Visual Studio's installer, which refuses it. How the extension is built: [TiaVsCode internals](docs/dev/tools/tia-vscode.md).
+To try a build in VS Code, run first setup in the main working tree, which installs the `.vsix` and sets `tiaCoop.clonePath` to that clone, or install it by hand as [its README](TiaVsCode/README.md#how-to-install) says. With `tiaCoop.clonePath` naming a worktree, the installed extension runs that worktree's worker. How the extension is built: [TiaVsCode internals](docs/dev/tools/tia-vscode.md).
 
 ## The download of TIA Archive Compare
 

@@ -259,11 +259,16 @@ def read_bridge_settings():
     return settings if isinstance(settings, dict) else {}
 
 
-def write_json(path, data, ascii_only):
+def replace_file(path, data):
+    """The bytes written to a file beside the path, then put in its place: no reader sees half of them."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + '.setup')
-    temp.write_text(json.dumps(data, indent=2, ensure_ascii=ascii_only) + '\n', encoding='utf-8', newline='\n')
+    temp.write_bytes(data)
     os.replace(temp, path)
+
+
+def write_json(path, data, ascii_only):
+    replace_file(path, (json.dumps(data, indent=2, ensure_ascii=ascii_only) + '\n').encode('utf-8'))
 
 
 def uv_path():
@@ -1193,10 +1198,7 @@ def codex_step(chosen, write=False):
                         shown=f'The server tia does not fit at the end of {short(path)}, which stays. Put this table in it yourself, then press Refresh:',
                         commands=table.splitlines(), person_step=f'Put the table [mcp_servers.tia] shown above in {path}.')]
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(path.name + '.setup')
-        temp.write_text(after, encoding='utf-8', newline='\n')
-        os.replace(temp, path)
+        replace_file(path, after.encode('utf-8'))
     except OSError as e:
         return [Finding('missing', f'Codex: writing {path} failed: {e}', TOPIC_CODEX)]
     return [Finding('done', f'Codex: MCP server tia added to {path}, calls up to {CODEX_TOOL_SECONDS} s', TOPIC_CODEX)]
@@ -1209,6 +1211,14 @@ EXTENSION_FOLDER = CLONE / 'TiaVsCode'
 VSIX = re.compile(r'tia-vscode-(\d+(?:\.\d+)*)\.vsix', re.IGNORECASE)
 CLONE_PATH = 'tiaCoop.clonePath'
 BUILD_VSIX = f'npm ci, then npm run package, in {EXTENSION_FOLDER} (they need Node.js)'
+
+
+def vscode_command():
+    """VS Code's command line, code, from the PATH, None for none. Only VS Code's: in the bin folder of a VS Code, with
+    Code.exe in the folder above, as another editor may have a code of its own, and the settings setup writes are VS
+    Code's."""
+    code = shutil.which('code')
+    return code if code and (Path(code).parent.parent / 'Code.exe').is_file() else None
 
 
 def vscode_settings_file():
@@ -1242,11 +1252,12 @@ def installed_extension(code):
 
 def extension_step(write=False):
     """The extension in VS Code, by VS Code's command line (code): ok when it has the .vsix's version or a newer one, else
-    the .vsix installed. Without code on the PATH, or with no .vsix and none installed, it is skipped: VS Code is no part
-    of what the bridge needs, so nothing of it is missing, and a failure is a warning."""
-    code = shutil.which('code')
+    the .vsix installed. Without VS Code's code on the PATH (vscode_command), or with no .vsix and none installed, it is
+    skipped: VS Code is no part of what the bridge needs, so nothing of it is missing, and a failure is a warning."""
+    code = vscode_command()
     if not code:
-        return [Finding('skipped', f'{TOPIC_EXTENSION}: no VS Code command (code) on the PATH, so no extension is installed', TOPIC_EXTENSION,
+        return [Finding('skipped', f"{TOPIC_EXTENSION}: no VS Code command (code, with VS Code's Code.exe in the folder above) on the PATH, "
+                        'so no extension is installed', TOPIC_EXTENSION,
                         shown='VS Code is not found on this PC. Once it is installed, press Refresh.')]
     installed, failed = installed_extension(code)
     if failed:
@@ -1323,8 +1334,9 @@ def clone_path_step(write=False):
     """tiaCoop.clonePath in VS Code's settings, where the extension is installed: VS Code puts it in a folder of its own,
     in no clone, so with a project repo open it finds none unless the setting names one. A folder of another clone
     stays; an empty one, or a value that is no text, takes this clone's. The file keeps its comments and layout
-    (with_clone_path); one it cannot be written into so is left for a person."""
-    code = shutil.which('code')
+    (with_clone_path); one it cannot be written into so is left for a person. code --list-extensions runs again here,
+    as the step before may have installed it."""
+    code = vscode_command()
     if not code or not installed_extension(code)[0]:
         return []
     path = vscode_settings_file()
@@ -1353,10 +1365,7 @@ def clone_path_step(write=False):
                         shown=f'It finds no clone with a project repo open. Set writes this folder as its Clone Path in {short(path)}.',
                         details=[f'{path}:', member])]
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(path.name + '.setup')
-        temp.write_bytes((b'\xef\xbb\xbf' if bom else b'') + after.encode('utf-8'))
-        os.replace(temp, path)
+        replace_file(path, (b'\xef\xbb\xbf' if bom else b'') + after.encode('utf-8'))
     except OSError as e:
         return [Finding('warning', f'{TOPIC_EXTENSION}: writing {path} failed: {e}', TOPIC_EXTENSION)]
     return [Finding('done', f'{TOPIC_EXTENSION}: {CLONE_PATH} set to {CLONE}, in {path}', TOPIC_EXTENSION)]

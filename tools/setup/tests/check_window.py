@@ -4,19 +4,20 @@
 
 A fresh clone of this tree (with its changes not yet committed) in a temp folder, with a temp home, Claude config and
 local app data, fake claude and fake code (VS Code's command line) on the PATH, and a stand-in .vsix of the extension in
-the clone: the first double-click (wscript.exe Setup.wsf) makes the .venv with uv sync and
-opens page 1; the window pictures every page, presses every button that changes something (the viewer under a test key,
-the dashboards on free ports: the development dashboard's port held by another program, the TIA dashboard started for
-real from the temp clone) and finishes. The second double-click must open the menu. The ones after picture states:
-with no claude and no code on the PATH (without-claude); the rows of the folder, the server and the viewer each with a
-change to make, and the extension's clone to set (three_rows); the folder as a second clone on it finds it, and the
-extension's clone set (rules_there); the server registered for this folder only (this_folder_only); another folder stored while the first is typed, and this folder's server another command
-(another_folder_stored); the server of this folder this clone's or another command while your Windows user's is another
-clone's, with the viewer of another clone and a folder that is no full path (servers); a projectsRoot that names no
-folder with the field emptied (no-folder); Claude Code's state, the bridge's settings and VS Code's that cannot be
-read (unreadable). All the while it watches the hidden desktop for console windows: the first run's uv sync may
-have one, the second run none. Pictures and done.txt of each run go to a folder of its own under <folder>. It starts
-no TIA, writes nothing of the real user's, and ends the dashboard it started by its Windows process number.
+the clone: the first double-click (wscript.exe Setup.wsf) makes the .venv with uv sync and opens page 1; the window
+pictures every page, presses every button that changes something (the viewer under a test key, the dashboards on free
+ports: the development dashboard's port held by another program, the TIA dashboard started for real from the temp clone)
+and finishes. The second double-click must open the menu. The ones after picture states: with no claude and no code on
+the PATH (without-claude); the rows of the folder, the server and the viewer each with a change to make, and the
+extension's clone to set (three_rows); the folder as a second clone on it finds it, and the extension's clone set
+(rules_there); the server registered for this folder only (this_folder_only); another folder stored while the first is
+typed, and this folder's server another command (another_folder_stored); the server of this folder this clone's or
+another command while your Windows user's is another clone's, with the viewer of another clone and a folder that is no
+full path (servers); a projectsRoot that names no folder with the field emptied (no-folder); Claude Code's state, the
+bridge's settings and VS Code's that cannot be read (unreadable). All the while it watches the hidden desktop for
+console windows: the first run's uv sync may have one, the second run none. Pictures and done.txt of each run go to a
+folder of its own under <folder>. It starts no TIA, writes nothing of the real user's, and ends the dashboard it started
+by its Windows process number.
 """
 import argparse
 import ctypes
@@ -162,21 +163,25 @@ def environment(temp):
     the extensions it installs in the temp folder: nothing reaches this PC's VS Code."""
     fakes = temp / 'fakes'
     fakes.mkdir()
-    for fake in ('claude', 'code'):
-        shutil.copy(HERE / f'fake_{fake}.py', fakes)
-        (fakes / f'{fake}.cmd').write_text(f'@"{sys.executable}" "%~dp0fake_{fake}.py" %*\n')
+    shutil.copy(HERE / 'fake_claude.py', fakes)
+    (fakes / 'claude.cmd').write_text(f'@"{sys.executable}" "%~dp0fake_claude.py" %*\n')
+    vscode = fakes / 'VS Code'       # as VS Code lays it out: bin\code.cmd, Code.exe in the folder above
+    (vscode / 'bin').mkdir(parents=True)
+    (vscode / 'Code.exe').write_bytes(b'')
+    shutil.copy(HERE / 'fake_code.py', vscode / 'bin')
+    (vscode / 'bin' / 'code.cmd').write_text(f'@"{sys.executable}" "%~dp0fake_code.py" %*\n')
     for folder in ('home', 'home/.claude', 'local', 'appdata'):
         (temp / folder).mkdir()
     uv = shutil.which('uv')
     cache = subprocess.run([uv, 'cache', 'dir'], capture_output=True, text=True, creationflags=NO_WINDOW).stdout.strip()
-    path = [str(fakes), str(Path(shutil.which('git')).parent), str(Path(uv).parent), os.path.join(os.environ['SystemRoot'], 'System32'),
+    path = [str(fakes), str(vscode / 'bin'), str(Path(shutil.which('git')).parent), str(Path(uv).parent), os.path.join(os.environ['SystemRoot'], 'System32'),
             os.environ['SystemRoot']]
     keep = ('SystemRoot', 'SystemDrive', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'ProgramData', 'ProgramFiles',
             'ProgramFiles(x86)', 'windir', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME')
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env.update(PATH=os.pathsep.join(path), USERPROFILE=str(temp / 'home'), HOME=str(temp / 'home'), CLAUDE_CONFIG_DIR=str(temp / 'home' / '.claude'),
                LOCALAPPDATA=str(temp / 'local'), APPDATA=str(temp / 'appdata'), UV_CACHE_DIR=cache, FAKE_CODE_DIR=str(temp / 'vscode-state'))
-    if Path(shutil.which('code', path=env['PATH'])).parent != fakes:
+    if Path(shutil.which('code', path=env['PATH'])).parent != vscode / 'bin':
         raise SystemExit(f'another code than the fake one is on the PATH of the check: {env["PATH"]}')
     return env
 
@@ -302,7 +307,7 @@ def main(argv=None):
             only_uv = temp / 'only-uv'
             only_uv.mkdir()
             shutil.copy(shutil.which('uv'), only_uv)
-            away = (str(temp / 'fakes'), str(Path(shutil.which('uv')).parent))
+            away = (str(temp / 'fakes'), str(temp / 'fakes' / 'VS Code' / 'bin'), str(Path(shutil.which('uv')).parent))
             kept = [p for p in env['PATH'].split(os.pathsep) if p not in away]
             without_claude = dict(env, PATH=os.pathsep.join([str(only_uv), *kept]))
             for command in ('claude', 'code'):

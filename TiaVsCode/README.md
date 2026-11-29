@@ -35,16 +35,12 @@ A VS Code extension for your TIA Portal project repos: what an export holds and 
 ## How to install
 
 First setup does it: [run it](../docs/user/setup.md) with VS Code installed and a `.vsix` in this folder. It installs the
-extension with `code --install-extension`, and sets `tiaCoop.clonePath` in your VS Code settings to this clone.
+extension with `code --install-extension`, and sets `tiaCoop.clonePath` in your VS Code settings, those of its default
+profile, to this clone.
 
-To build the `.vsix`, you need [Node.js](https://nodejs.org/) with its npm; version 22 builds it. In this folder:
-
-```
-npm ci
-npm run package
-```
-
-That writes `tia-vscode-<version>.vsix` here. Run first setup again, or install it yourself in one of two ways:
+The `.vsix`, `tia-vscode-<version>.vsix` in this folder, is built with Node.js:
+[CONTRIBUTING.md](../CONTRIBUTING.md#the-vs-code-extension) has the commands. Run first setup again then, or install it
+yourself in one of two ways:
 
 - From a terminal: `code --install-extension <clone>\TiaVsCode\tia-vscode-<version>.vsix`
 - In VS Code: the Extensions view, its **...** menu, **Install from VSIX...**, and pick the file.

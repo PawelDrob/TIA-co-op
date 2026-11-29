@@ -4,7 +4,7 @@ title: Setup
 description: How to set up this repository on a Windows PC for the AI client you use, with the setup window a person double-clicks or one command for agents; what it does for the VS Code extension; and what the window shows after the first run.
 tags: [setup, tia-portal]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:30:24-05:00 }
 sources:
   - id: setup
     resource: ../../tools/setup/
@@ -86,22 +86,18 @@ The settings of the bridge are in [TiaBridge](../../TiaBridge/README.md#settings
 ## The VS Code extension
 
 With VS Code installed, setup also sets up the [VS Code extension](../../TiaVsCode/README.md) of this clone, whichever AI
-client you use. It needs the extension's `.vsix` in the clone's `TiaVsCode` folder: build it there with `npm ci` and then
-`npm run package`, which need Node.js. Setup then:
+client you use. It needs the extension's `.vsix` in the clone's `TiaVsCode` folder, which
+[CONTRIBUTING.md](../../CONTRIBUTING.md#the-vs-code-extension) says how to build. Setup then:
 
 - installs the `.vsix` with `code --install-extension`, for your Windows user, unless VS Code has that version or a
   newer one already;
-- sets `tiaCoop.clonePath` in your VS Code settings (`%APPDATA%\Code\User\settings.json`) to this clone, unless it names
-  another clone. The rest of the file stays as it is, its comments too. Without the setting, the extension finds no
+- sets `tiaCoop.clonePath` in your VS Code settings (`%APPDATA%\Code\User\settings.json`, those of the default profile)
+  to this clone, unless it names another clone. The rest of the file stays as it is, its comments too. Without the setting, the extension finds no
   clone when a project repo is open.
 
 Without VS Code, or with no `.vsix` and no extension installed, setup says it skipped this. Nothing of it counts as
-missing. A VS Code window that was open before the install takes the extension once reloaded: **Developer: Reload
-Window**.
-
-Install a `.vsix` yourself with `code --install-extension <file>`, or in VS Code with **Install from VSIX...** in the
-Extensions view's **...** menu. Do not double-click it: on a PC with Visual Studio, Windows hands it to Visual Studio's
-installer, which refuses it.
+missing. A VS Code window that was open before the install takes the extension once reloaded. To install it yourself,
+and why not by a double-click: [its README](../../TiaVsCode/README.md#how-to-install).
 
 ## The setup window
 

@@ -4,13 +4,11 @@ is found there, so the window offers each one's change, as the command makes it 
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
-import sys
 import unittest
 from unittest import mock
 
-from tools.setup.tests.test_setup import GIT_ENV, HERE, SCRIPT_ARGS, SetupCase, git
+from tools.setup.tests.test_setup import GIT_ENV, SCRIPT_ARGS, SetupCase, git
 from tools.setup.window import model
 from tools.setup.window.dashboards import Status, dashboards
 
@@ -197,9 +195,7 @@ class TheWindowsChanges(SetupCase):
 
     def with_vs_code(self):
         """A stand-in for VS Code's code on the PATH, keeping what it installs in the temp folder, and a .vsix to install."""
-        self.extra_env['FAKE_CODE_DIR'] = str(self.temp / 'vscode-state')
-        shutil.copy(HERE / 'fake_code.py', self.fakes)
-        self.fake('code', f'@"{sys.executable}" "%~dp0fake_code.py" %*')
+        self.put_vs_code_on_the_path()
         (self.clone / 'TiaVsCode').mkdir()
         (self.clone / 'TiaVsCode' / 'tia-vscode-0.2.0.vsix').write_bytes(b'PK')
 
