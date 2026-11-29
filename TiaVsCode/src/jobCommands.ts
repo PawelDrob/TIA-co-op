@@ -13,8 +13,10 @@
 // and starts nothing: the words of Jobs.waits, which are the job's own; while a run started here has not said them
 // yet, it waits for them READY_MS at most (Jobs.ready), then says it is still starting. Create change report waits for
 // no job. Between the click and the start a command waits for nothing a person would watch: git and the worker
-// READ_MS at most, else it says so and starts nothing; the rest are its questions and picks, and the list of names a
-// Selective export runs as a job of its own, with its progress. No command starts by itself later. What each says
+// READ_MS at most; the rest are its questions and picks, and the list of names a Selective export runs as a job of
+// its own, with its progress. The git call before an export that runs out, or fails, brings the question below, which
+// says git could not tell; Create change report's reads that run out say so and offer no pick. No command starts by
+// itself later. What each says
 // first, modal, and starts only on Start (Escape and closing start nothing):
 //   - Snapshot & change report: what it puts back when its export or commit fails
 //   - Full export, every object and Selective export: the files not committed in the folders the export writes
@@ -88,7 +90,7 @@ export const EXPORT_KINDS: readonly { kind: string; what: string; dir: string }[
 ];
 
 // The longest a command waits for git or the worker before its question or pick, in ms (they take 10 to 150 ms on the
-// benchmark projects): past it, it says so and starts nothing
+// benchmark projects); what each does past it: the head of this file
 export const READ_MS = 3_000;
 
 export const stillStarting = (title: string) => `Not now: ${title} is still starting. Try again in a moment.`;
