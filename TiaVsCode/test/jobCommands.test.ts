@@ -1,25 +1,28 @@
 // The commands of the jobs (src/jobCommands.ts) on the stand-in of VS Code's API and of the job's process: which job
 // each starts and on which project, a job that waits refused at once in its words and nothing started, Snapshot &
-// change report only on Start, the progress shown from the start to the end, what each end says and reads again,
-// a job seen running followed, and the picks of Selective export and Create change report.
+// change report only on Start, an export over files not committed only on Start (and the look-up of those files on a
+// real repo), the progress shown from the start to the end, what each end says and reads again, a job seen running
+// followed, and the picks of Selective export and Create change report (its "before" on a real repo).
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import {
-    ARCHIVE, CHANGE_REPORT, EXPORT_KINDS, FROM_TIA, FULL_EXPORT, FULL_EXPORT_EVERY, OPEN_IN_BROWSER, refreshGitView,
-    registerJobCommands, SELECTIVE, SHOW_OUTPUT, SNAPSHOT, SNAPSHOT_DETAIL, START, TYPED, WORKING_TREE,
+    ARCHIVE, CHANGE_REPORT, EXPORT_DIRS, EXPORT_KINDS, FROM_TIA, FULL_EXPORT, FULL_EXPORT_EVERY, OPEN_IN_BROWSER,
+    overwriteQuestion, overwrites, refreshGitView, registerJobCommands, SELECTIVE, SHOW_OUTPUT, SNAPSHOT,
+    SNAPSHOT_DETAIL, START, TYPED, WORKING_TREE, type JobCommandServices,
 } from '../src/jobCommands';
 import type { CommitPage, ProjectLine } from '../src/workerClient';
 import { jobs, project, REPO, running, snapshot } from './jobSupport';
-import { commit } from './scmSupport';
+import { commit, git, put, repo } from './scmSupport';
 import { delay, tempDir } from './support';
 import { agents, jobsUi, stub } from './vscodeStub';
 
 const PAGE: CommitPage = { commits: [commit('b'.repeat(40), ['a'.repeat(40)], { subject: 'second' }),
     commit('a'.repeat(40), [], { subject: 'first' })], more: false };
 
-function commands(t: { after: (fn: () => void) => void }, projects: ProjectLine[] = [project()], opened?: string[]) {
+function commands(t: { after: (fn: () => void) => void }, projects: ProjectLine[] = [project()], opened?: string[],
+    more: Partial<JobCommandServices> = {}) {
     stub.reset();
     agents.reset();
     jobsUi.reset();
@@ -30,10 +33,13 @@ function commands(t: { after: (fn: () => void) => void }, projects: ProjectLine[
     const errors: unknown[] = [];
     const opens: string[] = [];
     let outputs = 0;
+    const dirty: string[] = [];                 // the files the look-up gives, of the folders asked (lookedUp)
+    const lookedUp: string[][] = [];
     const disposables = registerJobCommands({
         jobs: j.j, agents: source, worker: { commits: async () => PAGE }, wrote: (r) => wrote.push(r),
         showOutput: () => { outputs++; }, showError: async (e) => { errors.push(e); },
         openExternal: async (u) => { opens.push(u.fsPath); return true; }, log: () => undefined,
+        overwrites: async (_repo, dirs) => { lookedUp.push([...dirs]); return dirty; }, ...more,
     });
     t.after(() => disposables.forEach((d) => d.dispose()));
     const run = async (command: string, ...args: unknown[]) => {
@@ -41,7 +47,7 @@ function commands(t: { after: (fn: () => void) => void }, projects: ProjectLine[
         await delay(1);
     };
     const args = (i = 0) => j.started[i].args.slice(5);
-    return { ...j, source, wrote, errors, opens, outputs: () => outputs, run, args };
+    return { ...j, source, wrote, errors, opens, outputs: () => outputs, run, args, dirty, lookedUp };
 }
 
 test('each command starts its job on the project the window has open, with who runs it', async (t) => {
@@ -93,14 +99,89 @@ test('a job that waits is refused at once in the words of its refusal, and nothi
     assert.equal(c.args()[0], 'change-report');
 });
 
-test('a job of this window that runs: every job on TIA waits for it, on any project, in its words', async (t) => {
+test('a job of this window that runs: every job on TIA waits for it, on any project, in the words its started line '
+    + 'gives; one asked before that line waits for it', async (t) => {
     const c = commands(t, [project(), project({ name: 'Other', path: 'C:\\Projects\\Other' })]);
     await c.run(FULL_EXPORT, 'Line');
-    await c.run(ARCHIVE, 'Other');
+    const asked = c.run(ARCHIVE, 'Other');
+    await delay(5);
+    assert.equal(stub.messages.length, 0, 'nothing said before the words came');
+    const words = 'Not now: VS Code runs the job full-export of OpenHlc.';
+    c.started[0].say({ type: 'started', pid: 900, waits: words });
+    await asked;
     assert.equal(c.started.length, 1);
-    assert.equal(stub.messages.at(-1)!.text, 'Not now: VS Code runs the job full-export of Line.');
+    assert.deepEqual(stub.messages.map((m) => [m.level, m.text]), [['warning', words]]);
+    await c.run(SNAPSHOT, 'Line');
+    assert.equal(stub.messages.at(-1)!.text, words);
+    assert.equal(c.started.length, 1);
 });
 
+test('an export over files not committed in the folders it writes asks first, modal, the files named, and starts '
+    + 'only on Start; none: no question', async (t) => {
+    const c = commands(t);
+    const files = ['plc/blocks/Main.s7dcl', 'plc/blocks/Pump.s7dcl', 'hmi/screens/Start.yml', 'plc/tags/Io.s7dcl',
+        'plc/types/T.s7dcl', 'project/texts/a.xml', 'library/types/L.xml'];
+    c.dirty.push(...files);
+    for (const command of [FULL_EXPORT, FULL_EXPORT_EVERY]) {
+        await c.run(command);
+        assert.equal(c.started.length, 0, `${command}: closed, nothing`);
+    }
+    const asked = overwriteQuestion('Full export of Line', files)!;
+    assert.equal(asked.message, 'Full export of Line may write over 7 files not committed.');
+    assert.deepEqual(stub.messages.map((m) => [m.level, m.text, m.options, m.items]),
+        [['warning', asked.message, { modal: true, detail: asked.detail }, [START]],
+            ['warning', asked.message, { modal: true, detail: asked.detail }, [START]]]);
+    assert.deepEqual(c.lookedUp, [[...EXPORT_DIRS], [...EXPORT_DIRS]]);
+    stub.reply = START;
+    await c.run(FULL_EXPORT_EVERY);
+    assert.deepEqual([c.args()[0], c.args().includes('--full')], ['full-export', true]);
+    c.started[0].say({ type: 'result', outcome: 'done' });
+    await delay(5);
+    c.dirty.length = 0;
+    stub.messages.length = 0;
+    await c.run(FULL_EXPORT);
+    assert.equal(stub.messages.length, 0, 'a clean tree: no question');
+    assert.equal(c.started.length, 2);
+    c.started[1].say({ type: 'result', outcome: 'done' });
+    await delay(5);
+    stub.messages.length = 0;
+    stub.reply = undefined;
+    c.dirty.push('plc/types/T.s7dcl');
+    jobsUi.answers = ['type', TYPED];
+    jobsUi.inputs = ['T*'];
+    await c.run(SELECTIVE);
+    assert.deepEqual(c.lookedUp.at(-1), ['plc\\types']);
+    assert.deepEqual(stub.messages.map((m) => m.text), ['Selective export of Line may write over a file not committed.']);
+    assert.equal(c.started.length, 2, 'closed: nothing');
+});
+
+test('the question before an export: the files named, the first five, how many more; git that could not say', () => {
+    assert.deepEqual(overwriteQuestion('Selective export of Line', ['plc/blocks/A.s7dcl']), {
+        message: 'Selective export of Line may write over a file not committed.',
+        detail: 'The export writes the file of each object TIA holds. An edit not committed in such a file is lost, and '
+            + 'git cannot bring it back. Not committed in the folders it writes: plc/blocks/A.s7dcl. Commit it first to '
+            + 'keep the edits.' });
+    assert.match(overwriteQuestion('X', ['1', '2', '3', '4', '5', '6', '7'])!.detail,
+        /: 1, 2, 3, 4, 5 and 2 more\. Commit them first/);
+    assert.equal(overwriteQuestion('X', []), undefined);
+    assert.match(overwriteQuestion('X', [], 'git status in R: not a git repository')!.detail,
+        /git could not say which files are not committed: git status in R: not a git repository$/);
+});
+
+test("the files an export may write over, on a real repo: changed, staged, new, staged new, under a device's folder; "
+    + 'not a removal, nor a file outside the folders', async (t) => {
+    const top = repo(t);
+    assert.deepEqual(await overwrites(top, EXPORT_DIRS), [], 'clean');
+    put(top, { 'plc/blocks/Units/A.s7dcl': 'edited\n', 'plc/blocks/B.s7dcl': 'staged\n', 'plc/blocks/New.s7dcl': 'new\n',
+        'hmi/screens/Start.yml': 'staged new\n', 'plc/PLC_2/blocks/D.s7dcl': 'of a device\n', 'docs/notes.md': 'mine\n',
+        'plc/other/x.txt': 'not an export folder\n', 'tiabridge.json': '{}\n' });
+    git(top, 'add', 'plc/blocks/B.s7dcl', 'hmi/screens/Start.yml');
+    fs.rmSync(path.join(top, 'plc', 'blocks', 'Units', 'A.s7res'));
+    assert.deepEqual((await overwrites(top, EXPORT_DIRS)).sort(), ['hmi/screens/Start.yml', 'plc/PLC_2/blocks/D.s7dcl',
+        'plc/blocks/B.s7dcl', 'plc/blocks/New.s7dcl', 'plc/blocks/Units/A.s7dcl']);
+    assert.deepEqual(await overwrites(top, ['hmi\\screens']), ['hmi/screens/Start.yml'], "one kind's folder");
+    assert.deepEqual(await overwrites(top, ['plc\\types']), []);
+});
 test('Snapshot & change report says first what it puts back when it fails, modal, and starts only on Start',
     async (t) => {
     const c = commands(t);
@@ -220,7 +301,7 @@ test('Selective export from the names in TIA: the list job first, then its names
         names: [{ name: 'Data_1', folder: '' }, { name: 'Data_2', folder: 'Line' }] });
     await command;
     await delay(5);
-    assert.deepEqual(jobsUi.picks.at(-1), { labels: ['Data_1', 'Data_2'],
+    assert.deepEqual(jobsUi.picks.at(-1), { labels: ['Data_1', 'Data_2'], descriptions: ['', 'Line'],
         options: { placeHolder: 'The db objects to export', canPickMany: true } });
     assert.deepEqual(c.args(1), ['selective-export', `--repo=${REPO}`, '--caller=VS Code', '--root=C:\\Projects', '--kind=db', '--jsonl',
         '--detach', '--names', 'Data_2']);
@@ -230,10 +311,12 @@ test('Selective export from the names in TIA: the list job first, then its names
     await delay(5);
     const again = c.run(SELECTIVE);
     await delay(5);
-    c.started[2].say({ type: 'result', outcome: 'done', text: 'Listed 0 hmi_screen objects.', names: [] });
+    c.started[2].say({ type: 'result', outcome: 'done', text: 'Listed 0 hmi_screen objects.', names: [],
+        project: 'OpenHlc' });
     await again;
     await delay(5);
-    assert.deepEqual((stub.messages as { text: string }[]).map((m) => m.text), ['Selective export of Line: done', 'TIA holds no hmi_screen objects in Line.']);
+    assert.deepEqual((stub.messages as { text: string }[]).map((m) => m.text), ['Selective export of Line: done',
+        'TIA holds no hmi_screen objects in OpenHlc.'], 'in the TIA project, as the record names it');
     assert.equal(c.started.length, 3, 'no pick of nothing, no export');
 });
 
@@ -250,14 +333,77 @@ test('Create change report: after, then before with the commit before it first; 
     assert.deepEqual(c.args(1), ['change-report', `--repo=${REPO}`, '--rev1=bbbbbbb', '--working-tree', '--jsonl', '--detach']);
 });
 
-test('every kind of Selective export is a kind the bridge registers', () => {
+test('every kind of Selective export is a kind the bridge registers, with its folder; the folders of an export are '
+    + "those of the bridge's kinds", () => {
     const tools = path.join(__dirname, '..', '..', '..', 'TiaBridge', 'Tools');
     const text = fs.readdirSync(tools).map((n) => fs.readFileSync(path.join(tools, n), 'utf8')).join('\n');
+    const dirs = new Map([...text.matchAll(/Register-ObjectKind '([a-z_]+)' @\{\s*\r?\n\s*scope = '[a-z]+'; dir = '([^']+)'/g)]
+        .map((m) => [m[1], m[2]]));
     for (const k of EXPORT_KINDS) {
-        assert.match(text, new RegExp(`Register-ObjectKind '${k.kind}'`), k.kind);
+        assert.equal(dirs.get(k.kind), k.dir, k.kind);
     }
+    assert.equal(dirs.size, (text.match(/Register-ObjectKind '/g) ?? []).length, 'each kind with its folder read');
+    assert.deepEqual([...EXPORT_DIRS].sort(), [...new Set(dirs.values())].sort());
 });
 
+// A repo for the picks of Create change report: main a - b - c (HEAD; tag v2 on b), feature a - f, tag v1 on a; the
+// worker's commits read from git, newest first, as the worker gives them
+function history(t: { after: (fn: () => void) => void }) {
+    const top = repo(t);
+    const step = (file: string, text: string, subject: string) => {
+        put(top, { [file]: text });
+        git(top, 'add', '-A');
+        git(top, 'commit', '-q', '-m', subject);
+        return git(top, 'rev-parse', '--short=7', 'HEAD').trim();
+    };
+    const a = git(top, 'rev-parse', '--short=7', 'HEAD').trim();
+    git(top, 'tag', 'v1');
+    git(top, 'branch', '-M', 'main');
+    git(top, 'checkout', '-q', '-b', 'feature');
+    step('plc/blocks/F.s7dcl', 'f\n', 'feature');
+    git(top, 'checkout', '-q', 'main');
+    const b = step('plc/blocks/B.s7dcl', 'b2\n', 'second');
+    git(top, 'tag', 'v2');
+    const c = step('plc/blocks/B.s7dcl', 'b3\n', 'third');
+    const commits = async (_repo: string, skip = 0, limit = 50, rev = 'HEAD'): Promise<CommitPage> => ({
+        more: false, commits: git(top, 'log', `--skip=${skip}`, `-n${limit}`, '--format=%H %P%x09%s', rev).trim()
+            .split('\n').map((l) => {
+                const [ids, subject] = l.split('\t');
+                const [sha, ...parents] = ids.split(' ').filter(Boolean);
+                return commit(sha, parents, { subject });
+            }),
+    });
+    return { top, a, b, c, worker: { commits } };
+}
+
+test('Create change report\'s "before": first the commit before "after", then the branches and tags, each not in the '
+    + 'history of "after" said so, then only the commits before it; for a branch, a tag, a commit and the working tree',
+async (t) => {
+    const h = history(t);
+    const c = commands(t, [project({ path: h.top })], undefined, { worker: h.worker });
+    const before = async (after: string) => {
+        jobsUi.answers = [after];
+        await c.run(CHANGE_REPORT);
+        return jobsUi.picks.at(-1)!.labels;
+    };
+    const refs = () => {
+        const p = jobsUi.picks.at(-1)!;
+        return Object.fromEntries(p.labels.map((l, i) => [l, p.descriptions[i]]).filter(([l]) => !/^[0-9a-f]{7} /.test(l!)));
+    };
+    const ok = 'branch or tag';
+    const notIn = (of: string) => `branch or tag, not in the history of ${of}`;
+    assert.deepEqual(await before('main'), [`${h.b} second`, 'feature', 'v1', 'v2', `${h.a} first`], 'a branch, at c');
+    assert.deepEqual(refs(), { feature: notIn('main'), v1: ok, v2: ok });
+    assert.deepEqual(await before('v2'), [`${h.a} first`, 'feature', 'main', 'v1'], 'a tag, at b');
+    assert.deepEqual(refs(), { feature: notIn('v2'), main: notIn('v2'), v1: ok });
+    assert.deepEqual(await before(`${h.c} third`), [`${h.b} second`, 'feature', 'main', 'v1', 'v2', `${h.a} first`],
+        'a commit');
+    assert.deepEqual(refs(), { feature: notIn(`${h.c} third`), main: ok, v1: ok, v2: ok });
+    assert.deepEqual(await before(WORKING_TREE), [`${h.c} third`, 'feature', 'main', 'v1', 'v2', `${h.b} second`,
+        `${h.a} first`], 'the working tree: HEAD first');
+    assert.deepEqual(refs(), { feature: notIn('HEAD'), main: ok, v1: ok, v2: ok });
+    assert.equal(c.started.length, 0, 'none picked: nothing');
+});
 test("VS Code's Git view: the repo's status asked of its Git extension once that has started; nothing before",
     async (t) => {
     stub.reset();

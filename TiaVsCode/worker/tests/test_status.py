@@ -829,10 +829,62 @@ class JobsOfAProject(unittest.TestCase):
                           'warnings': ['1 object failed'], 'failed': ['Pump: TIA said no'],
                           'keptUncommitted': ['plc/blocks/Old.s7dcl'], 'export': {'exported': 3}}, p['lastJob'])
 
-    def test_a_job_whose_process_is_gone_unended_is_neither_running_nor_the_last_job(self):
+    def test_a_job_whose_process_is_gone_unended_is_the_last_job_with_no_outcome(self):
         self.record(pid=400, job='archive', caller='VS Code', started=grid.at(5), step='archive')
         p = self.projects()['zzLine']
-        self.assertEqual((None, None, ''), (p['job'], p['lastJob'], p['waits']))
+        self.assertEqual((None, ''), (p['job'], p['waits']))
+        self.assertEqual({'job': 'archive', 'caller': 'VS Code', 'started': grid.at(5)}, p['lastJob'])
+
+    def test_while_a_run_or_job_runs_the_last_job_is_the_one_its_record_keeps(self):
+        self.g.procs.add(400)
+        kept = {'job': 'archive', 'caller': 'VS Code', 'started': grid.at(9), 'ended': grid.at(8), 'outcome': 'done'}
+        self.record(pid=400, job='full-export', caller='VS Code', started=grid.at(2), step='export', lastJob=kept)
+        self.assertEqual(kept, self.projects()['zzLine']['lastJob'])
+
+    def test_the_words_name_a_running_job_s_project_as_its_record_does_the_tia_project(self):
+        """A folder not named as its TIA project, as zz-441-repo holds OpenHlc: its own waits and the other projects'
+        say one name, the job's own refusal's."""
+        self.g.procs.add(400)
+        self.record(pid=400, job='archive', caller='VS Code', project='OpenHlc', started=grid.at(2), step='archive')
+        p = self.projects()
+        for name in ('zzLine', 'zzOther'):
+            self.assertEqual('Not now: VS Code runs the job archive of OpenHlc.', p[name]['waits'], name)
+
+    def test_the_log_of_the_repo_s_jobs_and_the_words_of_what_tia_may_ask_while_a_job_connects(self):
+        snapshot = self.s.snapshot(self.root)
+        p = {p['name']: p for p in snapshot['projects']}['zzLine']
+        self.assertEqual(os.path.join(self.folder, 'zzLine.vc-job.log'), p['jobLog'])
+        self.assertEqual('TIA may ask to allow access: answer it in TIA.', snapshot['words']['allowAccess'])
+
+    def test_an_agents_bridge_of_another_repo_on_the_tia_that_holds_the_project_waits_it_while_the_snapshots_can_know(self):
+        """A row of snapshots, as the job checks it once tia_status names the TIA: the TIA of a bridge bound to a project
+        of that name, whose repo's tiabridge.json names this project's path."""
+        project = os.path.join(self.root, 'TIA', 'OpenHlc.ap20')
+        for name in ('zzLine', 'zzOther'):
+            with open(os.path.join(self.root, name, 'tiabridge.json'), 'w', encoding='utf-8') as f:
+                json.dump({'projectPath': project}, f)
+        tia = self.g.tia()
+        path = os.path.join(self.root, '_bridge', 'sessions', f"{self.g.bridge('zzOther', tia)}.json")
+        with open(path, encoding='utf-8') as f:
+            s = {**json.load(f), 'project': 'OpenHlc'}
+        bridge_on = 'Not now: a bridge is connected to this TIA.'
+        rows = []
+
+        def look(change=None):
+            if change is not None:
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump({**s, **change}, f)
+            p = self.projects()
+            rows.append((p['zzLine']['waits'], p['zzOther']['waits']))
+        look({})
+        look({'project': 'zzOther'})                    # bound to another project in that TIA
+        look({'project': None})                         # not bound: the snapshot cannot know its TIA's project
+        look({'project': 'OpenHlc', 'repo': None})      # no repo: no tiabridge.json says the path
+        look({})
+        self.g.procs.procs.pop(tia)                     # its TIA closed
+        look()
+        self.assertEqual([(bridge_on, bridge_on), ('', bridge_on), ('', bridge_on), ('', ''), (bridge_on, bridge_on),
+                          ('', bridge_on)], rows)
 
     def test_a_report_runs_end_is_no_last_job(self):
         self.record(pid=400, started=grid.at(5), ended=grid.at(1), outcome='done', text='Done.')

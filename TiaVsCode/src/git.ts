@@ -26,6 +26,9 @@
 //                           working tree differs, with its ids at HEAD and in the index, and each untracked file; and
 //                           the sha1 of each of those files on disk. A file git ignores is not in it, as the worker
 //                           reads none (changes.py, worktree: ls-files --exclude-standard)
+//   uncommitted(top, folders) -> the files under the folders that are changed or new against the index or HEAD and
+//                           on disk, staged or not: of git status --porcelain=v2 -z, each record but a removal (D),
+//                           and each untracked file; none that git ignores. What an export into them may write over
 //   ignored(top, paths)     -> those of the paths git ignores (git check-ignore), which the worker does not read. A
 //                           tracked file is not ignored: git and the worker read it whatever .gitignore says
 //   blob(top, rev, path)    -> the id of a file's blob at a commit or STAGED (the index); '' where it is not, and for
@@ -218,6 +221,13 @@ export async function repoState(top: string): Promise<string | undefined> {
         }
     }));
     return records.map((r, i) => `${r}\t${files[i]}`).join('\n');
+}
+
+export async function uncommitted(top: string, folders: string[]): Promise<string[]> {
+    const out = await git(top, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all', '--',
+        ...folders]);
+    return names(out).filter((r) => r[0] === '?' || (BEFORE_PATH[r[0]] !== undefined && !/D/.test(r.slice(2, 4))))
+        .map((r) => r.split(' ').slice(BEFORE_PATH[r[0]]).join(' '));
 }
 
 export async function ignored(top: string, paths: string[]): Promise<Set<string>> {

@@ -1,18 +1,19 @@
 // Pictures of the version-control jobs for a person, written only with JOB_PAGES set to a folder, in a light and a
 // dark VS Code: the TIA Status tab with its buttons (Job_free: nothing waits; Job_bridge: an agent's bridge on the
 // repo, the buttons on TIA disabled with why; Job_running: a job running), on the projects of the worker's grid
-// (TiaVsCode\worker\tests\grid.py); and a drawing of what VS Code shows of a full export with failed objects and files
-// kept: its progress notification at each line, its lines in the TIA Bridge output and the warning at its end, each
-// text the one the extension gives it, on the stand-ins of VS Code and of the job's process.
+// (TiaVsCode\worker\tests\grid.py); a drawing of what VS Code shows of a full export with failed objects and files
+// kept: its progress notification at each line, its lines in the TIA Bridge output and the warning at its end; and a
+// drawing of the question before a full export over files not committed (Job_overwrite); each text the one the
+// extension gives it, on the stand-ins of VS Code and of the job's process, with the words of the grid's snapshot.
 import * as assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { FULL_EXPORT, registerJobCommands, SHOW_OUTPUT } from '../src/jobCommands';
+import { FULL_EXPORT, registerJobCommands, SHOW_OUTPUT, START } from '../src/jobCommands';
 import { TiaStatusTabs } from '../src/tiaStatus';
 import { escapeHtml, shellHtml } from '../src/webview';
-import type { ProjectStatus } from '../src/workerClient';
+import type { ProjectStatus, StatusSnapshot } from '../src/workerClient';
 import { jobs, project, snapshot } from './jobSupport';
 import { CLONE, delay, PYTHON } from './support';
 import { agents, EventEmitter, jobsUi, stub } from './vscodeStub';
@@ -52,13 +53,15 @@ test('the pictures of the jobs for a person', { skip: !PAGES }, async (t) => {
     fs.mkdirSync(PAGES!, { recursive: true });
     const r = spawnSync(PYTHON, ['-X', 'utf8', '-m', 'TiaVsCode.worker.tests.grid'], { cwd: CLONE, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    const G = JSON.parse(r.stdout) as { projects: Record<string, ProjectStatus> };
+    const G = JSON.parse(r.stdout) as { projects: Record<string, ProjectStatus>; snapshot: StatusSnapshot };
+    const running = 'Not now: editor-a runs the job full-export of Job.';
+    assert.equal(G.snapshot.projects!.find((x) => x.name === 'Job')!.waits, running, "the snapshot's words");
 
     // the tab: three states
     const states: [string, string, string][] = [
         ['Job_free', 'NoBridge', ''],
         ['Job_bridge', 'Calling', 'Not now: a bridge is connected to this TIA.'],
-        ['Job_running', 'Job', 'Not now: editor-a runs the job full-export of Job.'],
+        ['Job_running', 'Job', running],
     ];
     for (const [file, name, why] of states) {
         stub.reset();
@@ -85,11 +88,11 @@ test('the pictures of the jobs for a person', { skip: !PAGES }, async (t) => {
     agents.reset();
     jobsUi.reset();
     const j = jobs(t);
-    const latest = snapshot([project()]);
+    const latest = { ...snapshot([project()]), words: G.snapshot.words };
     j.j.seen(latest);
     const d = registerJobCommands({ jobs: j.j, agents: { latest }, worker: { commits: async () => ({ commits: [], more: false }) },
         wrote: () => undefined, showOutput: () => undefined, showError: async () => undefined,
-        openExternal: async () => true, log: () => undefined });
+        openExternal: async () => true, log: () => undefined, overwrites: async () => [] });
     t.after(() => d.forEach((x) => x.dispose()));
     await stub.commands.get(FULL_EXPORT)!();
     const p = j.started[0];
@@ -153,4 +156,34 @@ test('the pictures of the jobs for a person', { skip: !PAGES }, async (t) => {
         + `<div class="msg">Source: TIA co-op</div>${warning.items.map((i) => `<span class="btn">${escapeHtml(i)}</span>`).join(' ')}</div>`
         + '</div>';
     write('Job_progress', 'Full export: progress, output and warning', body);
+
+    // the question before a full export over files not committed: VS Code's modal, drawn
+    stub.reset();
+    const files = ['plc/blocks/Line/FB_Motor.s7dcl', 'plc/blocks/Line/FB_Motor.s7res', 'plc/blocks/Line/FB_Valve.s7dcl',
+        'hmi/HMI_1/screens/Main.yml', 'plc/tags/IO.s7dcl', 'plc/types/UDT_Motor.s7dcl', 'library/types/Pump/Pump.xml'];
+    const q = registerJobCommands({ jobs: j.j, agents: { latest }, worker: { commits: async () => ({ commits: [], more: false }) },
+        wrote: () => undefined, showOutput: () => undefined, showError: async () => undefined,
+        openExternal: async () => true, log: () => undefined, overwrites: async () => files });
+    t.after(() => q.forEach((x) => x.dispose()));
+    await stub.commands.get(FULL_EXPORT)!();
+    const asked = stub.messages.at(-1)!;
+    assert.equal(asked.options?.modal, true);
+    assert.deepEqual(asked.items, [START]);
+    const dialog = '<style>.wrap{font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);'
+        + 'color:var(--vscode-foreground);padding:1.5rem}.n{color:var(--vscode-descriptionForeground);max-width:40rem}'
+        + '.dialog{background:var(--n-bg);border:1px solid var(--n-border);border-radius:6px;padding:1rem 1.25rem;'
+        + 'max-width:30rem;margin:1rem 0;box-shadow:0 0 16px #00000040}.title{font-weight:600;margin-bottom:.5rem}'
+        + '.title::before{content:"\\26A0  ";color:var(--vscode-editorWarning-foreground)}.detail{color:'
+        + 'var(--vscode-descriptionForeground);line-height:1.4}.buttons{display:flex;gap:.5rem;justify-content:flex-end;'
+        + 'margin-top:1rem}.btn{padding:.25rem .9rem;border-radius:2px;background:var(--vscode-button-background);'
+        + 'color:var(--vscode-button-foreground)}.btn.second{background:var(--vscode-button-secondaryBackground);'
+        + 'color:var(--vscode-button-secondaryForeground)}</style><div class="wrap">'
+        + '<p class="n">A drawing of the question VS Code asks before a full export when files not committed stand in '
+        + 'the folders the export writes, its texts as the extension gives them. Cancel, Escape and closing it start '
+        + 'nothing; with no such files it is not asked.</p>'
+        + `<div class="dialog"><div class="title">${escapeHtml(asked.text)}</div>`
+        + `<div class="detail">${escapeHtml(asked.options!.detail!)}</div><div class="buttons">`
+        + `${asked.items.map((i) => `<span class="btn">${escapeHtml(i)}</span>`).join('')}`
+        + '<span class="btn second">Cancel</span></div></div></div>';
+    write('Job_overwrite', 'Full export: the question before it', dialog);
 });

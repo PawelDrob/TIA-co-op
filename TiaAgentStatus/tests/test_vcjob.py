@@ -92,6 +92,35 @@ class Jobs(unittest.TestCase):
             self.assertEqual(f.read(), 'mine')
         self.assertTrue(self.bridge.closed)
 
+    def test_the_words_of_the_started_line_are_those_of_the_record_the_job_writes(self):
+        a = argparse.Namespace(job='archive', repo=self.repo, caller='VS Code', reason=None)
+        job = vcjob.job_of(a)
+        r = self.run_job(job)
+        self.assertEqual(vcjob.going(a), rr.going(r['project'], r))
+
+    def test_a_run_keeps_how_the_job_before_it_ended_and_a_job_whose_process_ended_without_an_end_has_no_outcome(self):
+        """What a caller that followed the job before reads when the next one started before it looked again."""
+        first = self.run_job(self.caller(vcjob.Archive()))
+        self.assertNotIn('lastJob', first)
+        second = self.run_job(vcjob.FullExport(), export=lambda: {'ok': True})
+        self.assertEqual(second['lastJob'], {k: first[k] for k in rr.LAST_JOB if k in first})
+        self.assertEqual((second['lastJob']['job'], second['lastJob']['outcome'], second['lastJob']['caller']),
+                         ('archive', 'done', 'VS Code'))
+        self.assertNotIn('lastJob', second['lastJob'])
+        with open(rr.record_path(self.root, 'zzLine'), 'w', encoding='utf-8') as f:
+            json.dump({k: v for k, v in second.items() if k not in ('ended', 'outcome', 'text')}, f)
+        third = self.run_job(vcjob.Archive())
+        self.assertEqual(third['lastJob']['job'], 'full-export')
+        self.assertNotIn('outcome', third['lastJob'])
+
+    def test_a_report_runs_record_is_no_last_job(self):
+        self.run_job(rr.REPORT_RUN, export=lambda: {'ok': True})
+        self.assertNotIn('lastJob', self.run_job(vcjob.Archive()))
+
+    def caller(self, job, name='VS Code'):
+        job.caller = name
+        return job
+
     def test_list_puts_the_names_and_folders_of_one_kind_in_the_record_and_changes_no_file(self):
         put(self.repo, 'docs/notes.md', 'mine')
         before = self.head()
@@ -873,6 +902,23 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(argv[6:], ['archive', f'--repo={os.path.abspath("R")}', '--caller=VS Code'])
         self.assertEqual(kw['creationflags'], subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
         self.assertEqual((kw['stdin'], kw['stdout'], kw['stderr'], kw['cwd']), (subprocess.DEVNULL, sys.stdout, sys.stderr, rr.TOOLS))
+
+    def test_the_started_line_says_the_words_another_job_is_refused_with_as_the_record_will_name_its_project(self):
+        """A folder that is not named as its TIA project (zz-441-repo holds OpenHlc): the record names the TIA project,
+        and so do the words; change-report keeps no record and gives none."""
+        root = tempdir(self)
+        repo = make_repo(root, 'zz-441-repo', r'C:\P\OpenHlc\OpenHlc.ap20')
+        for argv, waits in ((['full-export', '--repo', repo, '--caller', 'VS  Code', '--jsonl', '--detach'],
+                             'Not now: VS Code runs the job full-export of OpenHlc.'),
+                            (['archive', '--repo', os.path.join(root, 'zz-none'), '--jsonl', '--detach'],
+                             'Not now: vc-job runs the job archive of zz-none.'),
+                            (['change-report', '--repo', repo, '--jsonl', '--detach'], None)):
+            with self.subTest(job=argv[0]):
+                out = io.StringIO()
+                with mock.patch.object(vcjob, 'detach', return_value=types.SimpleNamespace(pid=4321)),                         mock.patch.object(sys, 'stdout', out):
+                    self.assertEqual(vcjob.main(self.parse(*argv)), 0)
+                self.assertEqual(json.loads(out.getvalue()), {'type': 'started', 'pid': 4321,
+                                                              **({'waits': waits} if waits else {})})
 
     def test_a_job_that_cannot_be_started_says_so_as_its_result(self):
         a = self.parse('archive', '--repo', 'R', '--jsonl', '--detach')

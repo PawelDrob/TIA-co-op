@@ -1,13 +1,19 @@
 // The jobs (src/jobs.ts) on a stand-in of the job's process: the command line vc-job gets, its JSON lines read,
 // the words of its progress and of the output, a run started with its lines to its end, a run that ends without a
-// result, a job seen running in a snapshot followed and ended, and what a job waits for.
+// result, a job seen running in a snapshot followed and ended in each way the snapshots give, and what a job waits
+// for, in the words Python gives, on a project whose folder is not named as its TIA project too.
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { commandLine, elapsed, GONE, type JobLine, outputLine, parseLine, progressText } from '../src/jobs';
+import {
+    commandLine, elapsed, endOf, gone, type JobLine, NO_PROJECT, outputLine, parseLine, progressText, RECORD_GONE,
+    SINCE,
+} from '../src/jobs';
 import type { JobRecord } from '../src/workerClient';
 import { jobs, project, REPO, running, snapshot } from './jobSupport';
 import { delay } from './support';
+
+const ALLOW = 'TIA may ask to allow access: answer it in TIA.';
 
 test('the command line: the job and its options as --option=value, who runs it for a job on TIA, --jsonl --detach, '
     + 'the names last', () => {
@@ -25,6 +31,8 @@ test('the command line: the job and its options as --option=value, who runs it f
 
 test('a JSON line of the job read, any other line not', () => {
     assert.deepEqual(parseLine('{"type": "started", "pid": 7}'), { type: 'started', pid: 7 });
+    assert.deepEqual(parseLine('{"type": "started", "pid": 7, "waits": "Not now."}'),
+        { type: 'started', pid: 7, waits: 'Not now.' });
     assert.deepEqual(parseLine('{"type": "step", "step": "connect"}'), { type: 'step', step: 'connect' });
     const progress = { type: 'progress', event: { event: 'object', n: 3, of: 9 }, progress: { part: 'blocks', n: 3, of: 9 } };
     assert.deepEqual(parseLine(JSON.stringify(progress)), progress);
@@ -40,7 +48,8 @@ test('the words of the progress: the part with n/of, skipped and failed; else th
     assert.equal(progressText('full_export', { part: 'blocks', device: 'PLC_1', n: 31, of: 115, skipped: 2, failed: 1 },
         75_000), 'blocks PLC_1 31/115 · 2 skipped · 1 failed · 1:15');
     assert.equal(progressText('full_export', { part: 'hmi_screens' }, 0), 'hmi_screens · 0:00');
-    assert.equal(progressText('connect', undefined, 3_000), 'connect: TIA may ask to allow access, answer it in TIA · 0:03');
+    assert.equal(progressText('connect', undefined, 3_000, ALLOW), `connect · ${ALLOW} · 0:03`);
+    assert.equal(progressText('connect', undefined, 3_000), 'connect · 0:03', 'no words of the snapshot yet');
     assert.equal(progressText('full_export', { parts: 3, step: 'open_project' }, 600_000), 'open project · 3 parts done · 10:00');
     assert.equal(progressText(undefined, null, 999), 'starting · 0:00');
     assert.equal(elapsed(3_725_000), '62:05');
@@ -51,6 +60,7 @@ test("the output's lines: each step, a part's start and end, an object that fail
     const line = (l: JobLine) => outputLine('Full export of Line', l);
     assert.equal(line({ type: 'started', pid: 7 }), 'Full export of Line: started, process 7');
     assert.equal(line({ type: 'step', step: 'tia_status' }), 'Full export of Line: tia status');
+    assert.equal(outputLine('X', { type: 'step', step: 'connect' }, ALLOW), `X: connect · ${ALLOW}`);
     assert.equal(line({ type: 'progress', event: { event: 'part', part: 'blocks', device: 'PLC_1', state: 'start' }, progress: {} }),
         'Full export of Line: blocks PLC_1');
     assert.equal(line({ type: 'progress', event: { event: 'part', part: 'blocks', state: 'done', exported: 112, count: 115,
@@ -86,7 +96,7 @@ test('a run started: python of the clone, in its folder, no window; its lines fo
     assert.equal(run.pid, 900);
     assert.deepEqual(changes, ['', 'connect', 'connect 1', 'connect 1']);
     assert.deepEqual(lines, ['info Full export of Line: started, process 900',
-        'info Full export of Line: connect: TIA may ask to allow access, answer it in TIA',
+        'info Full export of Line: connect',
         'info Full export of Line: a line that is no JSON', 'info Full export of Line: done: Exported.']);
     p.end();
     await delay(5);
@@ -105,68 +115,125 @@ test('a run whose stdout ends without a result ends failed, with the last lines 
     assert.deepEqual(lines, ['warn Archive of Line: Traceback (most recent call last):', 'warn Archive of Line: OSError: boom']);
 });
 
-test('what a job waits for: a run here that attaches to TIA, in the words of the job; else the snapshot; '
-    + 'a change report for nothing', async (t) => {
+test('what a job waits for: a run here that attaches to TIA, in the words its started line gives, once they came; '
+    + 'else the snapshot; a change report for nothing', async (t) => {
     const { j, started } = jobs(t);
     j.seen(snapshot([project({ waits: 'Not now: a bridge is connected to this TIA.' }), project({ name: 'Other' })]));
     assert.equal(j.waits('Line', 'archive'), 'Not now: a bridge is connected to this TIA.');
     assert.equal(j.waits('Other', 'archive'), '');
     assert.equal(j.waits('Line', 'change-report'), '');
     const run = j.start({ job: 'snapshot-report', project: 'Other', repo: 'C:\\Projects\\Other' });
+    let ready = false;
+    void j.ready().then(() => { ready = true; });
+    await delay(5);
+    assert.equal(ready, false, 'not ready before its words');
+    assert.equal(j.waits('Other', 'archive'), '', 'its words not come: the snapshot');
+    const words = 'Not now: VS Code runs the job snapshot-report of OpenHlc.';
+    started[0].say({ type: 'started', pid: 900, waits: words });
+    await delay(5);
+    assert.equal(ready, true);
     for (const name of ['Line', 'Other']) {
-        assert.equal(j.waits(name, 'full-export'), 'Not now: VS Code runs the job snapshot-report of Other.');
+        assert.equal(j.waits(name, 'full-export'), words);
     }
     const report = j.start({ job: 'change-report', project: 'Line', repo: REPO });
     assert.equal(j.waits('Line', 'change-report'), '');
+    await j.ready();
     // the snapshot made while it ran says so too
-    j.seen(snapshot([project({ waits: 'Not now: VS Code runs the job snapshot-report of Other.' }),
-        project({ name: 'Other', waits: 'Not now: VS Code runs the job snapshot-report of Other.' })]));
+    j.seen(snapshot([project({ waits: words }), project({ name: 'Other', waits: words })]));
     started[0].say({ type: 'result', outcome: 'refused', text: 'Not now.' });
     await run.ended;
-    assert.equal(j.waits('Other', 'list'), '', 'its end: not its words in the snapshot before it ended');
-    j.seen(snapshot([project({ name: 'Other', waits: 'Not now: VS Code runs the job snapshot-report of Other.' })]));
-    assert.equal(j.waits('Other', 'list'), 'Not now: VS Code runs the job snapshot-report of Other.',
-        'a snapshot after its end: its words, whose job runs');
+    for (const name of ['Line', 'Other']) {
+        assert.equal(j.waits(name, 'list'), '', `${name}, its end: not its words in the snapshot before it ended`);
+    }
+    j.seen(snapshot([project({ name: 'Other', waits: words })]));
+    assert.equal(j.waits('Other', 'list'), words, 'a snapshot after its end: its words, whose job runs');
     assert.equal(report.done, false);
 });
 
-test('a job seen running on a project the window has open is followed: its step and progress from each snapshot, '
-    + 'its end the lastJob of the same start', async (t) => {
+test("a project whose folder is not named as its TIA project (zz-441-repo holds OpenHlc): the job's words, the "
+    + "snapshot's of every project, and their end, all of OpenHlc", async (t) => {
+    const { j, started } = jobs(t);
+    const zz = project({ name: 'zz-441-repo', path: 'C:\\Projects\\zz-441-repo' });
+    const other = project({ name: 'Other', path: 'C:\\Projects\\Other' });
+    j.seen(snapshot([zz, other]));
+    const run = j.start({ job: 'archive', project: 'zz-441-repo', repo: zz.path });
+    const words = 'Not now: VS Code runs the job archive of OpenHlc.';
+    started[0].say({ type: 'started', pid: 900, waits: words });
+    await j.ready();
+    assert.equal(j.waits('Other', 'full-export'), words);
+    j.seen(snapshot([{ ...zz, waits: words, job: running({ name: 'archive', caller: 'VS Code' }) },
+        { ...other, waits: words }]));
+    started[0].say({ type: 'result', outcome: 'done', text: 'Archived.' });
+    await run.ended;
+    assert.deepEqual([j.waits('zz-441-repo', 'archive'), j.waits('Other', 'archive')], ['', ''],
+        'each project free again at its end');
+});
+test('a job seen running on a project the window has open is followed: its step, progress and words from each '
+    + 'snapshot, its end the lastJob of the same start', async (t) => {
     const { j, lines } = jobs(t);
     const runs: string[] = [];
     j.onDidStart((r) => runs.push(`${r.title} ${r.attached} ${r.caller} ${r.started}`));
-    j.seen(snapshot([project({ job: running() }), project({ name: 'Closed', path: 'C:\\Projects\\Closed', open: false,
-        job: running() }), project({ name: 'Run', path: 'C:\\Projects\\Run', job: running({ name: 'report-run' }) })]));
+    const words = 'Not now: Other runs the job full-export of OpenHlc.';
+    j.seen(snapshot([project({ job: running(), waits: words }), project({ name: 'Closed', path: 'C:\\Projects\\Closed',
+        open: false, job: running() }), project({ name: 'Run', path: 'C:\\Projects\\Run',
+        job: running({ name: 'report-run', caller: null }) })]));
     assert.deepEqual(runs, [`Full export of Line true Other ${Date.parse('2026-11-28T17:00:00+01:00')}`],
         'not one of a project not open, nor the report run');
     const [run] = j.runs;
     assert.equal(run.step, 'full_export');
+    assert.equal(run.words, words);
     const progress = { part: 'blocks', n: 4, of: 9 };
-    j.seen(snapshot([project({ job: running({ progress }) })]));
+    j.seen(snapshot([project({ job: running({ progress }), waits: words })]));
     assert.deepEqual(run.progress, progress);
-    j.seen(snapshot([project({ job: running({ progress }) })]));
+    j.seen(snapshot([project({ job: running({ progress }), waits: words })]));
     assert.equal(runs.length, 1, 'followed once');
     const last: JobRecord = { job: 'full-export', started: '2026-11-28T17:00:00+01:00', outcome: 'warnings', text: 'Kept 1.' };
     j.seen(snapshot([project({ lastJob: last })]));
     assert.deepEqual(await run.ended, last);
-    assert.deepEqual(lines, ['info Full export of Line: running, Other runs it; followed from now on',
+    assert.deepEqual(lines, ['info Full export of Line: Other runs the job full-export; followed from now on',
         'info Full export of Line: full export', 'info Full export of Line: blocks',
-        'warn Full export of Line: warnings: Kept 1.'], 'each step and part once');
+        'warn Full export of Line: warnings: Kept 1.'], 'each step and part once; the words of what runs, Python\'s');
     j.seen(snapshot([project({ job: running() })]));
     assert.equal(j.runs.length, 0, 'a snapshot made before its end does not follow it again');
 });
-
-test('a followed job that ends with no lastJob of its start is gone; an error of the snapshot ends none', async (t) => {
-    const { j } = jobs(t);
-    j.seen(snapshot([project({ job: running({ caller: null }) })]));
-    const [run] = j.runs;
-    assert.equal(run.caller, 'vc-job');
-    j.seen({ projectsRoot: null, sessionsDir: null, bridges: [], error: 'The worker stopped.' });
-    assert.equal(run.done, false);
-    j.seen(snapshot([project({ lastJob: { started: '2026-11-28T16:00:00+01:00', outcome: 'done' } })]));
-    assert.deepEqual(await run.ended, { outcome: 'failed', text: GONE });
+test('the end of a followed job from two snapshots: as its record ended, also when another job started since; gone '
+    + 'only when its record has no end; not known when its record is gone or another has run since', () => {
+    const START = '2026-11-28T17:00:00+01:00';
+    const LOG = 'C:\\Projects\\_bridge\\report-runs\\Line.vc-job.log';
+    const ended: JobRecord = { job: 'archive', started: START, outcome: 'done', text: 'Archived.' };
+    const other = running({ name: 'archive', started: '2026-11-28T17:05:00+01:00' });
+    // ended, and the next job's record keeps its end: under the same process number too, by its start
+    assert.deepEqual(endOf(START, project({ job: other, lastJob: ended, jobLog: LOG })), ended);
+    assert.deepEqual(endOf(START, project({ lastJob: ended, jobLog: LOG })), ended);
+    // its process ended without an end in its record
+    assert.deepEqual(endOf(START, project({ lastJob: { job: 'archive', started: START }, jobLog: LOG })),
+        { job: 'archive', started: START, outcome: 'failed', text: gone(LOG) });
+    assert.equal(gone(LOG), `The job ended without a word: its process is gone. Its log: ${LOG}`);
+    // another has run since, its record in the place of this one's
+    for (const p of [project({ job: other }), project({ lastJob: { ...ended, started: other.started } }),
+        project({ job: other, lastJob: { started: '2026-11-28T17:03:00+01:00', outcome: 'done' } })]) {
+        assert.deepEqual(endOf(START, p), { outcome: 'ended', text: SINCE });
+    }
+    assert.deepEqual(endOf(START, project()), { outcome: 'ended', text: RECORD_GONE });
 });
 
+test('a followed job ends by the snapshots: gone with the log, its project no longer there; an error of the snapshot '
+    + 'ends none', async (t) => {
+    const { j, lines } = jobs(t);
+    const LOG = 'C:\\Projects\\_bridge\\report-runs\\Line.vc-job.log';
+    j.seen(snapshot([project({ job: running() }), project({ name: 'Other', path: 'C:\\Projects\\Other',
+        job: running() })]));
+    const [line, other] = j.runs;
+    assert.deepEqual([line.caller, other.caller], ['Other', 'Other']);
+    j.seen({ projectsRoot: null, sessionsDir: null, bridges: [], error: 'The worker stopped.' });
+    assert.equal(line.done, false);
+    j.seen(snapshot([project({ lastJob: { job: 'full-export', started: running().started }, jobLog: LOG })]));
+    assert.deepEqual(await line.ended, { job: 'full-export', started: running().started, outcome: 'failed',
+        text: gone(LOG) });
+    assert.deepEqual(await other.ended, { outcome: 'ended', text: NO_PROJECT });
+    assert.deepEqual(lines.slice(-2), [`warn Full export of Line: failed: ${gone(LOG)}`,
+        `warn Full export of Other: ended: ${NO_PROJECT}`]);
+});
 test('a job started here is not followed again from the snapshot while it runs', async (t) => {
     const { j, started } = jobs(t);
     const run = j.start({ job: 'full-export', project: 'Line', repo: REPO });

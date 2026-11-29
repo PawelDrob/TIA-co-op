@@ -4,10 +4,10 @@
 //
 //   withProgress        a notification with progress: its options and each message reported, in order, and whether
 //                       its task has ended (done); the task gets a progress and a token that is never cancelled
-//   showQuickPick       its items' labels and options kept when it is called, items given as a promise once that
-//                       is there; the promise gives the next of jobsUi.answers that is one
-//                       of them (for canPickMany, the items whose labels the answer names), taken from the front, or
-//                       undefined (closed) when there is none. A pick of plain texts with no answer waiting is the
+//   showQuickPick       its items' labels, descriptions and options kept when it is called, items given as a promise
+//                       once that is there; the promise gives the next of jobsUi.answers that is one of them (for
+//                       canPickMany, the items whose labels the answer names), taken from the front, or undefined
+//                       (closed) when there is none. A pick of plain texts with no answer waiting is the
 //                       agents' (agentsStub.ts: agents.pick, agents.picks)
 //   showInputBox        its options kept; the promise gives the next of jobsUi.inputs, or undefined (closed)
 //   extensions.getExtension  the extension jobsUi.extensions holds under the id, else undefined
@@ -22,11 +22,12 @@ export interface Shown {
     done: boolean;
 }
 
-interface Item { label: string }
+interface Item { label: string; description?: string }
 
 export const jobsUi = {
     progress: [] as Shown[],
-    picks: [] as { labels: string[]; options?: { placeHolder?: string; canPickMany?: boolean } }[],
+    picks: [] as { labels: string[]; descriptions: (string | undefined)[];
+        options?: { placeHolder?: string; canPickMany?: boolean } }[],
     answers: [] as (string | string[])[],
     inputs: [] as (string | undefined)[],
     boxes: [] as { prompt?: string; placeHolder?: string }[],
@@ -73,7 +74,8 @@ export const jobsWindow = {
             if (!jobsUi.answers.length && list.every((i) => typeof i === 'string')) {
                 return agentsWindow.showQuickPick(list as string[]);
             }
-            jobsUi.picks.push({ labels: list.map(label), options });
+            jobsUi.picks.push({ labels: list.map(label), descriptions: list.map((i) => (typeof i === 'string' ? undefined
+                : i.description)), options });
             return Promise.resolve(chosen(list, jobsUi.answers.shift(), options?.canPickMany));
         };
         return Array.isArray(items) ? pick(items) : Promise.resolve(items).then(pick);

@@ -66,6 +66,12 @@ PROGRESS_EVERY = 0.5        # seconds: the record takes an object's progress at 
 READER_WAIT = 10            # seconds close waits for the reader of the bridge's stderr after the bridge ended
 
 
+# Of a job's record, what the next record of its repo keeps of it (lastJob) and what the VS Code extension's snapshot
+# gives of how it ended (TiaVsCode\worker\status.py): how it ended and what it left
+LAST_JOB = ('job', 'caller', 'project', 'started', 'ended', 'outcome', 'text', 'warnings', 'failed', 'keptUncommitted',
+            'export', 'exported', 'archive', 'removed', 'kind', 'names', 'commit', 'page', 'unsaved')
+
+
 def going(project, r=None):
     """The words for a run of project that is going on; r, its record when there is one: a job's names who runs it."""
     job = job_of_record(r)
@@ -538,6 +544,35 @@ def folder_of(repo):
     return os.path.basename(os.path.normpath(repo))
 
 
+def project_path(repo, load=st.load_json):
+    """The TIA project the repo was connected to, as connect wrote it in its tiabridge.json (projectPath); None when the
+    file does not read or names none. load: what reads the file (state.load_json), as read_record takes it."""
+    try:
+        path = load(os.path.join(repo, OWN)).get('projectPath')
+    except (OSError, ValueError, AttributeError):
+        return None
+    return path if isinstance(path, str) and path else None
+
+
+def project_name(path):
+    """The name of the TIA project at path: its file's, without .ap20."""
+    return os.path.splitext(os.path.basename(path))[0]
+
+
+def project_of(repo):
+    """The name a record of a run of repo gives its project (project): the TIA project's, else the repo folder's."""
+    path = project_path(repo)
+    return project_name(path) if path else folder_of(repo)
+
+
+def last_job(r):
+    """Of a job's record (not a report run's), what LAST_JOB names; None for a report run's or no record. One whose
+    process ended without an end has no outcome."""
+    if not r or job_of_record(r) == CLIENT:
+        return None
+    return {k: r[k] for k in LAST_JOB if k in r}
+
+
 class Job:
     """What a run does once its bridge is connected to the user's TIA, and its words. This one is the dashboard's report
     run: export, commit, change report, in a repo with every file committed, put back when it cannot commit the whole
@@ -599,14 +634,13 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     mine = read_record(root, folder)
     if mine and mine.get('pid') != pid and is_running(mine, procs):
         return {'outcome': 'refused', 'text': going(mine.get('project') or folder, mine)}
-    try:
-        with open(os.path.join(repo, OWN), encoding='utf-8-sig') as f:
-            path = json.load(f).get('projectPath')
-    except (OSError, ValueError, AttributeError):
-        path = None
-    # a job's record stands where the report run's did: it keeps the last report run, which the dashboard shows
+    path = project_path(repo)
+    # a job's record stands where the report run's did: it keeps the last report run, which the dashboard shows, and
+    # any run's keeps how the job before it ended, which a caller that followed that job reads (lastJob)
     last = None if job.name == CLIENT else last_report_run(mine)
     kept = {'reportRun': last} if last else {}
+    if last_job(mine):
+        kept['lastJob'] = last_job(mine)
     if job.caller:
         kept['caller'] = job.caller
     rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,
@@ -614,9 +648,9 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
     bridge = connecting = None
     refused = False     # connect itself refused, with Not now:
     try:
-        if not isinstance(path, str) or not path:
+        if not path:
             raise Stop('refused', f'Not run: {folder} records no TIA project. {job.no_project}')
-        project = os.path.splitext(os.path.basename(path))[0]
+        project = project_name(path)
         rec.write(project=project)
         why = other_run(root, folder, procs, pid)
         if why:

@@ -1384,6 +1384,28 @@ class ReportRuns(Case):
         self.assertEqual(self.press(), (409, {'ok': False, 'error': 'Not now: a bridge is connected to this TIA.'}))
         self.assertEqual(self.started, [])
 
+    def test_the_button_waits_while_an_agents_bridge_of_another_repo_is_on_the_tia_that_holds_its_project(self):
+        """As the run checks it once tia_status names the TIA: a bridge on that TIA. Its repo's tiabridge.json and the
+        project it is bound to say that its TIA holds this project; a TIA closed, or another project bound, do not."""
+        project = os.path.join('C:' + os.sep, 'P', 'zzPlant', 'zzPlant.ap20')
+        for repo in ('zz-line', 'zz-other'):
+            os.makedirs(os.path.join(self.root, repo), exist_ok=True)
+            with open(os.path.join(self.root, repo, 'tiabridge.json'), 'w', encoding='utf-8') as f:
+                json.dump({'projectPath': project}, f)
+        self.procs.add(300, memory=3 * 2**30, cpu=10.0)
+        s = self.bridge(200, repo=os.path.join(self.root, 'zz-other'), tia=300, project='zzPlant')
+        self.serve()
+        part = self.parts()['run-zz-line']
+        self.assertRegex(part, r'<button [^>]*disabled')
+        self.assertIn('Not now: a bridge is connected to this TIA', plain(part))
+        for case, change in (('another project bound', {'project': 'zzOther'}), ('not bound', {'project': None})):
+            with self.subTest(case):
+                write(st.sessions_dir(self.root), {**s, **change})
+                self.assertNotIn('disabled', self.parts()['run-zz-line'])
+        write(st.sessions_dir(self.root), s)
+        self.procs.procs.pop(300)
+        self.assertNotIn('disabled', self.parts()['run-zz-line'])
+
     def test_a_second_press_starts_no_second_run(self):
         self.serve()
         self.assertEqual(self.press()[0], 200)

@@ -23,7 +23,7 @@ selective-export  export of objects of one kind by name, of one device or librar
 archive           an archive of the project (.zap20) in archives\\ of the repo.
 list              the names of the objects of one kind in TIA, with their folders, in the record: what a caller offers
                   to pick from for a selective-export.
-change-report    the change report of two commits, or of a commit and the working tree, into changes\\reports\\: git
+change-report     the change report of two commits, or of a commit and the working tree, into changes\\reports\\: git
                   only, no TIA, no bridge, no record.
 
 Each progress line of the bridge's stderr is in the record as progress (reportrun.fold_progress), and with --jsonl each
@@ -33,7 +33,8 @@ or use), and the change report's result for change-report.
 
 --detach starts the job as a process of its own (detach) that outlives the command and its caller, with the command's
 stdout and stderr, and ends the command at once, with --jsonl after the line {"type": "started", "pid": <the job's
-process>}: a caller whose children end with it (a Node program: libuv ends them when it ends) reads the job's lines all
+process>, "waits": <the words another job is refused with while this one runs>} (waits for a job that attaches to TIA
+only): a caller whose children end with it (a Node program: libuv ends them when it ends) reads the job's lines all
 the same, until it ends. The job's process gets a console with no window, as the dashboard starts a report run.
 """
 import datetime
@@ -292,6 +293,13 @@ def detach(a):
                             close_fds=True)
 
 
+def going(a):
+    """The words another job is refused with while the job a names runs (reportrun.going), as its record will name it:
+    its job, its caller and its project."""
+    job = job_of(a)
+    return rr.going(rr.project_of(os.path.abspath(a.repo)), {'job': job.name, 'caller': job.caller})
+
+
 def main(a):
     from TiaAgentStatus.procs import WinProcesses
     if getattr(a, 'detach', False):
@@ -306,7 +314,7 @@ def main(a):
                 print(text, flush=True)
             return 1
         if a.jsonl:
-            jsonl({'type': 'started', 'pid': p.pid})
+            jsonl({'type': 'started', 'pid': p.pid, **({'waits': going(a)} if a.job != 'change-report' else {})})
         return 0
     repo = os.path.abspath(a.repo)     # as the record keeps it: an agent's bridge matches its repo by full path
     if a.job == 'change-report':

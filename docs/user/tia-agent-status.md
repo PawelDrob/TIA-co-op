@@ -4,7 +4,7 @@ title: TIA agent status
 description: What the dashboard, the status line and the herdr watcher of TiaAgentStatus show, with an example of each and the limits of what they show, how the dashboard's button makes a change report without an agent, and how a version-control job shows.
 tags: [tia-bridge, agents, herdr, status-line, dashboard, change-report]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T17:16:00-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T18:57:37-05:00 }
 sources:
   - id: code
     resource: ../../TiaAgentStatus/
@@ -96,7 +96,8 @@ The next report, yours or an agent's, starts from that commit.
 A program such as the VS Code extension can run version-control jobs on your open TIA, without an agent: an export of the
 project or of some objects, an export with its commit and change report, or an archive. In VS Code they are commands
 (`TIA: Full Export to Working Tree` and the others), buttons on the title of TIA Changes, and buttons on a project's TIA
-Status tab. How to start one by hand is in [the README](../../TiaAgentStatus/README.md#how-to-use).
+Status tab. An export there first asks you when files not committed in the folders it writes may be written over, and
+names them. How to start one by hand is in [the README](../../TiaAgentStatus/README.md#how-to-use).
 
 While one of them runs, the project's part on the dashboard shows who runs which job in place of the button, with the name the
 program gives itself: for example `VS Code runs the job archive`. Once the job has connected, the line of its bridge

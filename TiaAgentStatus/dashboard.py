@@ -76,6 +76,7 @@ PREVIEW_SECONDS = 1.0
 # A report run just started counts as running this long, or until its record is there: a second press starts none.
 STARTING_SECONDS = 30
 BUTTON = 'Make a change report of TIA now'
+ALLOW_ACCESS = 'TIA may ask to allow access: answer it in TIA.'     # while a run or a job connects
 LEAVE_TIA_EXPORT = 'Leave TIA alone until it ends: an edit made during the export may land in it half.'
 LEAVE_TIA = {'archive': 'Leave TIA alone until it ends: it archives the project.'}     # a job that exports nothing
 # The button's request: JSON with the page's token, which a page of another site can neither read nor send (its Origin
@@ -559,19 +560,35 @@ class Dashboard:
 
     def waits(self, folder, path, rows, runs):
         """Why a report run of the repo cannot start now, '' when it can: a report run or a job of any repo runs, or a
-        report run starts, or a bridge is on that repo (the run itself checks the TIA too, and an agent's bridge on
-        it)."""
+        report run starts, or an agent's bridge is on that repo, or on the TIA that holds its project (on_its_tia). The
+        run itself checks again, and more: it asks TIA which TIA holds the project."""
         for k, r in runs.items():
             if reportrun.is_running(r, self.procs) or self.just_started(k, r):
                 return reportrun.going(r.get('project') or k, r)
         for k in self.starting:
             if self.just_started(k, None) and k not in runs:
                 return reportrun.going(k)
-        for r in rows:
-            s = r['state']
-            if not r.get('orphan') and s.get('client') not in reportrun.JOB_CLIENTS and st.same_path(s.get('repo'), path):
-                return reportrun.BRIDGE_ON_IT
+        agents = [r for r in rows if not r.get('orphan') and r['state'].get('client') not in reportrun.JOB_CLIENTS]
+        if any(st.same_path(r['state'].get('repo'), path) for r in agents) or self.on_its_tia(path, agents):
+            return reportrun.BRIDGE_ON_IT
         return ''
+
+    def on_its_tia(self, path, agents):
+        """Whether a bridge of agents, of another repo, is on the TIA that holds the project of the repo at path, as its
+        state file and its repo's tiabridge.json say it: its TIA runs, and it is bound to a project of that name whose
+        path its connect wrote is that project's. A bridge not bound yet, or with no repo, says no path: the run finds
+        it by the TIA that tia_status names."""
+        bound = [r['state'] for r in agents if r['state'].get('tia') and r.get('info') and r['state'].get('repo')
+                 and isinstance(r['state'].get('project'), str)]
+        mine = self.project_path(path) if bound else None
+        if not mine:
+            return False
+        name = reportrun.project_name(mine).casefold()
+        return any(s['project'].casefold() == name and st.same_path(self.project_path(s['repo']), mine) for s in bound)
+
+    def project_path(self, repo):
+        """The TIA project of a repo, as its connect wrote it (reportrun.project_path)."""
+        return reportrun.project_path(repo)
 
     def start(self, name):
         """Starts a report run of the project the page names: (status, '' or why not)."""
@@ -970,7 +987,7 @@ def run_html(view, name, now):
         what, _, time_ = run_words(view, now)
         out = [f'<p class="run"><b>{MARKS["run"]} {esc(what)}: {esc(view["doing"])}</b> <span class="time">{esc(time_)}</span></p>']
         if view.get('step') == 'connect':
-            out.append('<p class="run plain">TIA may ask to allow access: answer it in TIA.</p>')
+            out.append(f'<p class="run plain">{ALLOW_ACCESS}</p>')
         out.append(f'<p class="run plain">{esc(LEAVE_TIA.get(view["job"], LEAVE_TIA_EXPORT))}</p>')
         return ''.join(out)
     off = ' disabled' if view['waits'] else ''

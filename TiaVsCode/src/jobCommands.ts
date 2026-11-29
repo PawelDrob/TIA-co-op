@@ -10,8 +10,16 @@
 //
 // Each takes the name of a project (the TIA Status tab's buttons give theirs), else the project the window has open,
 // else one picked from the projects. A job that cannot start now says why at once, in a warning, and starts nothing:
-// the words of Jobs.waits, which are the job's own. Snapshot & change report says first, modal, what it puts back when
-// its export or commit fails, and starts only on Start.
+// the words of Jobs.waits, which are the job's own, once a run started here has them (Jobs.ready). What each says
+// first, modal, and starts only on Start (Escape and closing start nothing):
+//   - Snapshot & change report: what it puts back when its export or commit fails
+//   - Full export, every object and Selective export: the files not committed in the folders the export writes
+//     (EXPORT_DIRS), changed or new, staged or not (git.ts, uncommitted), when there are any: the export writes the
+//     file of each object TIA holds over such a file, and git cannot bring it back. Which objects TIA holds is not
+//     guessed: every such file counts. None: the job starts with no question
+// Create change report picks "after" (the working tree, a branch or tag, a commit of the last 50), then "before":
+// first the commit before "after" (HEAD for the working tree, else the first parent of its tip), then the branches and
+// tags, each that is not in the history of "after" said so, then the commits of that history before it.
 //
 // While a job runs, started here or seen running (Jobs.onDidStart), a notification shows its progress
 // (progressText), again at each line and each second; its lines go to the TIA Bridge output (jobs.ts). At its end:
@@ -23,7 +31,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { git } from './git';
+import { git, uncommitted } from './git';
 import { done, JOBS, type JobName, type JobRun, type Jobs, type JobSpec, progressText } from './jobs';
 import { REPORTS } from './repos';
 import type { CommitPage, JobRecord, Log, ProjectLine, StatusSnapshot } from './workerClient';
@@ -34,7 +42,6 @@ export const SNAPSHOT = 'tiaCoop.snapshotReport';
 export const CHANGE_REPORT = 'tiaCoop.createChangeReport';
 export const SELECTIVE = 'tiaCoop.selectiveExport';
 export const ARCHIVE = 'tiaCoop.archiveProject';
-export const JOB_COMMANDS = [FULL_EXPORT, FULL_EXPORT_EVERY, SNAPSHOT, CHANGE_REPORT, SELECTIVE, ARCHIVE] as const;
 
 export const START = 'Start';
 export const OPEN_IN_BROWSER = 'Open in Browser';
@@ -42,38 +49,85 @@ export const SHOW_OUTPUT = 'Show Output';
 export const FROM_TIA = 'Pick from the names in TIA';
 export const TYPED = 'Type names or wildcards';
 export const WORKING_TREE = 'Working tree';
+const NAMED = 5;                     // files named in the question before an export
+
+// The folders the bridge's export writes, each kind's (TiaBridge\Tools\*.ps1: Register-ObjectKind's dir; a test holds
+// them to it); under plc\ and hmi\ with the device's folder between when the project has several (Get-KindRelDir)
+export const EXPORT_DIRS: readonly string[] = [
+    'plc\\blocks', 'plc\\forcetables', 'plc\\supervisions', 'plc\\systemblocks', 'plc\\tags', 'plc\\technology',
+    'plc\\types', 'plc\\watchtables',
+    'hmi\\connections', 'hmi\\cycles', 'hmi\\global', 'hmi\\graphiclists', 'hmi\\popups', 'hmi\\screens',
+    'hmi\\scripts', 'hmi\\slideins', 'hmi\\tags', 'hmi\\templates', 'hmi\\textlists',
+    'project\\alarmclasses', 'project\\diagnostics', 'project\\graphics', 'project\\texts',
+    'library\\faceplates', 'library\\mastercopies', 'library\\types',
+];
 
 // The kinds the bridge exports by name, as its list and export take them (TiaBridge\Tools\Plc.ps1, Hmi.ps1,
-// Library.ps1: Register-ObjectKind; a test holds the names to them), with the words of their description
-export const EXPORT_KINDS: readonly { kind: string; what: string }[] = [
-    { kind: 'block', what: 'FB, FC, OB' },
-    { kind: 'db', what: 'global, instance and array DBs' },
-    { kind: 'type', what: 'PLC data types (UDT)' },
-    { kind: 'plc_tag_table', what: 'PLC tag tables' },
-    { kind: 'watch_table', what: 'watch tables' },
-    { kind: 'technology_object', what: 'technology objects' },
-    { kind: 'hmi_screen', what: 'screens' },
-    { kind: 'hmi_template', what: 'templates' },
-    { kind: 'hmi_popup', what: 'pop-up screens' },
-    { kind: 'hmi_tag_table', what: 'HMI tag tables' },
-    { kind: 'hmi_textlist', what: 'device text lists' },
-    { kind: 'hmi_cycle', what: 'cycles' },
-    { kind: 'library_type', what: 'project library types' },
+// Library.ps1: Register-ObjectKind; a test holds the names and folders to them), with the words of their description
+// and the folder each writes
+export const EXPORT_KINDS: readonly { kind: string; what: string; dir: string }[] = [
+    { kind: 'block', what: 'FB, FC, OB', dir: 'plc\\blocks' },
+    { kind: 'db', what: 'global, instance and array DBs', dir: 'plc\\blocks' },
+    { kind: 'type', what: 'PLC data types (UDT)', dir: 'plc\\types' },
+    { kind: 'plc_tag_table', what: 'PLC tag tables', dir: 'plc\\tags' },
+    { kind: 'watch_table', what: 'watch tables', dir: 'plc\\watchtables' },
+    { kind: 'technology_object', what: 'technology objects', dir: 'plc\\technology' },
+    { kind: 'hmi_screen', what: 'screens', dir: 'hmi\\screens' },
+    { kind: 'hmi_template', what: 'templates', dir: 'hmi\\templates' },
+    { kind: 'hmi_popup', what: 'pop-up screens', dir: 'hmi\\popups' },
+    { kind: 'hmi_tag_table', what: 'HMI tag tables', dir: 'hmi\\tags' },
+    { kind: 'hmi_textlist', what: 'device text lists', dir: 'hmi\\textlists' },
+    { kind: 'hmi_cycle', what: 'cycles', dir: 'hmi\\cycles' },
+    { kind: 'library_type', what: 'project library types', dir: 'library\\types' },
 ];
 
 export const SNAPSHOT_DETAIL = 'It needs every file of the repo committed, and refuses otherwise. When its export or '
     + 'commit fails, it puts the repo back to its last commit (git reset --hard and git clean, logs\\ kept): a file '
     + 'you save or make in the repo while it runs is lost then. Save nothing there until it has ended.';
 
+// The files of the repo not committed that an export into dirs may write over: under each dir, a device's folder
+// between for plc\ and hmi\. One git call for the folders at the top of them
+export async function overwrites(repo: string, dirs: readonly string[]): Promise<string[]> {
+    const under = dirs.map((d) => {
+        const [top, ...rest] = d.split('\\');
+        const device = top === 'plc' || top === 'hmi' ? '(?:[^/]+/)?' : '';
+        return new RegExp(`^${top}/${device}${rest.join('/')}/`, 'i');
+    });
+    const tops = [...new Set(dirs.map((d) => d.split('\\')[0]))];
+    return (await uncommitted(repo, tops)).filter((f) => under.some((u) => u.test(f)));
+}
+
+// The question before an export over files not committed, or none: its message and detail; error, git's words when
+// it could not say which files
+export function overwriteQuestion(title: string, files: string[], error?: string):
+    { message: string; detail: string } | undefined {
+    if (error) {
+        return { message: `${title} may write over files not committed.`, detail: 'The export writes the file of each '
+            + `object TIA holds, and git could not say which files are not committed: ${error}` };
+    }
+    if (!files.length) {
+        return undefined;
+    }
+    const n = files.length;
+    const named = files.slice(0, NAMED).join(', ') + (n > NAMED ? ` and ${n - NAMED} more` : '');
+    return {
+        message: `${title} may write over ${n === 1 ? 'a file' : `${n} files`} not committed.`,
+        detail: `The export writes the file of each object TIA holds. An edit not committed in such a file is lost, and `
+            + `git cannot bring it back. Not committed in the folders it writes: ${named}. Commit ${n === 1 ? 'it' : 'them'} `
+            + 'first to keep the edits.',
+    };
+}
+
 export interface JobCommandServices {
     jobs: Jobs;
     agents: { latest?: StatusSnapshot; error?: string };
-    worker: { commits(repo: string, skip?: number, limit?: number): Promise<CommitPage> };
+    worker: { commits(repo: string, skip?: number, limit?: number, rev?: string): Promise<CommitPage> };
     wrote: (repo: string) => void;
     showOutput: () => void;
     showError: (e: unknown) => Promise<void>;
     openExternal: (uri: vscode.Uri) => Thenable<boolean>;
     log: Log;
+    overwrites?: typeof overwrites;     // what looks up the files an export may write over (tests: a stand-in)
 }
 
 type Item = vscode.QuickPickItem & { rev?: string; tree?: boolean };
@@ -105,8 +159,9 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         return name ? projects().find((x) => x.name === name) : undefined;
     };
 
-    // Whether the job can start on the project now; when not, why is said
-    const canStart = (project: string, job: JobName): boolean => {
+    // Whether the job can start on the project now, once each run started here has its words; when not, why is said
+    const canStart = async (project: string, job: JobName): Promise<boolean> => {
+        await s.jobs.ready();
         const why = s.jobs.waits(project, job);
         if (why) {
             s.log('info', `${JOBS[job].title} of ${project}: ${why}`);
@@ -116,8 +171,8 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
     };
 
     // A job on the projects root the snapshot read, the one the project's path lies in
-    const start = (spec: JobSpec): JobRun | undefined => {
-        if (!canStart(spec.project, spec.job)) {
+    const start = async (spec: JobSpec): Promise<JobRun | undefined> => {
+        if (!await canStart(spec.project, spec.job)) {
             return undefined;
         }
         try {
@@ -128,23 +183,43 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         }
     };
 
-    // A job that asks nothing more than its project
-    const onProject = (job: JobName, more: Partial<JobSpec> = {}) => async (arg: unknown) => {
+    // Whether an export into dirs may start: at once when it writes over no file not committed, else on Start
+    const overNothing = async (spec: JobSpec, dirs: readonly string[]): Promise<boolean> => {
+        let files: string[] = [];
+        let error: string | undefined;
+        try {
+            files = await (s.overwrites ?? overwrites)(spec.repo, dirs);
+        } catch (e) {
+            error = e instanceof Error ? e.message : String(e);
+        }
+        const q = overwriteQuestion(`${JOBS[spec.job].title} of ${spec.project}`, files, error);
+        return !q || await vscode.window.showWarningMessage(q.message, { modal: true, detail: q.detail }, START) === START;
+    };
+
+    const fullExport = (full: boolean) => async (arg: unknown) => {
         const p = await project(arg);
-        if (p && canStart(p.name, job)) {
-            start({ job, project: p.name, repo: p.path, ...more });
+        const spec: JobSpec | undefined = p && { job: 'full-export', project: p.name, repo: p.path, ...full ? { full } : {} };
+        if (spec && await canStart(spec.project, spec.job) && await overNothing(spec, EXPORT_DIRS)) {
+            await start(spec);
+        }
+    };
+
+    const archive = async (arg: unknown) => {
+        const p = await project(arg);
+        if (p && await canStart(p.name, 'archive')) {
+            await start({ job: 'archive', project: p.name, repo: p.path });
         }
     };
 
     const snapshot = async (arg: unknown) => {
         const p = await project(arg);
-        if (!p || !canStart(p.name, 'snapshot-report')) {
+        if (!p || !await canStart(p.name, 'snapshot-report')) {
             return;
         }
         const chosen = await vscode.window.showWarningMessage(`Snapshot & change report of ${p.name}: exports the `
             + 'project from TIA, commits it and makes a change report.', { modal: true, detail: SNAPSHOT_DETAIL }, START);
         if (chosen === START) {
-            start({ job: 'snapshot-report', project: p.name, repo: p.path });
+            await start({ job: 'snapshot-report', project: p.name, repo: p.path });
         }
     };
 
@@ -160,37 +235,57 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
             void s.showError(e);
             return;
         }
-        const refs = (await git(p.path, ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/tags'])
-            .catch(() => '')).split(/\r?\n/).filter(Boolean);
-        const revs: Item[] = [
-            ...refs.map((r) => ({ label: r, description: 'branch or tag', rev: r })),
-            ...commits.map((c) => ({ label: `${c.short} ${c.subject}`, description: `${c.author}, ${c.date}`, rev: c.short })),
-        ];
         if (!commits.length) {
             void vscode.window.showWarningMessage(`${p.name} has no commit: nothing to compare.`);
             return;
         }
-        const after = await vscode.window.showQuickPick<Item>(
-            [{ label: WORKING_TREE, description: 'the files as they are now', tree: true }, ...revs],
-            { placeHolder: 'After: what the change report shows as new' });
+        const refsOf = async (merged?: string) => (await git(p.path, ['for-each-ref', '--format=%(refname:short)',
+            ...merged ? [`--merged=${merged}`] : [], 'refs/heads', 'refs/tags']).catch(() => '')).split(/\r?\n/).filter(Boolean);
+        const commitItem = (c: CommitPage['commits'][number]): Item =>
+            ({ label: `${c.short} ${c.subject}`, description: `${c.author}, ${c.date}`, rev: c.short });
+        const refs = await refsOf();
+        const after = await vscode.window.showQuickPick<Item>([
+            { label: WORKING_TREE, description: 'the files as they are now', tree: true },
+            ...refs.map((r) => ({ label: r, description: 'branch or tag', rev: r })), ...commits.map(commitItem),
+        ], { placeHolder: 'After: what the change report shows as new' });
         if (!after) {
             return;
         }
-        // first the commit before it: HEAD for the working tree, else its parent
-        const i = commits.findIndex((c) => c.short === after.rev);
-        const first = after.tree ? commits[0]?.short : commits.find((c) => c.sha === commits[i]?.parents[0])?.short;
-        const before = await vscode.window.showQuickPick<Item>(
-            [...revs.filter((r) => r.rev === first), ...revs.filter((r) => r.rev !== first && r.rev !== after.rev)],
+        // the history of "after": HEAD's for the working tree, with HEAD; else that of its tip, without it
+        let history = commits;
+        let first: CommitPage['commits'][number] | undefined = commits[0];
+        if (!after.tree) {
+            try {
+                const page = (await s.worker.commits(p.path, 0, 51, after.rev)).commits;
+                first = page.find((c) => c.sha === page[0]?.parents[0]);
+                history = page.slice(1);
+            } catch (e) {
+                void s.showError(e);
+                return;
+            }
+        }
+        const ancestors = new Set(await refsOf(after.tree ? 'HEAD' : after.rev));
+        const items: Item[] = [
+            ...first ? [commitItem(first)] : [],
+            ...refs.filter((r) => r !== after.rev).map((r) => ({ label: r, rev: r, description: ancestors.has(r)
+                ? 'branch or tag' : `branch or tag, not in the history of ${after.tree ? 'HEAD' : after.label}` })),
+            ...history.filter((c) => c !== first).map(commitItem),
+        ];
+        if (!items.length) {
+            void vscode.window.showWarningMessage(`${after.label} has no commit before it: nothing to compare.`);
+            return;
+        }
+        const before = await vscode.window.showQuickPick<Item>(items,
             { placeHolder: 'Before: what the change report compares it with' });
         if (before) {
-            start({ job: 'change-report', project: p.name, repo: p.path, rev1: before.rev,
+            await start({ job: 'change-report', project: p.name, repo: p.path, rev1: before.rev,
                 rev2: after.tree ? undefined : after.rev, workingTree: after.tree });
         }
     };
 
     const selective = async (arg: unknown) => {
         const p = await project(arg);
-        if (!p || !canStart(p.name, 'selective-export')) {
+        if (!p || !await canStart(p.name, 'selective-export')) {
             return;
         }
         const kind = await vscode.window.showQuickPick(EXPORT_KINDS.map((k) => ({ label: k.kind, description: k.what })),
@@ -211,13 +306,13 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         ], { placeHolder: `Which ${kind.label} objects` });
         let names: string[] | undefined;
         if (how?.label === FROM_TIA) {
-            const run = start({ job: 'list', project: p.name, repo: p.path, kind: kind.label, device });
+            const run = await start({ job: 'list', project: p.name, repo: p.path, kind: kind.label, device });
             const r = run && await run.ended;
             if (!r || r.outcome !== 'done') {
                 return;
             }
             if (!r.names?.length) {
-                void vscode.window.showInformationMessage(`TIA holds no ${kind.label} objects in ${p.name}`
+                void vscode.window.showInformationMessage(`TIA holds no ${kind.label} objects in ${r.project ?? p.name}`
                     + `${device ? ` on ${device}` : ''}.`);
                 return;
             }
@@ -230,8 +325,10 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
                 + 'wildcards with * and ?, separated by commas', placeHolder: 'Pump, Main*' });
             names = typed?.split(',').map((n) => n.trim()).filter(Boolean);
         }
-        if (names?.length) {
-            start({ job: 'selective-export', project: p.name, repo: p.path, kind: kind.label, names, device });
+        const spec: JobSpec = { job: 'selective-export', project: p.name, repo: p.path, kind: kind.label, names, device };
+        const dir = EXPORT_KINDS.find((k) => k.kind === kind.label)!.dir;
+        if (names?.length && await overNothing(spec, [dir])) {
+            await start(spec);
         }
     };
 
@@ -242,7 +339,8 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
     const follow = (run: JobRun) => {
         void vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: run.title },
             (progress) => {
-                const report = () => progress.report({ message: progressText(run.step, run.progress, Date.now() - run.started) });
+                const report = () => progress.report({ message: progressText(run.step, run.progress,
+                    Date.now() - run.started, s.agents.latest?.words?.allowAccess) });
                 report();
                 const timer = setInterval(report, 1_000);
                 const listening = run.onDidChange(report);
@@ -284,12 +382,12 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
     return [
         { dispose: () => { closed = true; close(); } },
         s.jobs.onDidStart(follow),
-        vscode.commands.registerCommand(FULL_EXPORT, onProject('full-export')),
-        vscode.commands.registerCommand(FULL_EXPORT_EVERY, onProject('full-export', { full: true })),
+        vscode.commands.registerCommand(FULL_EXPORT, fullExport(false)),
+        vscode.commands.registerCommand(FULL_EXPORT_EVERY, fullExport(true)),
         vscode.commands.registerCommand(SNAPSHOT, snapshot),
         vscode.commands.registerCommand(CHANGE_REPORT, changeReport),
         vscode.commands.registerCommand(SELECTIVE, selective),
-        vscode.commands.registerCommand(ARCHIVE, onProject('archive')),
+        vscode.commands.registerCommand(ARCHIVE, archive),
     ];
 }
 
@@ -314,12 +412,12 @@ export async function refreshGitView(repo: string): Promise<void> {
 
 // The devices of a kind's scope that connect wrote in the repo's tiabridge.json: hmiDevices for an HMI kind,
 // plcDevices for a PLC kind, none for a library; [] when the file does not read
-export function devicesOf(repo: string, kind: string): string[] {
+function devicesOf(repo: string, kind: string): string[] {
     if (kind === 'library_type') {
         return [];
     }
     try {
-        const j = JSON.parse(fs.readFileSync(path.join(repo, 'tiabridge.json'), 'utf8').replace(/^﻿/, '')) as
+        const j = JSON.parse(fs.readFileSync(path.join(repo, 'tiabridge.json'), 'utf8').replace(/^\uFEFF/, '')) as
             Record<string, unknown>;
         const list = j[kind.startsWith('hmi_') ? 'hmiDevices' : 'plcDevices'];
         return Array.isArray(list) ? list.filter((d): d is string => typeof d === 'string') : [];

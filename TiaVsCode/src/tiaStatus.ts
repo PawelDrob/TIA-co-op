@@ -152,7 +152,7 @@ export function page(name: string, parts: Parts, titles: Titles): string {
 }
 
 // The buttons of the jobs on a project (BUTTONS), those that wait disabled, and why under them; '' with no jobs
-export function jobsHtml(name: string, jobs: TabJobs | undefined): string {
+function jobsHtml(name: string, jobs: TabJobs | undefined): string {
     if (!jobs) {
         return '';
     }

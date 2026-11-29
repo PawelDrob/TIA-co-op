@@ -22,7 +22,7 @@ status_snapshot, each tick of the extension:
             thing (NEED_KEYS), the same while it is the same thing
   projects  the dashboard's list in its order, what needs a person first: [{name, path, open, when, row, line, state,
             more, clients, bridges, calls, lastCall, reports, reportsKey, previews, agents, memory, job, lastJob,
-            waits}]
+            waits, jobLog}]
               row       what the row says in the end: {kind, mark, text}: the state and its words, but while a report
                         run or a job runs and no need is on the project, that run: "editor-a runs the job archive:
                         connect 0:12"
@@ -37,12 +37,16 @@ status_snapshot, each tick of the extension:
               job       while a report run or a job runs: {what, doing, time, name, caller, started, step,
                         progress}, else None; name the record's job (report-run for the dashboard's run, whose caller
                         is None), step and progress as the record has them (reportrun.fold_progress)
-              lastJob   once a job of a program (vcjob.py) has ended, and until the next run or job of the repo: how
-                        its record ends (LAST_JOB: job, caller, outcome, text, warnings, failed, keptUncommitted, ...),
-                        else None; a report run's end is the run part's (status_project)
+              lastJob   how the last job of a program (vcjob.py) on the repo ended (reportrun.LAST_JOB: job, caller,
+                        project, started, outcome, text, warnings, failed, keptUncommitted, ...): once it has ended,
+                        its record's, with no outcome when its process ended without an end; while the next run or
+                        job runs, the one that run's record keeps; else None. A report run's end is the run part's
+                        (status_project)
               waits     why a job that attaches to TIA cannot start on the project now, in the words of its own
-                        refusal, '' when it can: a report run or a job of any project runs, or an agent's bridge is on
-                        the repo (Dashboard.waits). The job checks again, and more: the TIA, the files
+                        refusal, '' when it can: a report run or a job of any project runs, named as its record names
+                        its project (the TIA project's name), or an agent's bridge is on the repo, or on the TIA that
+                        holds its project (Dashboard.waits). The job checks again, and more: the TIA, the files
+              jobLog    the log of the bridge of the repo's jobs: <projects root>\\_bridge\\report-runs\\<folder>.vc-job.log
               reportsKey  changes when what status_project gives of its change reports can: a page added, removed,
                         replaced or written again in place, what its change_report call compared, its commit's subject
                         given by git, or git to be asked for it again
@@ -52,7 +56,8 @@ status_snapshot, each tick of the extension:
   opened    the names of the projects that a folder of workspace is, or lies in, in the order of workspace
   words     the views' words that are the dashboard's (WORDS): of a bridge with no project in the needs, of the
             sections of the bridges with no project and of the TIAs no bridge holds, of a root with no project yet and
-            how one comes (noneHow, with the projects root); and the worker's of a project with no change report
+            how one comes (noneHow, with the projects root), of what TIA may ask while a job connects (allowAccess);
+            and the worker's of a project with no change report
 
 status_project, for the TIA Status tab of one project: parts are the dashboard's own html of each part (summary, now,
 tia, preview, run, reports, history), from the snapshot's last round (one first if none was made); the run part shows
@@ -136,6 +141,7 @@ from TiaAgentStatus import dashboard
 from TiaAgentStatus import reportrun
 from TiaAgentStatus import state
 from TiaAgentStatus import statusline
+from TiaAgentStatus import vcjob
 
 
 # A file or folder seen this long after its time may change again within the same tick of the file system's clock,
@@ -334,6 +340,13 @@ class TiaDashboard(dashboard.Dashboard):
         self.runs = reportrun.records(self.root, self.files.reader(state.load_json))
         return self.runs
 
+    def project_path(self, repo):
+        """The TIA project of a repo (reportrun.project_path), its tiabridge.json read through Files; a repo with none is
+        not opened."""
+        if not os.path.isfile(os.path.join(repo, reportrun.OWN)):
+            return None
+        return reportrun.project_path(repo, self.files.reader(state.load_json))
+
     def running_previews(self):
         """The previews that run (dashboard.previews), a server that answered asked again only when its record
         changed, one that gave no answer PREVIEW_RETRY later, then each time twice as long, at most PREVIEW_RETRY_MAX:
@@ -488,7 +501,9 @@ class Status:
             return {'projectsRoot': None, 'sessionsDir': None, 'bridges': [], 'error': str(ex)}
         m = tia_dashboard.read()
         now = m['now']
-        projects = [project_json(p, now, record_of(tia_dashboard.runs, p['name'])) for p in m['found']]
+        projects = [project_json(p, now, record_of(tia_dashboard.runs, p['name']),
+                                 os.path.join(reportrun.runs_dir(tia_dashboard.root), p['name'] + vcjob.LOG))
+                    for p in m['found']]
         free = [free_json(a, r) for a, r in zip(m['free'], m['free_rows'])]
         keys = {id(a): j['key'] for p, j in zip(m['found'], projects) for a, j in zip(p['agents'], j['agents'])}
         keys.update({id(a): j['key'] for a, j in zip(m['free'], free)})
@@ -606,11 +621,12 @@ def free_json(a, r):
                 rest=dashboard.SEP.join(w for w in [*j['tiaTexts'], a['note']] if w))
 
 
-# the words of the views: the dashboard's of a bridge with no project in the needs, of the sections of the bridges with no
-# project and of the TIAs no bridge holds, of a projects root with no project yet; the worker's of a project with no
-# change report
+# the words of the views: the dashboard's of a bridge with no project in the needs, of the sections of the bridges
+# with no project and of the TIAs no bridge holds, of a projects root with no project yet, of what TIA may ask while a
+# job connects; the worker's of a project with no change report
 WORDS = {'free': dashboard.FREE_WHERE, 'freeTitle': dashboard.FREE_TITLE, 'looseTitle': dashboard.LOOSE_TITLE,
-         'looseNote': dashboard.LOOSE_NOTE, 'none': dashboard.NO_PROJECT_YET, 'noReports': NO_REPORT}
+         'looseNote': dashboard.LOOSE_NOTE, 'none': dashboard.NO_PROJECT_YET, 'noReports': NO_REPORT,
+         'allowAccess': dashboard.ALLOW_ACCESS}
 
 
 def record_of(runs, name):
@@ -619,20 +635,25 @@ def record_of(runs, name):
     return next((r for k, r in runs.items() if k.casefold() == name.casefold()), None)
 
 
-# Of a job's record that has ended, what lastJob gives: how it ended and what it left
-LAST_JOB = ('job', 'caller', 'started', 'ended', 'outcome', 'text', 'warnings', 'failed', 'keptUncommitted', 'export',
-            'exported', 'archive', 'removed', 'kind', 'names', 'commit', 'page', 'unsaved')
-
-
 def waits(p, record):
     """Why a job that attaches to TIA cannot start on the project p now, '' when it can, in the words the job's own
-    refusal has: a report run or a job of any repo runs (this one's too), or a bridge of an agent is on the repo."""
+    refusal has: a report run or a job of any repo runs (this one's too, named as its record names its project), or a
+    bridge of an agent is on the repo or on the TIA that holds its project (Dashboard.waits)."""
     if p['run']['running']:
-        return reportrun.going(p['name'], record)
+        return reportrun.going((record or {}).get('project') or p['name'], record)
     return p['run']['waits']
 
 
-def project_json(p, now, record=None):
+def last_job(record, running):
+    """How the last job of a program on the repo ended (reportrun.last_job): while a run or a job runs, the one its
+    record keeps of the job before it; else the record's own, without outcome when its process ended without an end."""
+    if running:
+        kept = (record or {}).get('lastJob')
+        return kept if isinstance(kept, dict) else None
+    return reportrun.last_job(record)
+
+
+def project_json(p, now, record=None, log=None):
     s, more, when = dashboard.row_state(p, now)
     agents = [agent_json(a, r) for a, r in zip(p['agents'], p['rows'])]
     clients = []
@@ -640,14 +661,12 @@ def project_json(p, now, record=None):
         if a['client'] and a['client'] not in clients:
             clients.append(a['client'])
     run = p['run']
-    job = ended = None
+    job = None
     if run['running']:
         what, doing, time_ = dashboard.run_words(run, now)
         job = {'what': what, 'doing': doing, 'time': time_, 'name': reportrun.job_of_record(record),
                'caller': reportrun.caller_of(record) if run['job'] else None, 'started': (record or {}).get('started'),
                'step': (record or {}).get('step'), 'progress': (record or {}).get('progress')}
-    elif record and record.get('ended') and reportrun.job_of_record(record) != reportrun.CLIENT:
-        ended = {k: record[k] for k in LAST_JOB if k in record}
     if job and s['kind'] not in ('need', 'fail'):
         text = f'{job["what"]}: {job["doing"]}' + (f' {job["time"]}' if job['time'] else '')
         row = {'kind': 'run', 'mark': dashboard.MARKS['run'], 'text': text}
@@ -659,6 +678,7 @@ def project_json(p, now, record=None):
             'state': s, 'more': more, 'clients': clients, 'bridges': len(p['agents']), 'calls': p['total'],
             'lastCall': {'tool': last['tool'], 'at': last['at'].isoformat(), 'ok': last['ok'], 'what': last['what']}
             if last else None, 'reports': len(p['reports']), 'reportsKey': json.dumps([r['key'] for r in p['reports']]),
-            'previews': len(p['previews']), 'agents': agents, 'job': job, 'lastJob': ended, 'waits': waits(p, record),
+            'previews': len(p['previews']), 'agents': agents, 'job': job, 'lastJob': last_job(record, run['running']),
+            'waits': waits(p, record), 'jobLog': log,
             'memory': [statusline.memory(r['info'].get('memory')) for r in p['rows']
                        if r['state'].get('tia') and r.get('info') and not r.get('orphan')]}
