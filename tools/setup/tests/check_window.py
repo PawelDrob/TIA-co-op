@@ -3,17 +3,18 @@
     python tools\\setup\\tests\\check_window.py --out <folder>
 
 A fresh clone of this tree (with its changes not yet committed) in a temp folder, with a temp home, Claude config and
-local app data, fake claude on the PATH: the first double-click (wscript.exe Setup.wsf) makes the .venv with uv sync and
+local app data, fake claude and fake code (VS Code's command line) on the PATH, and a stand-in .vsix of the extension in
+the clone: the first double-click (wscript.exe Setup.wsf) makes the .venv with uv sync and
 opens page 1; the window pictures every page, presses every button that changes something (the viewer under a test key,
 the dashboards on free ports: the development dashboard's port held by another program, the TIA dashboard started for
 real from the temp clone) and finishes. The second double-click must open the menu. The ones after picture states:
-with no claude on the PATH (without-claude); the rows of the folder, the server and the viewer each with a change to
-make (three_rows); the folder as a second clone on it finds it (rules_there); the server registered for this folder
-only (this_folder_only); another folder stored while the first is typed, and this folder's server another command
+with no claude and no code on the PATH (without-claude); the rows of the folder, the server and the viewer each with a
+change to make, and the extension's clone to set (three_rows); the folder as a second clone on it finds it, and the
+extension's clone set (rules_there); the server registered for this folder only (this_folder_only); another folder stored while the first is typed, and this folder's server another command
 (another_folder_stored); the server of this folder this clone's or another command while your Windows user's is another
 clone's, with the viewer of another clone and a folder that is no full path (servers); a projectsRoot that names no
-folder with the field emptied (no-folder); Claude Code's state and the bridge's settings that cannot be read
-(unreadable). All the while it watches the hidden desktop for console windows: the first run's uv sync may
+folder with the field emptied (no-folder); Claude Code's state, the bridge's settings and VS Code's that cannot be
+read (unreadable). All the while it watches the hidden desktop for console windows: the first run's uv sync may
 have one, the second run none. Pictures and done.txt of each run go to a folder of its own under <folder>. It starts
 no TIA, writes nothing of the real user's, and ends the dashboard it started by its Windows process number.
 """
@@ -156,13 +157,14 @@ def fresh_clone(temp):
 
 
 def environment(temp):
-    """A temp home (Cursor's and Codex's settings), Claude config, app data (VS Code's) and local app data; fake claude, git
-    and uv on the PATH; uv's cache of this user, so
-    that uv sync downloads nothing again."""
+    """A temp home (Cursor's and Codex's settings), Claude config, app data (VS Code's) and local app data; fake claude,
+    fake code, git and uv on the PATH; uv's cache of this user, so that uv sync downloads nothing again. fake code keeps
+    the extensions it installs in the temp folder: nothing reaches this PC's VS Code."""
     fakes = temp / 'fakes'
     fakes.mkdir()
-    shutil.copy(HERE / 'fake_claude.py', fakes)
-    (fakes / 'claude.cmd').write_text(f'@"{sys.executable}" "%~dp0fake_claude.py" %*\n')
+    for fake in ('claude', 'code'):
+        shutil.copy(HERE / f'fake_{fake}.py', fakes)
+        (fakes / f'{fake}.cmd').write_text(f'@"{sys.executable}" "%~dp0fake_{fake}.py" %*\n')
     for folder in ('home', 'home/.claude', 'local', 'appdata'):
         (temp / folder).mkdir()
     uv = shutil.which('uv')
@@ -173,13 +175,23 @@ def environment(temp):
             'ProgramFiles(x86)', 'windir', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'USERNAME', 'USERDOMAIN', 'COMPUTERNAME')
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env.update(PATH=os.pathsep.join(path), USERPROFILE=str(temp / 'home'), HOME=str(temp / 'home'), CLAUDE_CONFIG_DIR=str(temp / 'home' / '.claude'),
-               LOCALAPPDATA=str(temp / 'local'), APPDATA=str(temp / 'appdata'), UV_CACHE_DIR=cache)
+               LOCALAPPDATA=str(temp / 'local'), APPDATA=str(temp / 'appdata'), UV_CACHE_DIR=cache, FAKE_CODE_DIR=str(temp / 'vscode-state'))
+    if Path(shutil.which('code', path=env['PATH'])).parent != fakes:
+        raise SystemExit(f'another code than the fake one is on the PATH of the check: {env["PATH"]}')
     return env
+
+
+def vscode_settings(temp, text):
+    """VS Code's settings of the temp app data."""
+    path = temp / 'appdata' / 'Code' / 'User' / 'settings.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8')
 
 
 def three_rows(temp, key):
     """After the first run: one allow rule taken out by hand, the user's tia another clone's, the viewer not registered
-    with "Open with" naming another program. The rows of the folder, the server and the viewer then each show a change."""
+    with "Open with" naming another program, VS Code's settings with no clone. The rows of the folder, the server, the
+    viewer and the extension then each show a change."""
     config = temp / 'home' / '.claude'
     user = json.loads((config / 'settings.json').read_text(encoding='utf-8'))
     user['permissions']['allow'] = user['permissions']['allow'][1:]
@@ -189,6 +201,7 @@ def three_rows(temp, key):
     (config / '.claude.json').write_text(json.dumps(state), encoding='utf-8')
     register.unregister(key + r'\Classes', notify=False)
     register.write_value(key + r'\UserChoice', '', 'Other.Editor', 'ProgId')
+    vscode_settings(temp, '{\n    "editor.fontSize": 14\n}\n')
 
 
 def rules_there(temp, clone):
@@ -273,6 +286,7 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix='setup-window-check-', ignore_cleanup_errors=True) as folder:
         temp = Path(folder)
         clone = fresh_clone(temp)
+        (clone / 'TiaVsCode' / 'tia-vscode-0.1.0.vsix').write_bytes(b'PK')     # fake code installs it by its name
         env = environment(temp)
         development, tia = free_port(), free_port()
         options = ['--viewer-key', key, '--ports', f'{development},{tia}', '--first-run', str(temp / 'local' / 'first-run.json')]
@@ -291,12 +305,14 @@ def main(argv=None):
             away = (str(temp / 'fakes'), str(Path(shutil.which('uv')).parent))
             kept = [p for p in env['PATH'].split(os.pathsep) if p not in away]
             without_claude = dict(env, PATH=os.pathsep.join([str(only_uv), *kept]))
-            if shutil.which('claude', path=without_claude['PATH']):
-                raise SystemExit(f'claude is still on the PATH of the run without it: {without_claude["PATH"]}')
+            for command in ('claude', 'code'):
+                if shutil.which(command, path=without_claude['PATH']):
+                    raise SystemExit(f'{command} is still on the PATH of the run without it: {without_claude["PATH"]}')
             run(desktop, clone, without_claude, out / 'without-claude', [*options, '--page', '1'], report)
             three_rows(temp, key)
             run(desktop, clone, env, out / 'three-rows', [*options, '--settings'], report)
             rules_there(temp, clone)
+            vscode_settings(temp, json.dumps({'tiaCoop.clonePath': str(clone)}, indent=4))
             run(desktop, clone, env, out / 'rules-there', [*options, '--settings'], report)
             this_folder_only(temp, clone)
             run(desktop, clone, env, out / 'this-folder-only', [*options, '--settings'], report)
@@ -312,6 +328,7 @@ def main(argv=None):
             run(desktop, clone, env, out / 'no-folder', [*options, '--settings', '--snap-folder', ' '], report)
             (temp / 'home' / '.claude' / '.claude.json').write_text('{not json', encoding='utf-8')
             (clone / 'TiaBridge' / 'settings.json').write_text('{not json', encoding='ascii')
+            vscode_settings(temp, '{not json')
             run(desktop, clone, env, out / 'unreadable', [*options, '--settings'], report)
         finally:
             holder.kill()

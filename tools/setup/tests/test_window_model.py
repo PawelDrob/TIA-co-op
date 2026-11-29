@@ -32,7 +32,7 @@ def row(rows, key):
 class Pages(unittest.TestCase):
     def test_each_page_has_a_short_title_and_one_line_that_says_what_it_is(self):
         self.assertEqual(model.PAGES[0][1:], ('Installed', 'Tools used by this repository'))
-        self.assertEqual([k for k, _, _ in model.PAGES], ['installed', 'bridge', 'clients', 'viewer', 'dashboards', 'by-hand'])
+        self.assertEqual([k for k, _, _ in model.PAGES], ['installed', 'bridge', 'clients', 'vscode', 'viewer', 'dashboards', 'by-hand'])
         for key, title, line in model.PAGES:
             self.assertLessEqual(len(title.split()), 2, title)
             self.assertNotIn('.', line, line)

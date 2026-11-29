@@ -11,13 +11,14 @@ import json
 import os
 from dataclasses import dataclass, field
 
-from tools.setup.setup import CLIENTS, WINDOW_OTHER, same_path
+from tools.setup.setup import CLIENTS, TOPIC_EXTENSION, WINDOW_OTHER, same_path
 
 # The pages, in the order of the first run: (key, title, what the page is).
 PAGES = (
     ('installed', 'Installed', 'Tools used by this repository'),
     ('bridge', 'Bridge', 'Where the bridge keeps your TIA projects'),
     ('clients', 'AI clients', 'The programs whose agents start the bridge'),
+    ('vscode', 'VS Code', 'Your TIA exports, changes and agents in VS Code'),
     ('viewer', 'Block viewer', 'Exported blocks opened with a double-click or "Open with"'),
     ('dashboards', 'Dashboards', 'Local pages in your browser'),
     ('by-hand', 'By hand', 'What only you can do'),
@@ -29,10 +30,12 @@ PAGE_TOPICS = {
     'installed': ('uv', 'git', 'TIA Portal', 'Openness group'),
     'bridge': ('projectsRoot',),
     'clients': CLIENT_TOPICS,
+    'vscode': (TOPIC_EXTENSION,),
 }
 
 TITLES = {
     'uv': 'uv', 'git': 'git', 'TIA Portal': 'TIA Portal V20', 'Openness group': 'Openness group', 'projectsRoot': 'Project repos folder',
+    TOPIC_EXTENSION: 'TIA co-op extension',
 }
 
 # What each thing is, in its own row: for a person deciding whether to set it up.
@@ -47,11 +50,13 @@ ABOUT = {
     'Claude Code': 'Its agent starts the bridge as its MCP server tia, and may read, edit and use git in your project repos.',
     'Codex': 'Its agent, in the command line, the IDE extension or the desktop app, starts the bridge as its MCP server tia.',
     WINDOW_OTHER: 'Any other program that starts MCP servers.',
+    TOPIC_EXTENSION: ('In VS Code: exported blocks, tables and screens drawn as the change report draws them, what changed in '
+                      'the TIA objects of a project repo and its history, and what agents do in TIA.'),
     'viewer': 'A double-click on an exported block (.s7dcl) shows it as the change report draws it.',
     'viewer-xml': ("A right-click on a block's SimaticML export (.xml), Open with, Block viewer, shows it as the change report "
                    'draws it. What a double-click on an .xml file opens stays.'),
 }
-OPTIONAL = {*CLIENT_TOPICS, WINDOW_OTHER, 'viewer', 'development', 'tia'}
+OPTIONAL = {*CLIENT_TOPICS, WINDOW_OTHER, TOPIC_EXTENSION, 'viewer', 'development', 'tia'}
 
 KINDS = {'ok': 'ok', 'done': 'ok', 'change': 'todo', 'question': 'todo', 'missing': 'missing', 'warning': 'warning'}
 CHANGE_LABELS = {'VS Code': 'Add', 'Cursor': 'Add', 'Claude Code': 'Register', 'Codex': 'Add', 'projectsRoot': 'Save'}

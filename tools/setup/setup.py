@@ -6,7 +6,9 @@
 Claude Code it also adds the allow rules for the projects folder. Setup checks every client it finds, and adds the server
 only to one named so. It adds Claude Code's missing allow rules without --client too, where Claude Code already starts
 this clone's bridge. --dev also sets up what working on this repo takes: the commit checks, and for Claude Code the
-plugin, the tracked settings and the status line, which it writes without Claude Code on the PATH too.
+plugin, the tracked settings and the status line, which it writes without Claude Code on the PATH too. With VS Code's
+command code on the PATH, setup installs the VS Code extension from the .vsix in TiaVsCode, and names this clone in VS
+Code's settings (tiaCoop.clonePath); without code it skips that and says so, and nothing of it is ever missing.
 
 Exit code 0 is done, 1 something is missing (a question may wait as well), 3 only the question about the projects root waits for an answer.
 
@@ -56,14 +58,17 @@ PROJECT_NAME_WANTED = 30
 TOPIC_GIT, TOPIC_HOOK, TOPIC_PLUGIN, TOPIC_TRACKED, TOPIC_STATUS, TOPIC_ROOT, TOPIC_TIA, TOPIC_GROUP, TOPIC_UV = (
     'git', 'commit hook', 'plugin', 'tracked settings', 'status line', 'projectsRoot', 'TIA Portal', 'Openness group', 'uv')
 TOPIC_VSCODE, TOPIC_CURSOR, TOPIC_CLAUDE, TOPIC_CODEX = 'VS Code', 'Cursor', 'Claude Code', 'Codex'   # CLIENTS holds them
-PREFIXES = {'ok': 'ok       ', 'done': 'done     ', 'warning': 'warning  ', 'missing': 'missing  ', 'offer': 'found    ', 'note': '         '}
+TOPIC_EXTENSION = 'VS Code extension'
+PREFIXES = {'ok': 'ok       ', 'done': 'done     ', 'warning': 'warning  ', 'missing': 'missing  ', 'offer': 'found    ', 'note': '         ',
+            'skipped': 'skipped  '}
 
 
 class Finding:
     """One thing a step found. kind: ok, done, warning, missing, note (a line under the one before it), question,
-    offer (an AI client found that has no server tia, and how the command adds it), or change: a change not made yet,
-    its text saying what it changes and where; make() makes it, from what is there then, and gives the findings of that. A step looks only, and changes nothing until make() is called: setup calls it at
-    once, the window when the person says so.
+    skipped (an optional part left out, and why: no VS Code), offer (an AI client found that has no server tia, and how
+    the command adds it), or change: a change not made yet, its text saying what it changes and where; make() makes it,
+    from what is there then, and gives the findings of that. A step looks only, and changes nothing until make() is
+    called: setup calls it at once, the window when the person says so.
 
     What the window shows, written for it, as text is the command's line: shown, sentences with short paths (short());
     commands, each a command a person or the change runs, one a line; details, what changes one thing a line with full
@@ -1197,6 +1202,166 @@ def codex_step(chosen, write=False):
     return [Finding('done', f'Codex: MCP server tia added to {path}, calls up to {CODEX_TOOL_SECONDS} s', TOPIC_CODEX)]
 
 
+# The VS Code extension of this clone, TiaVsCode: its id (publisher.name of its package.json, a test holds them alike),
+# the .vsix that npm run package writes in its folder, and the setting that names the clone it runs on.
+EXTENSION = 'tia-co-op.tia-vscode'
+EXTENSION_FOLDER = CLONE / 'TiaVsCode'
+VSIX = re.compile(r'tia-vscode-(\d+(?:\.\d+)*)\.vsix', re.IGNORECASE)
+CLONE_PATH = 'tiaCoop.clonePath'
+BUILD_VSIX = f'npm ci, then npm run package, in {EXTENSION_FOLDER} (they need Node.js)'
+
+
+def vscode_settings_file():
+    """VS Code's settings of the user, of its default profile: the file its command Preferences: Open User Settings
+    (JSON) opens."""
+    return app_data() / 'Code' / 'User' / 'settings.json'
+
+
+def version_key(version):
+    return tuple(int(n) for n in version.split('.'))
+
+
+def newest_vsix():
+    """(the .vsix of the extension in its folder, its version) with the highest version, None for none."""
+    found = [(path, VSIX.fullmatch(path.name)[1]) for path in EXTENSION_FOLDER.glob('*.vsix') if VSIX.fullmatch(path.name)]
+    return max(found, key=lambda f: version_key(f[1]), default=None)
+
+
+def installed_extension(code):
+    """(the version of the extension VS Code has installed, None for none; '' or the output of code --list-extensions
+    where it failed)."""
+    status, output = run(code, '--list-extensions', '--show-versions')
+    if status:
+        return None, output or f'exit code {status}'
+    for line in output.splitlines():
+        name, _, version = line.strip().partition('@')
+        if name.lower() == EXTENSION:
+            return version, ''
+    return None, ''
+
+
+def extension_step(write=False):
+    """The extension in VS Code, by VS Code's command line (code): ok when it has the .vsix's version or a newer one, else
+    the .vsix installed. Without code on the PATH, or with no .vsix and none installed, it is skipped: VS Code is no part
+    of what the bridge needs, so nothing of it is missing, and a failure is a warning."""
+    code = shutil.which('code')
+    if not code:
+        return [Finding('skipped', f'{TOPIC_EXTENSION}: no VS Code command (code) on the PATH, so no extension is installed', TOPIC_EXTENSION,
+                        shown='VS Code is not found on this PC. Once it is installed, press Refresh.')]
+    installed, failed = installed_extension(code)
+    if failed:
+        return [Finding('warning', f'{TOPIC_EXTENSION}: code --list-extensions failed:{output_lines(failed)}', TOPIC_EXTENSION,
+                        shown='VS Code did not list its extensions.', details=[failed.strip()])]
+    vsix = newest_vsix()
+    if not vsix:
+        if installed:
+            return [Finding('ok', f'{TOPIC_EXTENSION} {EXTENSION} {installed}', TOPIC_EXTENSION, shown=f'Installed, version {installed}.')]
+        return [Finding('skipped', f'{TOPIC_EXTENSION}: no .vsix in {EXTENSION_FOLDER} to install. To build one: {BUILD_VSIX}; then run this again',
+                        TOPIC_EXTENSION, shown=f'Not installed, and {short(EXTENSION_FOLDER)} holds no .vsix to install. '
+                                               'Build one there with these, which need Node.js, then press Refresh:',
+                        commands=[f'pushd "{EXTENSION_FOLDER}"', 'npm ci', 'npm run package'])]
+    path, version = vsix
+    if installed and version_key(installed) >= version_key(version):
+        newer = f', newer than {path.name}, left as it is' if version_key(installed) > version_key(version) else ''
+        return [Finding('ok', f'{TOPIC_EXTENSION} {EXTENSION} {installed}{newer}', TOPIC_EXTENSION, shown=f'Installed, version {installed}.')]
+    command = subprocess.list2cmdline(['code', '--install-extension', str(path)])
+    if not write:
+        what = f'replaces version {installed} with' if installed else 'installs'
+        return [Finding('change', f'{TOPIC_EXTENSION}: {what} {path.name}, for your Windows user: {command}', TOPIC_EXTENSION,
+                        lambda: extension_step(write=True), label='Update' if installed else 'Install',
+                        shown=(f'Version {installed} is installed. Update installs' if installed else 'Not installed. Install installs')
+                              + f' {path.name} from {short(EXTENSION_FOLDER)}, for your Windows user, with:', commands=[command])]
+    status, output = run(code, '--install-extension', str(path))
+    if status:
+        return [Finding('warning', f'{TOPIC_EXTENSION}: code --install-extension failed:{output_lines(output)}', TOPIC_EXTENSION,
+                        shown='VS Code did not install it.', details=[output.strip()])]
+    return [Finding('done', f'{TOPIC_EXTENSION} {EXTENSION} {version} installed from {path}', TOPIC_EXTENSION,
+                    person_step='VS Code: a window open before setup takes the extension once reloaded (Developer: Reload Window).')]
+
+
+def settings_start(text):
+    """Where the members of a JSON-with-comments object begin, just after its {; -1 where the text starts with no {."""
+    i = 0
+    while i < len(text):
+        if text[i].isspace():
+            i += 1
+        elif text.startswith('//', i):
+            end = text.find('\n', i)
+            i = len(text) if end < 0 else end
+        elif text.startswith('/*', i):
+            end = text.find('*/', i + 2)
+            i = len(text) if end < 0 else end + 2
+        else:
+            return i + 1 if text[i] == '{' else -1
+    return -1
+
+
+def with_clone_path(text, data):
+    """The text of VS Code's settings with tiaCoop.clonePath this clone's folder, the rest of it as it was, comments and
+    layout too: the member written first in the object, or its value written over where the file has one. None where
+    the text read back is not the settings it held with that one value changed, which leaves the file as it is."""
+    value = json.dumps(str(CLONE), ensure_ascii=False)
+    if CLONE_PATH in data:
+        member = re.compile(r'("' + re.escape(CLONE_PATH) + r'"\s*:\s*)("(?:[^"\\]|\\.)*"|null|true|false|-?[0-9][0-9.eE+-]*)')
+        after = member.sub(lambda m: m[1] + value, text, count=1) if len(member.findall(text)) == 1 else None
+    else:
+        start = settings_start(text)
+        newline = '\r\n' if '\r\n' in text else '\n'
+        indent = (re.search(r'\n([ \t]+)\S', text) or [None, '    '])[1]
+        rest = text[start:] if data else newline + text[start:].lstrip()    # an empty object closes on a line of its own
+        after = None if start < 0 else text[:start] + f'{newline}{indent}"{CLONE_PATH}": {value}' + (',' if data else '') + rest
+    if after is None:
+        return None
+    try:
+        back = json.loads(without_comments(after))
+    except ValueError:
+        return None
+    return after if back == {**data, CLONE_PATH: str(CLONE)} else None
+
+
+def clone_path_step(write=False):
+    """tiaCoop.clonePath in VS Code's settings, where the extension is installed: VS Code puts it in a folder of its own,
+    in no clone, so with a project repo open it finds none unless the setting names one. A folder of another clone
+    stays; an empty one, or a value that is no text, takes this clone's. The file keeps its comments and layout
+    (with_clone_path); one it cannot be written into so is left for a person."""
+    code = shutil.which('code')
+    if not code or not installed_extension(code)[0]:
+        return []
+    path = vscode_settings_file()
+    try:
+        data = read_settings(path)[0]
+    except ValueError as e:
+        return [Finding('warning', f'{TOPIC_EXTENSION}: {e}', TOPIC_EXTENSION, shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[str(e)])]
+    stored = data.get(CLONE_PATH)
+    if isinstance(stored, str) and stored.strip() and same_path(stored.strip(), CLONE):
+        return [Finding('ok', f'{TOPIC_EXTENSION}: {CLONE_PATH} is this clone, in {path}', TOPIC_EXTENSION, shown=f'It runs on this clone, as {short(path)} says.')]
+    if isinstance(stored, str) and stored.strip():
+        return [Finding('ok', f"{TOPIC_EXTENSION}: {CLONE_PATH} is {stored}, left as it is. To make it this clone's: set it to {CLONE} in {path}", TOPIC_EXTENSION,
+                        shown=f'It runs on the clone {stored}, as {short(path)} says. To have it run on this one, set its Clone Path to this folder in VS Code.')]
+    member = f'"{CLONE_PATH}": {json.dumps(str(CLONE), ensure_ascii=False)}'
+    raw = path.read_bytes() if path.exists() else b''
+    bom = raw.startswith(b'\xef\xbb\xbf')
+    text = raw.decode('utf-8-sig') if raw.strip() else '{}\n'
+    after = with_clone_path(text, data)
+    if after is None:
+        return [Finding('warning', f'{TOPIC_EXTENSION}: {CLONE_PATH} cannot be written into {path} with the rest of it kept: add it yourself: {member}', TOPIC_EXTENSION,
+                        shown=f'{short(path)} cannot take the clone with the rest of it kept. Add this to it yourself, then press Refresh:', commands=[member],
+                        person_step=f'Add {member} to {path}.')]
+    if not write:
+        return [Finding('change', f'{TOPIC_EXTENSION}: sets {CLONE_PATH} to {CLONE} in {path}, so it runs on this clone with any folder open', TOPIC_EXTENSION,
+                        lambda: clone_path_step(write=True), label='Set',
+                        shown=f'It finds no clone with a project repo open. Set writes this folder as its Clone Path in {short(path)}.',
+                        details=[f'{path}:', member])]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(path.name + '.setup')
+        temp.write_bytes((b'\xef\xbb\xbf' if bom else b'') + after.encode('utf-8'))
+        os.replace(temp, path)
+    except OSError as e:
+        return [Finding('warning', f'{TOPIC_EXTENSION}: writing {path} failed: {e}', TOPIC_EXTENSION)]
+    return [Finding('done', f'{TOPIC_EXTENSION}: {CLONE_PATH} set to {CLONE}, in {path}', TOPIC_EXTENSION)]
+
+
 def claude_starts_this_clone():
     """Claude Code's verdict is ok: this folder's entry tia where it is there, else your Windows user's (claude_here), is
     this clone's, and tia is not turned off in this folder."""
@@ -1321,7 +1486,7 @@ def steps(claude, answer=None, named=None, dev=False):
     core = [git_step, lambda: projects_root_step(answer), tia_step, openness_step]
     clients = [step for name, c in CLIENTS.items() for step in c.steps(claude, c.found() if named is None else name in named)]
     work = [hook_step, (lambda: plugin_step(claude)) if claude else dev_no_claude, tracked_settings_step, status_line_step] if dev else []
-    return core + clients + work
+    return core + clients + [extension_step, clone_path_step] + work
 
 
 def words(names):

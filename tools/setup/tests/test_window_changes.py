@@ -4,11 +4,13 @@ is found there, so the window offers each one's change, as the command makes it 
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
-from tools.setup.tests.test_setup import GIT_ENV, SCRIPT_ARGS, SetupCase, git
+from tools.setup.tests.test_setup import GIT_ENV, HERE, SCRIPT_ARGS, SetupCase, git
 from tools.setup.window import model
 from tools.setup.window.dashboards import Status, dashboards
 
@@ -47,11 +49,11 @@ class TheWindowsChanges(SetupCase):
         look = self.read(setup)
         return model.page_rows(model.with_folder(look, setup, folder) if page == 'bridge' else look, page)
 
-    def press_every_change(self, setup, folder):
+    def press_every_change(self, setup, folder, pages=('installed', 'bridge', 'clients')):
         """Each button that changes something, page by page, as a person presses them, the page read again after each as
         the window does (a button can come only then: Add rules once Register is done); the outcomes."""
         outcomes, pressed = [], set()
-        for page in ('installed', 'bridge', 'clients'):
+        for page in pages:
             while button := next(((row.key, action) for row in self.page(setup, page, folder) for action in row.actions
                                   if action.kind == 'make' and (row.key, action.label) not in pressed), None):
                 key, action = button
@@ -192,6 +194,42 @@ class TheWindowsChanges(SetupCase):
         self.assertFalse(failed, text)
         self.assertTrue(self.vscode().exists())
         self.assertEqual(next(r for r in self.page(setup, 'clients') if r.key == 'VS Code').state, 'ok')
+
+    def with_vs_code(self):
+        """A stand-in for VS Code's code on the PATH, keeping what it installs in the temp folder, and a .vsix to install."""
+        self.extra_env['FAKE_CODE_DIR'] = str(self.temp / 'vscode-state')
+        shutil.copy(HERE / 'fake_code.py', self.fakes)
+        self.fake('code', f'@"{sys.executable}" "%~dp0fake_code.py" %*')
+        (self.clone / 'TiaVsCode').mkdir()
+        (self.clone / 'TiaVsCode' / 'tia-vscode-0.2.0.vsix').write_bytes(b'PK')
+
+    def extension_state(self):
+        settings = self.temp / 'appdata' / 'Code' / 'User' / 'settings.json'
+        installed = self.temp / 'vscode-state' / 'extensions.json'
+        return {str(f): f.read_text(encoding='utf-8') if f.exists() else None for f in (settings, installed)}
+
+    def test_the_extensions_buttons_change_what_the_command_changes(self):
+        self.with_vs_code()
+        setup = self.setup_module()
+        row = next(r for r in self.page(setup, 'vscode') if r.key == 'VS Code extension')
+        self.assertEqual((row.state, [a.label for a in row.actions]), ('todo', ['Install']))
+        outcomes = self.press_every_change(setup, ANSWER, pages=('vscode',))
+        self.assertEqual([failed for failed, _ in outcomes], [False, False])
+        self.assertEqual(next(r for r in self.page(setup, 'vscode') if r.key == 'VS Code extension').state, 'ok')
+        by_window = self.extension_state()
+        self.assertTrue(all(by_window.values()), by_window)
+        for f in by_window:
+            os.remove(f)
+        self.leave()
+        code, out = self.answered()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.extension_state(), by_window)
+
+    def test_without_vs_code_its_row_says_so_and_offers_nothing(self):
+        setup = self.setup_module()
+        row = next(r for r in self.page(setup, 'vscode') if r.key == 'VS Code extension')
+        self.assertEqual((row.state, row.text, row.actions), ('info', 'VS Code is not found on this PC. Once it is installed, press Refresh.', []))
+        self.assertTrue(row.optional)
 
     def test_a_failed_change_shows_the_tools_own_message(self):
         self.extra_env = {'FAKE_CLAUDE_FAIL': 'mcp add'}

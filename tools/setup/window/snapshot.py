@@ -7,7 +7,7 @@ from TiaArchiveCompare.window.snapshot import screenshot
 from tools.setup.window import model
 
 POLL_MS = 100
-PRESSED_ON = ('bridge', 'clients', 'viewer', 'dashboards')
+PRESSED_ON = ('bridge', 'clients', 'vscode', 'viewer', 'dashboards')
 
 
 class Snapshot:
@@ -71,8 +71,9 @@ class Snapshot:
         w.after(POLL_MS, self._next)
 
     def _press(self, page):
-        """Presses the next button of the page that changes something and was not pressed yet; False when none is left.
-        A dashboard is started, never opened: that would open a browser."""
+        """Presses the next button of the page that changes something and was not pressed yet, by its row and its label: a
+        row can have a second one only once the first is done (Add rules after Register); False when none is left. A
+        dashboard is started, never opened: that would open a browser."""
         w = self.window
         if w.page != page:
             w.go(page)
@@ -80,8 +81,8 @@ class Snapshot:
         look = w.page_look() if key == 'bridge' else w.look
         for row in model.page_rows(look, key):
             for action in row.actions:
-                if action.kind in ('make', 'register', 'start') and (row.key, action.kind) not in self.pressed:
-                    self.pressed.add((row.key, action.kind))
+                if action.kind in ('make', 'register', 'start') and (row.key, action.kind, action.label) not in self.pressed:
+                    self.pressed.add((row.key, action.kind, action.label))
                     self.log.append(f'pressed {action.label} on {row.title}')
                     w.act(row, action)
                     return True

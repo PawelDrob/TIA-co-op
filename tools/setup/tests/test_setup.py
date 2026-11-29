@@ -2336,6 +2336,200 @@ class ProjectsRoot(SetupCase):
         self.assertIn('Read(//c/Users/Zażółć/Repos/**)', self.allow())
 
 
+class VsCodeExtension(SetupCase):
+    """The extension in VS Code: installed from the .vsix in TiaVsCode by code --install-extension, and tiaCoop.clonePath
+    set in VS Code's settings. code is a stand-in (fake_code.py) that keeps what it installed in the temp folder, and the
+    settings are the temp app data's: no test reaches this PC's VS Code."""
+    VSIX = 'tia-vscode-0.2.0.vsix'
+
+    def setUp(self):
+        super().setUp()
+        self.code_state = self.temp / 'vscode-state'
+        self.extra_env['FAKE_CODE_DIR'] = str(self.code_state)
+        shutil.copy(HERE / 'fake_code.py', self.fakes)
+        self.fake('code', f'@"{sys.executable}" "%~dp0fake_code.py" %*')
+        self.settings = self.temp / 'appdata' / 'Code' / 'User' / 'settings.json'
+
+    def put_vsix(self, name=VSIX):
+        (self.clone / 'TiaVsCode').mkdir(exist_ok=True)
+        (self.clone / 'TiaVsCode' / name).write_bytes(b'PK')
+        return self.clone / 'TiaVsCode' / name
+
+    def installed(self, version):
+        self.code_state.mkdir(exist_ok=True)
+        (self.code_state / 'extensions.json').write_text(json.dumps({'tia-co-op.tia-vscode': version}))
+
+    def code_calls(self):
+        log = self.code_state / 'code-calls.log'
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def installs(self):
+        return [c for c in self.code_calls() if c[:1] == ['--install-extension']]
+
+    def clone_path(self):
+        return json.loads(self.settings.read_text(encoding='utf-8'))['tiaCoop.clonePath']
+
+    def test_without_vs_code_it_is_skipped_and_nothing_is_missing(self):
+        (self.fakes / 'code.cmd').unlink()
+        self.put_vsix()
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn('skipped  VS Code extension: no VS Code command (code) on the PATH, so no extension is installed\n', out)
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(self.code_calls(), [])
+
+    def test_with_no_vsix_and_none_installed_it_is_skipped_and_says_how_to_build_one(self):
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'skipped  VS Code extension: no .vsix in {self.clone / "TiaVsCode"} to install. To build one: npm ci, then npm run package', out)
+        self.assertEqual(self.installs(), [])
+        self.assertFalse(self.settings.exists())
+
+    def test_a_vsix_is_installed_and_the_clone_set_and_a_second_run_changes_nothing(self):
+        vsix = self.put_vsix()
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.installs(), [['--install-extension', str(vsix)]])
+        self.assertIn(f'done     VS Code extension tia-co-op.tia-vscode 0.2.0 installed from {vsix}\n', out)
+        self.assertEqual(self.clone_path(), str(self.clone))
+        self.assertEqual(self.settings.read_text(encoding='utf-8'), '{\n    "tiaCoop.clonePath": ' + json.dumps(str(self.clone)) + '\n}\n')
+        self.assertIn('- VS Code: a window open before setup takes the extension once reloaded (Developer: Reload Window).', out)
+
+        written = self.settings.read_bytes()
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.installs()), 1)
+        self.assertIn('ok       VS Code extension tia-co-op.tia-vscode 0.2.0\n', out)
+        self.assertIn(f'ok       VS Code extension: tiaCoop.clonePath is this clone, in {self.settings}\n', out)
+        self.assertEqual(self.settings.read_bytes(), written)
+
+    def test_the_newest_vsix_is_the_one_installed(self):
+        for name in ('tia-vscode-0.9.0.vsix', 'tia-vscode-0.10.0.vsix', 'other-1.0.0.vsix'):
+            self.put_vsix(name)
+
+        self.answered()
+
+        self.assertEqual(self.installs(), [['--install-extension', str(self.clone / 'TiaVsCode' / 'tia-vscode-0.10.0.vsix')]])
+
+    def test_an_older_version_installed_is_updated_and_a_newer_one_stays(self):
+        self.put_vsix()
+        self.installed('0.1.9')
+        code, out = self.answered()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.installs()), 1)
+
+        self.code_state.joinpath('code-calls.log').unlink()
+        self.installed('0.3.0')
+        code, out = self.answered()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.installs(), [])
+        self.assertIn(f'ok       VS Code extension tia-co-op.tia-vscode 0.3.0, newer than {self.VSIX}, left as it is\n', out)
+
+    def test_an_extension_installed_by_hand_gets_the_clone_with_no_vsix_here(self):
+        self.installed('0.2.0')
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.installs(), [])
+        self.assertEqual(self.clone_path(), str(self.clone))
+
+    def test_settings_with_comments_keep_them_and_every_other_setting(self):
+        self.installed('0.2.0')
+        self.settings.parent.mkdir(parents=True)
+        text = ('// the settings of a person\r\n{\r\n\t"editor.fontSize": 14, // big\r\n\t/* a block, with a { in it */\r\n'
+                '\t"files.exclude": {"**/out": true,},\r\n}\r\n')
+        self.settings.write_bytes(b'\xef\xbb\xbf' + text.encode())
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        member = '"tiaCoop.clonePath": ' + json.dumps(str(self.clone)) + ','
+        self.assertEqual(self.settings.read_bytes(), b'\xef\xbb\xbf' + text.replace('{\r\n', '{\r\n\t' + member + '\r\n', 1).encode())
+
+    def test_an_empty_value_or_one_that_is_no_text_takes_this_clone(self):
+        self.installed('0.2.0')
+        self.settings.parent.mkdir(parents=True)
+        for value in ('""', '"  "', 'null', '5'):
+            with self.subTest(value):
+                self.settings.write_text('{\n  "a": 1,\n  "tiaCoop.clonePath": ' + value + '\n}\n', encoding='utf-8')
+
+                code, out = self.answered()
+
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.settings.read_text(encoding='utf-8'), '{\n  "a": 1,\n  "tiaCoop.clonePath": ' + json.dumps(str(self.clone)) + '\n}\n')
+
+    def test_another_clone_stays(self):
+        self.installed('0.2.0')
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text(json.dumps({'tiaCoop.clonePath': r'C:\Other\Clone'}), encoding='utf-8')
+        before = self.settings.read_bytes()
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn(r'ok       VS Code extension: tiaCoop.clonePath is C:\Other\Clone, left as it is.', out)
+        self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_settings_it_cannot_write_into_with_the_rest_kept_stay_and_are_left_for_a_person(self):
+        self.installed('0.2.0')
+        self.settings.parent.mkdir(parents=True)
+        # the setting twice, once in a comment: replacing one cannot be told right from the text
+        text = '{\n  // "tiaCoop.clonePath": "C:\\\\Old",\n  "tiaCoop.clonePath": ""\n}\n'
+        self.settings.write_text(text, encoding='utf-8')
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning  VS Code extension: tiaCoop.clonePath cannot be written into', out)
+        self.assertIn(f'- Add "tiaCoop.clonePath": {json.dumps(str(self.clone))} to {self.settings}.', out)
+        self.assertEqual(self.settings.read_text(encoding='utf-8'), text)
+
+    def test_settings_that_cannot_be_read_stay_with_a_warning(self):
+        self.installed('0.2.0')
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text('{not json', encoding='utf-8')
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'warning  VS Code extension: {self.settings} cannot be read', out)
+        self.assertEqual(self.settings.read_text(encoding='utf-8'), '{not json')
+
+    def test_a_failed_install_is_a_warning_and_sets_no_clone(self):
+        self.put_vsix()
+        self.extra_env['FAKE_CODE_FAIL'] = '--install-extension'
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning  VS Code extension: code --install-extension failed:\n         Failed Installing Extensions:', out)
+        self.assertFalse(self.settings.exists())
+
+    def test_a_list_that_fails_is_a_warning(self):
+        self.put_vsix()
+        self.extra_env['FAKE_CODE_FAIL'] = '--list-extensions'
+
+        code, out = self.answered()
+
+        self.assertEqual(code, 0, out)
+        self.assertIn('warning  VS Code extension: code --list-extensions failed:', out)
+        self.assertEqual(self.installs(), [])
+
+    def test_the_id_is_the_extensions(self):
+        package = json.loads((REPO / 'TiaVsCode' / 'package.json').read_text(encoding='utf-8'))
+        setup = load_setup()
+        self.assertEqual(setup.EXTENSION, f'{package["publisher"]}.{package["name"]}')
+        self.assertTrue(setup.VSIX.fullmatch(f'{package["name"]}-{package["version"]}.vsix'))
+        self.assertIn(setup.CLONE_PATH, package['contributes']['configuration']['properties'])
+
+
 class TheListOfGitsNames(unittest.TestCase):
     """GIT_CONTEXT holds every name git reads a repo from: a git that knows one more fails this."""
 
