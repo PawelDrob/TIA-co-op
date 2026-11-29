@@ -40,8 +40,8 @@ status_snapshot, each tick of the extension:
               lastJob   how the last job of a program (vcjob.py) on the repo ended (reportrun.LAST_JOB: job, caller,
                         project, started, outcome, text, warnings, failed, keptUncommitted, ...): once it has ended,
                         its record's, with no outcome when its process ended without an end; while the next run or
-                        job runs, the one that run's record keeps; else None. A report run's end is the run part's
-                        (status_project)
+                        job runs, and after a report run, the one that run's record keeps; else None. A report run's
+                        end is the run part's (status_project)
               waits     why a job that attaches to TIA cannot start on the project now, in the words of its own
                         refusal, '' when it can: a report run or a job of any project runs, named as its record names
                         its project (the TIA project's name), or an agent's bridge is on the repo, or on the TIA that
@@ -645,9 +645,10 @@ def waits(p, record):
 
 
 def last_job(record, running):
-    """How the last job of a program on the repo ended (reportrun.last_job): while a run or a job runs, the one its
-    record keeps of the job before it; else the record's own, without outcome when its process ended without an end."""
-    if running:
+    """How the last job of a program on the repo ended (reportrun.last_job): while a run or a job runs, and after the
+    dashboard's report run, the one its record keeps of the job before it; else the record's own, without outcome when
+    its process ended without an end."""
+    if running or (record and reportrun.job_of_record(record) == reportrun.CLIENT):
         kept = (record or {}).get('lastJob')
         return kept if isinstance(kept, dict) else None
     return reportrun.last_job(record)

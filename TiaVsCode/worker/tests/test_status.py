@@ -886,9 +886,12 @@ class JobsOfAProject(unittest.TestCase):
         self.assertEqual([(bridge_on, bridge_on), ('', bridge_on), ('', bridge_on), ('', ''), (bridge_on, bridge_on),
                           ('', bridge_on)], rows)
 
-    def test_a_report_runs_end_is_no_last_job(self):
+    def test_a_report_runs_end_is_no_last_job_but_the_job_before_it_its_record_keeps_is(self):
         self.record(pid=400, started=grid.at(5), ended=grid.at(1), outcome='done', text='Done.')
         self.assertIsNone(self.projects()['zzLine']['lastJob'])
+        kept = {'job': 'archive', 'caller': 'VS Code', 'started': grid.at(9), 'ended': grid.at(8), 'outcome': 'done'}
+        self.record(pid=400, started=grid.at(5), ended=grid.at(1), outcome='done', text='Done.', lastJob=kept)
+        self.assertEqual(kept, self.projects()['zzLine']['lastJob'])
 
 
 class ClientNames(unittest.TestCase):
