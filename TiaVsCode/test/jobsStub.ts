@@ -64,7 +64,12 @@ export const jobsWindow = {
         const shown: Shown = { options, messages: [], done: false };
         jobsUi.progress.push(shown);
         const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) };
-        const ended = Promise.resolve(task({ report: (v) => { if (v.message !== undefined) shown.messages.push(v.message); } }, token));
+        const report = (v: { message?: string }) => {
+            if (v.message !== undefined) {
+                shown.messages.push(v.message);
+            }
+        };
+        const ended = Promise.resolve(task({ report }, token));
         void ended.finally(() => { shown.done = true; });
         return ended;
     },
@@ -74,7 +79,8 @@ export const jobsWindow = {
             if (!jobsUi.answers.length && list.every((i) => typeof i === 'string')) {
                 return agentsWindow.showQuickPick(list as string[]);
             }
-            jobsUi.picks.push({ labels: list.map(label), descriptions: list.map((i) => (typeof i === 'string' ? undefined
+            jobsUi.picks.push({ labels: list.map(label),
+                descriptions: list.map((i) => (typeof i === 'string' ? undefined
                 : i.description)), options });
             return Promise.resolve(chosen(list, jobsUi.answers.shift(), options?.canPickMany));
         };

@@ -288,9 +288,9 @@ def detach(a):
     its process. Not DETACHED_PROCESS: the python.exe of a venv is a launcher, and a child it starts with no console
     gets a window of its own."""
     flags = watch.NO_WINDOW | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
-    return subprocess.Popen([sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job', *command_of(a)], cwd=rr.TOOLS,
-                            stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr, creationflags=flags,
-                            close_fds=True)
+    return subprocess.Popen([sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job', *command_of(a)],
+                            cwd=rr.TOOLS, stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
+                            creationflags=flags, close_fds=True)
 
 
 def going(a):

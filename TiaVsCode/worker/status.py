@@ -21,7 +21,7 @@ status_snapshot, each tick of the extension:
             project), where (the project, else "A bridge with no project"), kind, mark, need, what, do}]. key names the
             thing (NEED_KEYS), the same while it is the same thing
   projects  the dashboard's list in its order, what needs a person first: [{name, path, open, when, row, line, state,
-            more, clients, bridges, calls, lastCall, reports, reportsKey, previews, agents, memory, job, lastJob,
+            more, clients, bridges, calls, lastCall, reports, reportsKey, previews, agents, memory, job, lastJobs,
             waits, jobLog}]
               row       what the row says in the end: {kind, mark, text}: the state and its words, but while a report
                         run or a job runs and no need is on the project, that run: "editor-a runs the job archive:
@@ -37,16 +37,18 @@ status_snapshot, each tick of the extension:
               job       while a report run or a job runs: {what, doing, time, name, caller, started, step,
                         progress}, else None; name the record's job (report-run for the dashboard's run, whose caller
                         is None), step and progress as the record has them (reportrun.fold_progress)
-              lastJob   how the last job of a program (vcjob.py) on the repo ended (reportrun.LAST_JOB: job, caller,
-                        project, started, outcome, text, warnings, failed, keptUncommitted, ...): once it has ended,
-                        its record's, with no outcome when its process ended without an end; while the next run or
-                        job runs, and after a report run, the one that run's record keeps; else None. A report run's
-                        end is the run part's (status_project)
+              lastJobs  how the last jobs of a program (vcjob.py) on the repo ended, newest first, at most
+                        reportrun.JOBS_KEPT (reportrun.LAST_JOB: job, caller, project, started, outcome, text,
+                        warnings, failed, keptUncommitted, ...): once a job has ended, its record's own, then the
+                        ones its record keeps; while a run or a job runs, and after a report run, only those its
+                        record keeps. One whose process ended without an end has no outcome. A report run's end is
+                        the run part's (status_project)
               waits     why a job that attaches to TIA cannot start on the project now, in the words of its own
                         refusal, '' when it can: a report run or a job of any project runs, named as its record names
                         its project (the TIA project's name), or an agent's bridge is on the repo, or on the TIA that
                         holds its project (Dashboard.waits). The job checks again, and more: the TIA, the files
-              jobLog    the log of the bridge of the repo's jobs: <projects root>\\_bridge\\report-runs\\<folder>.vc-job.log
+              jobLog    the log of the bridge of the repo's jobs:
+                        <projects root>\\_bridge\\report-runs\\<folder>.vc-job.log
               reportsKey  changes when what status_project gives of its change reports can: a page added, removed,
                         replaced or written again in place, what its change_report call compared, its commit's subject
                         given by git, or git to be asked for it again
@@ -341,8 +343,8 @@ class TiaDashboard(dashboard.Dashboard):
         return self.runs
 
     def project_path(self, repo):
-        """The TIA project of a repo (reportrun.project_path), its tiabridge.json read through Files; a repo with none is
-        not opened."""
+        """The TIA project of a repo (reportrun.project_path), its tiabridge.json read through Files; a repo with none
+        is not opened."""
         if not os.path.isfile(os.path.join(repo, reportrun.OWN)):
             return None
         return reportrun.project_path(repo, self.files.reader(state.load_json))
@@ -644,14 +646,10 @@ def waits(p, record):
     return p['run']['waits']
 
 
-def last_job(record, running):
-    """How the last job of a program on the repo ended (reportrun.last_job): while a run or a job runs, and after the
-    dashboard's report run, the one its record keeps of the job before it; else the record's own, without outcome when
-    its process ended without an end."""
-    if running or (record and reportrun.job_of_record(record) == reportrun.CLIENT):
-        kept = (record or {}).get('lastJob')
-        return kept if isinstance(kept, dict) else None
-    return reportrun.last_job(record)
+def last_jobs(record, running):
+    """How the last jobs of a program on the repo ended, newest first (reportrun.last_jobs): while a run or a job runs,
+    those its record keeps; else the record's own when it is a job's, then those it keeps."""
+    return reportrun.kept_jobs(record) if running else reportrun.last_jobs(record)
 
 
 def project_json(p, now, record=None, log=None):
@@ -679,7 +677,7 @@ def project_json(p, now, record=None, log=None):
             'state': s, 'more': more, 'clients': clients, 'bridges': len(p['agents']), 'calls': p['total'],
             'lastCall': {'tool': last['tool'], 'at': last['at'].isoformat(), 'ok': last['ok'], 'what': last['what']}
             if last else None, 'reports': len(p['reports']), 'reportsKey': json.dumps([r['key'] for r in p['reports']]),
-            'previews': len(p['previews']), 'agents': agents, 'job': job, 'lastJob': last_job(record, run['running']),
+            'previews': len(p['previews']), 'agents': agents, 'job': job, 'lastJobs': last_jobs(record, run['running']),
             'waits': waits(p, record), 'jobLog': log,
             'memory': [statusline.memory(r['info'].get('memory')) for r in p['rows']
                        if r['state'].get('tia') and r.get('info') and not r.get('orphan')]}

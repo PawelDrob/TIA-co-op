@@ -98,24 +98,48 @@ class Jobs(unittest.TestCase):
         r = self.run_job(job)
         self.assertEqual(vcjob.going(a), rr.going(r['project'], r))
 
-    def test_a_run_keeps_how_the_job_before_it_ended_and_a_job_whose_process_ended_without_an_end_has_no_outcome(self):
-        """What a caller that followed the job before reads when the next one started before it looked again."""
+    def test_a_run_keeps_how_the_jobs_before_it_ended_and_one_whose_process_ended_without_an_end_has_no_outcome(self):
+        """What a caller that followed one of the jobs before reads when others wrote their records before it looked
+        again: at most JOBS_KEPT, none kept inside another."""
         first = self.run_job(self.caller(vcjob.Archive()))
-        self.assertNotIn('lastJob', first)
+        self.assertNotIn('lastJobs', first)
         second = self.run_job(vcjob.FullExport(), export=lambda: {'ok': True})
-        self.assertEqual(second['lastJob'], {k: first[k] for k in rr.LAST_JOB if k in first})
-        self.assertEqual((second['lastJob']['job'], second['lastJob']['outcome'], second['lastJob']['caller']),
-                         ('archive', 'done', 'VS Code'))
-        self.assertNotIn('lastJob', second['lastJob'])
+        self.assertEqual(second['lastJobs'], [{k: first[k] for k in rr.LAST_JOB if k in first}])
+        self.assertEqual([(j['job'], j['outcome'], j['caller']) for j in second['lastJobs']],
+                         [('archive', 'done', 'VS Code')])
+        self.assertNotIn('lastJobs', second['lastJobs'][0])
         with open(rr.record_path(self.root, 'zzLine'), 'w', encoding='utf-8') as f:
             json.dump({k: v for k, v in second.items() if k not in ('ended', 'outcome', 'text')}, f)
         third = self.run_job(vcjob.Archive())
-        self.assertEqual(third['lastJob']['job'], 'full-export')
-        self.assertNotIn('outcome', third['lastJob'])
+        self.assertEqual([(j['job'], j.get('outcome')) for j in third['lastJobs']],
+                         [('full-export', None), ('archive', 'done')])
+        fourth = self.run_job(vcjob.Archive())
+        fifth = self.run_job(vcjob.Archive())
+        self.assertEqual(rr.JOBS_KEPT, 3)
+        self.assertEqual([j['started'] for j in fifth['lastJobs']],
+                         [fourth['started'], third['started'], second['started']])
 
-    def test_a_report_runs_record_is_no_last_job(self):
-        self.run_job(rr.REPORT_RUN, export=lambda: {'ok': True})
-        self.assertNotIn('lastJob', self.run_job(vcjob.Archive()))
+    def test_a_job_refused_at_its_checks_keeps_the_end_of_the_one_before_and_one_refused_before_writes_none(self):
+        """A refused job's record stands in the place of the job before it: the caller that followed that one finds its
+        end in lastJobs. A job refused by the hold of another writes no record."""
+        first = self.run_job(self.caller(vcjob.Archive()))
+        put(self.repo, 'docs/notes.md', 'mine')
+        refused = self.run_job(vcjob.Snapshot())
+        self.assertEqual(refused['outcome'], 'refused')
+        self.assertEqual([(j['started'], j['outcome']) for j in refused['lastJobs']], [(first['started'], 'done')])
+        held = rr.hold(self.root, 'zzLine')
+        try:
+            self.assertEqual(rr.run(self.repo, self.root, None, self.procs, pid=RUNNER, job=vcjob.Archive())['outcome'],
+                             'refused')
+        finally:
+            held.close()
+        self.assertEqual(rr.read_record(self.root, 'zzLine'), refused)
+
+    def test_a_report_run_keeps_the_jobs_before_it_and_is_none_of_them(self):
+        first = self.run_job(vcjob.Archive())
+        run = self.run_job(rr.REPORT_RUN, export=lambda: {'ok': True})
+        self.assertEqual([j['started'] for j in run['lastJobs']], [first['started']])
+        self.assertEqual([j['started'] for j in self.run_job(vcjob.Archive())['lastJobs']], [first['started']])
 
     def caller(self, job, name='VS Code'):
         job.caller = name
@@ -141,8 +165,10 @@ class Jobs(unittest.TestCase):
         self.assertEqual(self.bridge.calls[2][1], {'kind': 'nope'})
 
     def test_a_list_too_long_for_the_answer_is_read_from_its_log(self):
-        put(self.repo, 'logs/list.json', json.dumps({'ok': True, 'items': [{'name': f'B{i}', 'folder': ''} for i in range(3)]}))
-        r = self.run_job(vcjob.ListNames('block'), listed={'ok': True, 'truncated': True, 'log': 'logs/list.json', 'items': []})
+        put(self.repo, 'logs/list.json',
+            json.dumps({'ok': True, 'items': [{'name': f'B{i}', 'folder': ''} for i in range(3)]}))
+        r = self.run_job(vcjob.ListNames('block'),
+                         listed={'ok': True, 'truncated': True, 'log': 'logs/list.json', 'items': []})
         self.assertEqual([n['name'] for n in r['names']], ['B0', 'B1', 'B2'])
 
     def test_full_export_puts_back_what_connect_writes_of_its_own_and_keeps_what_was_not_committed(self):
@@ -874,14 +900,16 @@ class CommandLine(unittest.TestCase):
                                  'list': ['The', 'names'], 'change-report': ['The', 'change']})
 
     def test_list_takes_a_kind_a_device_and_a_library(self):
-        job = vcjob.job_of(self.parse('list', '--repo', 'R', '--kind', 'hmi_screen', '--device', 'HMI_1', '--caller', 'VS Code'))
-        self.assertEqual((job.name, job.kind, job.device, job.library, job.caller), ('list', 'hmi_screen', 'HMI_1', None, 'VS Code'))
+        job = vcjob.job_of(self.parse('list', '--repo', 'R', '--kind', 'hmi_screen', '--device', 'HMI_1',
+                                      '--caller', 'VS Code'))
+        self.assertEqual((job.name, job.kind, job.device, job.library, job.caller),
+                         ('list', 'hmi_screen', 'HMI_1', None, 'VS Code'))
 
     def test_the_command_a_detach_starts_is_the_job_as_given_without_detach(self):
         """Each value as --option=value, so that one beginning with - stays a value; the names last."""
         for argv in (['full-export', '--repo', 'R', '--full', '--caller', '-VS Code', '--jsonl', '--detach'],
-                     ['selective-export', '--repo', 'R', '--kind', 'block', '--names', 'Pump', 'Main*', '--device', 'PLC_1',
-                      '--root', 'C:\\P', '--detach'],
+                     ['selective-export', '--repo', 'R', '--kind', 'block', '--names', 'Pump', 'Main*',
+                      '--device', 'PLC_1', '--root', 'C:\\P', '--detach'],
                      ['list', '--repo', 'R', '--kind', 'db', '--library', 'Plant types', '--detach', '--jsonl'],
                      ['archive', '--repo', 'R', '--reason', 'before-edit', '--detach'],
                      ['change-report', '--repo', 'R', '--rev1', 'HEAD~2', '--working-tree', '--title=-x', '--detach']):
@@ -901,21 +929,23 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(argv[:6], [sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job'])
         self.assertEqual(argv[6:], ['archive', f'--repo={os.path.abspath("R")}', '--caller=VS Code'])
         self.assertEqual(kw['creationflags'], subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
-        self.assertEqual((kw['stdin'], kw['stdout'], kw['stderr'], kw['cwd']), (subprocess.DEVNULL, sys.stdout, sys.stderr, rr.TOOLS))
+        self.assertEqual((kw['stdin'], kw['stdout'], kw['stderr'], kw['cwd']),
+                         (subprocess.DEVNULL, sys.stdout, sys.stderr, rr.TOOLS))
 
     def test_the_started_line_says_the_words_another_job_is_refused_with_as_the_record_will_name_its_project(self):
-        """A folder that is not named as its TIA project (zz-441-repo holds OpenHlc): the record names the TIA project,
+        """A folder that is not named as its TIA project (zz-line-repo holds zzPlant): the record names the TIA project,
         and so do the words; change-report keeps no record and gives none."""
         root = tempdir(self)
-        repo = make_repo(root, 'zz-441-repo', r'C:\P\OpenHlc\OpenHlc.ap20')
+        repo = make_repo(root, 'zz-line-repo', r'C:\P\zzPlant\zzPlant.ap20')
         for argv, waits in ((['full-export', '--repo', repo, '--caller', 'VS  Code', '--jsonl', '--detach'],
-                             'Not now: VS Code runs the job full-export of OpenHlc.'),
+                             'Not now: VS Code runs the job full-export of zzPlant.'),
                             (['archive', '--repo', os.path.join(root, 'zz-none'), '--jsonl', '--detach'],
                              'Not now: vc-job runs the job archive of zz-none.'),
                             (['change-report', '--repo', repo, '--jsonl', '--detach'], None)):
             with self.subTest(job=argv[0]):
                 out = io.StringIO()
-                with mock.patch.object(vcjob, 'detach', return_value=types.SimpleNamespace(pid=4321)),                         mock.patch.object(sys, 'stdout', out):
+                with mock.patch.object(vcjob, 'detach', return_value=types.SimpleNamespace(pid=4321)), \
+                        mock.patch.object(sys, 'stdout', out):
                     self.assertEqual(vcjob.main(self.parse(*argv)), 0)
                 self.assertEqual(json.loads(out.getvalue()), {'type': 'started', 'pid': 4321,
                                                               **({'waits': waits} if waits else {})})
@@ -923,7 +953,8 @@ class CommandLine(unittest.TestCase):
     def test_a_job_that_cannot_be_started_says_so_as_its_result(self):
         a = self.parse('archive', '--repo', 'R', '--jsonl', '--detach')
         out = io.StringIO()
-        with mock.patch.object(vcjob, 'detach', side_effect=OSError(2, 'No such file')), mock.patch.object(sys, 'stdout', out):
+        with mock.patch.object(vcjob, 'detach', side_effect=OSError(2, 'No such file')), \
+                mock.patch.object(sys, 'stdout', out):
             self.assertEqual(vcjob.main(a), 1)
         self.assertEqual(json.loads(out.getvalue()), {'type': 'result', 'outcome': 'failed',
                                                       'text': 'The job could not be started: [Errno 2] No such file.'})
@@ -935,9 +966,10 @@ class Detach(unittest.TestCase):
         after the command ended, so the job is not one of the command's processes, which Windows ends with it."""
         from TiaAgentStatus.procs import WinProcesses
         repo = make_repo(tempdir(self))
-        p = subprocess.Popen([sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job', 'change-report', '--repo', repo,
-                              '--jsonl', '--detach'], cwd=rr.TOOLS, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW)
+        p = subprocess.Popen([sys.executable, '-X', 'utf8', '-m', 'TiaAgentStatus', 'vc-job', 'change-report',
+                              '--repo', repo, '--jsonl', '--detach'], cwd=rr.TOOLS, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
+                             creationflags=subprocess.CREATE_NO_WINDOW)
         self.addCleanup(p.stdout.close)
         self.assertEqual(p.wait(timeout=60), 0)
         started = json.loads(p.stdout.readline())

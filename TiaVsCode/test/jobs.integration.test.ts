@@ -15,8 +15,9 @@ import { test } from 'node:test';
 import { commandLine, Jobs, parseLine } from '../src/jobs';
 import { CLONE, PYTHON, tempDir } from './support';
 
-const git = (top: string, ...args: string[]) => execFileSync('git', ['-C', top, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false',
-    '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', windowsHide: true });
+const CONFIG = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false'];
+const git = (top: string, ...args: string[]) =>
+    execFileSync('git', ['-C', top, ...CONFIG, ...args], { encoding: 'utf8', windowsHide: true });
 
 // A repo of two commits and an edit not committed
 function repo(root: string, name = 'zzLine'): string {
@@ -32,7 +33,8 @@ function repo(root: string, name = 'zzLine'): string {
     return top;
 }
 
-const alive = (pid: number) => spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8', windowsHide: true })
+const alive = (pid: number) => spawnSync('tasklist', ['/FI', `PID eq ${pid}`, '/NH'],
+    { encoding: 'utf8', windowsHide: true })
     .stdout.includes(` ${pid} `);
 
 // The job's process ended by itself within ms, else ended here by the number Windows gave it: false
@@ -50,7 +52,8 @@ async function ends(pid: number, ms = 20_000): Promise<boolean> {
 
 function jobs(t: { after: (fn: () => void) => void }) {
     const lines: string[] = [];
-    const j = new Jobs({ clone: () => CLONE, caller: () => 'VS Code', log: (level, text) => lines.push(`${level} ${text}`) });
+    const j = new Jobs({ clone: () => CLONE, caller: () => 'VS Code',
+        log: (level, text) => lines.push(`${level} ${text}`) });
     t.after(() => j.dispose());
     return { j, lines };
 }
@@ -94,7 +97,8 @@ test("a job on TIA while an agent's bridge is on the repo: refused at its checks
 test('a job outlives the Node process that started it: that process ended at the started line, the job still makes '
     + 'its page', async (t) => {
     const top = repo(tempDir(t));
-    const args = commandLine({ job: 'change-report', project: 'zzLine', repo: top, rev1: 'HEAD', workingTree: true }, 'VS Code');
+    const args = commandLine({ job: 'change-report', project: 'zzLine', repo: top, rev1: 'HEAD',
+        workingTree: true }, 'VS Code');
     // a Node process that starts the job as Jobs does (python.startPython: stdio piped, no window) and passes its
     // stdout on; libuv ends the processes it started when it ends
     const script = `const p = require('child_process').spawn(${JSON.stringify(PYTHON)}, ${JSON.stringify(args)}, `
@@ -121,6 +125,7 @@ test('a job outlives the Node process that started it: that process ended at the
     while (!(fs.existsSync(reports) && fs.readdirSync(reports).length) && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 100));
     }
-    assert.equal(fs.existsSync(reports) ? fs.readdirSync(reports).length : 0, 1, 'the page, made after its caller ended');
+    assert.equal(fs.existsSync(reports) ? fs.readdirSync(reports).length : 0, 1,
+        'the page, made after its caller ended');
     assert.ok(await ends(pid), 'the job ended');
 });

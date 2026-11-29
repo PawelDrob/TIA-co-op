@@ -21,18 +21,18 @@ import { agents, EventEmitter, jobsUi, stub } from './vscodeStub';
 const PAGES = process.env.JOB_PAGES;
 const THEMES: Record<string, string> = {
     light: '--vscode-foreground:#3b3b3b;--vscode-descriptionForeground:#717171;--vscode-widget-border:#e5e5e5;'
-        + '--vscode-editorWarning-foreground:#bf8803;--vscode-errorForeground:#a1260d;--vscode-textLink-foreground:#005fb8;'
-        + '--vscode-button-background:#005fb8;--vscode-button-foreground:#ffffff;--vscode-button-hoverBackground:#0258a8;'
-        + '--vscode-button-secondaryBackground:#e5e5e5;--vscode-button-secondaryForeground:#3b3b3b;'
-        + '--vscode-button-secondaryHoverBackground:#cccccc;--vscode-button-border:#0000001a;'
-        + '--n-bg:#f8f8f8;--n-border:#e5e5e5;--n-bar:#005fb8;--o-bg:#f8f8f8;'
+        + '--vscode-editorWarning-foreground:#bf8803;--vscode-errorForeground:#a1260d;'
+        + '--vscode-textLink-foreground:#005fb8;--vscode-button-background:#005fb8;--vscode-button-foreground:#ffffff;'
+        + '--vscode-button-hoverBackground:#0258a8;--vscode-button-secondaryBackground:#e5e5e5;'
+        + '--vscode-button-secondaryForeground:#3b3b3b;--vscode-button-secondaryHoverBackground:#cccccc;'
+        + '--vscode-button-border:#0000001a;--n-bg:#f8f8f8;--n-border:#e5e5e5;--n-bar:#005fb8;--o-bg:#f8f8f8;'
         + '--vscode-font-family:"Segoe WPC","Segoe UI",sans-serif;--vscode-font-size:13px;background:#ffffff',
     dark: '--vscode-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;--vscode-widget-border:#313131;'
-        + '--vscode-editorWarning-foreground:#cca700;--vscode-errorForeground:#f85149;--vscode-textLink-foreground:#4daafc;'
-        + '--vscode-button-background:#0078d4;--vscode-button-foreground:#ffffff;--vscode-button-hoverBackground:#026ec1;'
-        + '--vscode-button-secondaryBackground:#313131;--vscode-button-secondaryForeground:#cccccc;'
-        + '--vscode-button-secondaryHoverBackground:#3c3c3c;--vscode-button-border:#ffffff12;'
-        + '--n-bg:#202020;--n-border:#454545;--n-bar:#0078d4;--o-bg:#181818;'
+        + '--vscode-editorWarning-foreground:#cca700;--vscode-errorForeground:#f85149;'
+        + '--vscode-textLink-foreground:#4daafc;--vscode-button-background:#0078d4;--vscode-button-foreground:#ffffff;'
+        + '--vscode-button-hoverBackground:#026ec1;--vscode-button-secondaryBackground:#313131;'
+        + '--vscode-button-secondaryForeground:#cccccc;--vscode-button-secondaryHoverBackground:#3c3c3c;'
+        + '--vscode-button-border:#ffffff12;--n-bg:#202020;--n-border:#454545;--n-bar:#0078d4;--o-bg:#181818;'
         + '--vscode-font-family:"Segoe WPC","Segoe UI",sans-serif;--vscode-font-size:13px;background:#1f1f1f',
 };
 
@@ -73,7 +73,8 @@ test('the pictures of the jobs for a person', { skip: !PAGES }, async (t) => {
             worker: { statusProject: async (n) => G.projects[n] },
             shells: { show: async (_h, _title, b) => { body = b; } },
             log: () => undefined, openExternal: async () => true, showAgents: () => undefined,
-            jobs: { waits: (_n, job) => (job === 'change-report' ? '' : why), onDidChange: new EventEmitter<void>().event,
+            jobs: { waits: (_n, job) => (job === 'change-report' ? '' : why),
+                onDidChange: new EventEmitter<void>().event,
                 run: () => undefined },
         });
         tabs.open(name);
@@ -90,7 +91,8 @@ test('the pictures of the jobs for a person', { skip: !PAGES }, async (t) => {
     const j = jobs(t);
     const latest = { ...snapshot([project()]), words: G.snapshot.words };
     j.j.seen(latest);
-    const d = registerJobCommands({ jobs: j.j, agents: { latest }, worker: { commits: async () => ({ commits: [], more: false }) },
+    const d = registerJobCommands({ jobs: j.j, agents: { latest },
+        worker: { commits: async () => ({ commits: [], more: false }) },
         wrote: () => undefined, showOutput: () => undefined, showError: async () => undefined,
         openExternal: async () => true, log: () => undefined, overwrites: async () => [] });
     t.after(() => d.forEach((x) => x.dispose()));
@@ -134,34 +136,40 @@ test('the pictures of the jobs for a person', { skip: !PAGES }, async (t) => {
     const box = (m: string, done = false) => `<div class="note"><div class="title">${escapeHtml(shown.options.title!)}`
         + `</div><div class="msg">${escapeHtml(m)}</div>${done ? '' : '<div class="bar"><i></i></div>'}</div>`;
     const body = '<style>.wrap{font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);'
-        + 'color:var(--vscode-foreground);padding:1rem 1.5rem;max-width:60rem}h3{font-size:.8125em;text-transform:uppercase;'
-        + 'letter-spacing:.05em;color:var(--vscode-descriptionForeground);margin:1.25rem 0 .5rem}.note{background:var(--n-bg);'
-        + 'border:1px solid var(--n-border);border-radius:4px;padding:.5rem .75rem;margin:.4rem 0;max-width:28rem;'
-        + 'box-shadow:0 0 8px #00000029}.title{font-weight:600}.msg{color:var(--vscode-descriptionForeground);margin-top:.15rem}'
-        + '.bar{height:2px;margin-top:.4rem;background:linear-gradient(90deg,transparent,var(--n-bar),transparent)}'
-        + '.warn .title::before{content:"\\26A0  ";color:var(--vscode-editorWarning-foreground)}'
-        + '.btn{display:inline-block;margin-top:.5rem;padding:.15rem .6rem;background:var(--vscode-button-background);'
-        + 'color:var(--vscode-button-foreground);border-radius:2px}pre{background:var(--o-bg);border:1px solid var(--n-border);'
-        + 'padding:.5rem .75rem;font:12px Consolas,monospace;white-space:pre-wrap;line-height:1.4}.n{color:'
-        + 'var(--vscode-descriptionForeground)}</style><div class="wrap">'
-        + '<p class="n">A drawing of what VS Code shows of the job, its texts as the extension gives them: the progress '
-        + 'notification after each line of the job, the lines of the TIA Bridge output, and the warning at its end. The '
-        + 'lines came at once here, so the time since the start reads 0:00; VS Code shows it again each second.</p>'
+        + 'color:var(--vscode-foreground);padding:1rem 1.5rem;max-width:60rem}h3{font-size:.8125em;'
+        + 'text-transform:uppercase;letter-spacing:.05em;color:var(--vscode-descriptionForeground);margin:1.25rem 0 '
+        + '.5rem}.note{background:var(--n-bg);border:1px solid var(--n-border);border-radius:4px;padding:.5rem .75rem;'
+        + 'margin:.4rem 0;max-width:28rem;box-shadow:0 0 8px #00000029}.title{font-weight:600}'
+        + '.msg{color:var(--vscode-descriptionForeground);margin-top:.15rem}.bar{height:2px;margin-top:.4rem;'
+        + 'background:linear-gradient(90deg,transparent,var(--n-bar),transparent)}.warn .title::before{content:"\\26A0 '
+        + ' ";color:var(--vscode-editorWarning-foreground)}.btn{display:inline-block;margin-top:.5rem;padding:.15rem '
+        + '.6rem;background:var(--vscode-button-background);color:var(--vscode-button-foreground);border-radius:2px}'
+        + 'pre{background:var(--o-bg);border:1px solid var(--n-border);padding:.5rem .75rem;font:12px '
+        + 'Consolas,monospace;white-space:pre-wrap;line-height:1.4}.n{color:var(--vscode-descriptionForeground)}'
+        + '</style><div class="wrap"><p class="n">A drawing of what VS Code shows of the job, its texts as the '
+        + 'extension gives them: the progress notification after each line of the job, the lines of the TIA Bridge '
+        + 'output, and the warning at its end. The lines came at once here, so the time since the start reads 0:00; VS '
+        + 'Code shows it again each second.</p>'
         + `<h3>The progress notification, ${unique.length} states</h3>${unique.map((m) => box(m)).join('')}`
         + '<h3>The TIA Bridge output</h3><pre>' + j.lines.map((l) => {
             const [level, ...rest] = l.split(' ');
-            return `<span class="n">2026-11-28 17:00:00.000 [${level === 'warn' ? 'warning' : level}]</span> ${escapeHtml(rest.join(' '))}`;
+            const at = `2026-11-28 17:00:00.000 [${level === 'warn' ? 'warning' : level}]`;
+            return `<span class="n">${at}</span> ${escapeHtml(rest.join(' '))}`;
         }).join('\n') + '</pre>'
         + `<h3>The warning at its end</h3><div class="note warn"><div class="title">${escapeHtml(warning.text)}</div>`
-        + `<div class="msg">Source: TIA co-op</div>${warning.items.map((i) => `<span class="btn">${escapeHtml(i)}</span>`).join(' ')}</div>`
+        + '<div class="msg">Source: TIA co-op</div>'
+        + `${warning.items.map((i) => `<span class="btn">${escapeHtml(i)}</span>`).join(' ')}</div>`
         + '</div>';
     write('Job_progress', 'Full export: progress, output and warning', body);
 
     // the question before a full export over files not committed: VS Code's modal, drawn
     stub.reset();
+    // two staged, five edited and not staged
     const files = ['plc/blocks/Line/FB_Motor.s7dcl', 'plc/blocks/Line/FB_Motor.s7res', 'plc/blocks/Line/FB_Valve.s7dcl',
-        'hmi/HMI_1/screens/Main.yml', 'plc/tags/IO.s7dcl', 'plc/types/UDT_Motor.s7dcl', 'library/types/Pump/Pump.xml'];
-    const q = registerJobCommands({ jobs: j.j, agents: { latest }, worker: { commits: async () => ({ commits: [], more: false }) },
+        'hmi/HMI_1/screens/Main.yml', 'plc/tags/IO.s7dcl', 'plc/types/UDT_Motor.s7dcl', 'library/types/Pump/Pump.xml']
+        .map((file, i) => ({ file, staged: i < 2, unstaged: i >= 2 }));
+    const q = registerJobCommands({ jobs: j.j, agents: { latest },
+        worker: { commits: async () => ({ commits: [], more: false }) },
         wrote: () => undefined, showOutput: () => undefined, showError: async () => undefined,
         openExternal: async () => true, log: () => undefined, overwrites: async () => files });
     t.after(() => q.forEach((x) => x.dispose()));
@@ -173,14 +181,15 @@ test('the pictures of the jobs for a person', { skip: !PAGES }, async (t) => {
         + 'color:var(--vscode-foreground);padding:1.5rem}.n{color:var(--vscode-descriptionForeground);max-width:40rem}'
         + '.dialog{background:var(--n-bg);border:1px solid var(--n-border);border-radius:6px;padding:1rem 1.25rem;'
         + 'max-width:30rem;margin:1rem 0;box-shadow:0 0 16px #00000040}.title{font-weight:600;margin-bottom:.5rem}'
-        + '.title::before{content:"\\26A0  ";color:var(--vscode-editorWarning-foreground)}.detail{color:'
-        + 'var(--vscode-descriptionForeground);line-height:1.4}.buttons{display:flex;gap:.5rem;justify-content:flex-end;'
-        + 'margin-top:1rem}.btn{padding:.25rem .9rem;border-radius:2px;background:var(--vscode-button-background);'
-        + 'color:var(--vscode-button-foreground)}.btn.second{background:var(--vscode-button-secondaryBackground);'
-        + 'color:var(--vscode-button-secondaryForeground)}</style><div class="wrap">'
-        + '<p class="n">A drawing of the question VS Code asks before a full export when files not committed stand in '
-        + 'the folders the export writes, its texts as the extension gives them. Cancel, Escape and closing it start '
-        + 'nothing; with no such files it is not asked.</p>'
+        + '.title::before{content:"\\26A0  ";color:var(--vscode-editorWarning-foreground)}'
+        + '.detail{color:var(--vscode-descriptionForeground);line-height:1.4}.buttons{display:flex;gap:.5rem;'
+        + 'justify-content:flex-end;margin-top:1rem}.btn{padding:.25rem .9rem;border-radius:2px;'
+        + 'background:var(--vscode-button-background);color:var(--vscode-button-foreground)}'
+        + '.btn.second{background:var(--vscode-button-secondaryBackground);'
+        + 'color:var(--vscode-button-secondaryForeground)}</style><div class="wrap"><p class="n">A drawing of the '
+        + 'question VS Code asks before a full export when files not committed stand in the folders the export writes, '
+        + 'its texts as the extension gives them. Cancel, Escape and closing it start nothing; with no such files it '
+        + 'is not asked.</p>'
         + `<div class="dialog"><div class="title">${escapeHtml(asked.text)}</div>`
         + `<div class="detail">${escapeHtml(asked.options!.detail!)}</div><div class="buttons">`
         + `${asked.items.map((i) => `<span class="btn">${escapeHtml(i)}</span>`).join('')}`

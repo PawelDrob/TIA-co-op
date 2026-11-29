@@ -9,14 +9,19 @@
 //   tiaCoop.archiveProject         an archive of the project (.zap20) in archives\
 //
 // Each takes the name of a project (the TIA Status tab's buttons give theirs), else the project the window has open,
-// else one picked from the projects. A job that cannot start now says why at once, in a warning, and starts nothing:
-// the words of Jobs.waits, which are the job's own, once a run started here has them (Jobs.ready). What each says
+// else one picked from the projects. A job that attaches to TIA and cannot start now says why at once, in a warning,
+// and starts nothing: the words of Jobs.waits, which are the job's own; while a run started here has not said them
+// yet, it waits for them READY_MS at most (Jobs.ready), then says it is still starting. Create change report waits for
+// no job. Between the click and the start a command waits for nothing a person would watch: git and the worker
+// READ_MS at most, else it says so and starts nothing; the rest are its questions and picks, and the list of names a
+// Selective export runs as a job of its own, with its progress. No command starts by itself later. What each says
 // first, modal, and starts only on Start (Escape and closing start nothing):
 //   - Snapshot & change report: what it puts back when its export or commit fails
 //   - Full export, every object and Selective export: the files not committed in the folders the export writes
 //     (EXPORT_DIRS), changed or new, staged or not (git.ts, uncommitted), when there are any: the export writes the
-//     file of each object TIA holds over such a file, and git cannot bring it back. Which objects TIA holds is not
-//     guessed: every such file counts. None: the job starts with no question
+//     file of each object TIA holds over such a file on disk. What is not staged of it is lost, and git cannot bring
+//     it back; what is staged stays in the index. A file saved there while the export runs is written over too.
+//     Which objects TIA holds is not guessed: every such file counts. None: the job starts with no question
 // Create change report picks "after" (the working tree, a branch or tag, a commit of the last 50), then "before":
 // first the commit before "after" (HEAD for the working tree, else the first parent of its tip), then the branches and
 // tags, each that is not in the history of "after" said so, then the commits of that history before it.
@@ -31,7 +36,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { git, uncommitted } from './git';
+import { git, uncommitted, type Uncommitted } from './git';
 import { done, JOBS, type JobName, type JobRun, type Jobs, type JobSpec, progressText } from './jobs';
 import { REPORTS } from './repos';
 import type { CommitPage, JobRecord, Log, ProjectLine, StatusSnapshot } from './workerClient';
@@ -51,14 +56,15 @@ export const TYPED = 'Type names or wildcards';
 export const WORKING_TREE = 'Working tree';
 const NAMED = 5;                     // files named in the question before an export
 
-// The folders the bridge's export writes, each kind's (TiaBridge\Tools\*.ps1: Register-ObjectKind's dir; a test holds
-// them to it); under plc\ and hmi\ with the device's folder between when the project has several (Get-KindRelDir)
+// The folders the bridge's export writes (TiaBridge\Tools\*.ps1; a test holds them to it): each kind's
+// (Register-ObjectKind's dir) and each file part's of a full export (FullExport.ps1, $script:FullExportParts' dir);
+// under plc\ and hmi\ with the device's folder between when the project has several (Get-KindRelDir, Get-PartDir)
 export const EXPORT_DIRS: readonly string[] = [
-    'plc\\blocks', 'plc\\forcetables', 'plc\\supervisions', 'plc\\systemblocks', 'plc\\tags', 'plc\\technology',
-    'plc\\types', 'plc\\watchtables',
+    'plc\\alarms', 'plc\\blocks', 'plc\\forcetables', 'plc\\supervisions', 'plc\\systemblocks', 'plc\\tags',
+    'plc\\technology', 'plc\\types', 'plc\\watchtables',
     'hmi\\connections', 'hmi\\cycles', 'hmi\\global', 'hmi\\graphiclists', 'hmi\\popups', 'hmi\\screens',
     'hmi\\scripts', 'hmi\\slideins', 'hmi\\tags', 'hmi\\templates', 'hmi\\textlists',
-    'project\\alarmclasses', 'project\\diagnostics', 'project\\graphics', 'project\\texts',
+    'project\\alarmclasses', 'project\\diagnostics', 'project\\graphics', 'project\\supervision', 'project\\texts',
     'library\\faceplates', 'library\\mastercopies', 'library\\types',
 ];
 
@@ -81,40 +87,69 @@ export const EXPORT_KINDS: readonly { kind: string; what: string; dir: string }[
     { kind: 'library_type', what: 'project library types', dir: 'library\\types' },
 ];
 
+// The longest a command waits for git or the worker before its question or pick, in ms (they take 10 to 150 ms on the
+// benchmark projects): past it, it says so and starts nothing
+export const READ_MS = 3_000;
+
+export const stillStarting = (title: string) => `Not now: ${title} is still starting. Try again in a moment.`;
+
+// p, or an error that says what took longer than ms
+function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([p, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1000} s.`)), ms);
+    })]).finally(() => clearTimeout(timer));
+}
+
 export const SNAPSHOT_DETAIL = 'It needs every file of the repo committed, and refuses otherwise. When its export or '
     + 'commit fails, it puts the repo back to its last commit (git reset --hard and git clean, logs\\ kept): a file '
     + 'you save or make in the repo while it runs is lost then. Save nothing there until it has ended.';
 
 // The files of the repo not committed that an export into dirs may write over: under each dir, a device's folder
 // between for plc\ and hmi\. One git call for the folders at the top of them
-export async function overwrites(repo: string, dirs: readonly string[]): Promise<string[]> {
+export async function overwrites(repo: string, dirs: readonly string[]): Promise<Uncommitted[]> {
     const under = dirs.map((d) => {
         const [top, ...rest] = d.split('\\');
         const device = top === 'plc' || top === 'hmi' ? '(?:[^/]+/)?' : '';
         return new RegExp(`^${top}/${device}${rest.join('/')}/`, 'i');
     });
     const tops = [...new Set(dirs.map((d) => d.split('\\')[0]))];
-    return (await uncommitted(repo, tops)).filter((f) => under.some((u) => u.test(f)));
+    return (await uncommitted(repo, tops)).filter((f) => under.some((u) => u.test(f.file)));
+}
+
+const SAVE_NOTHING = 'A file you save in the folders it writes while it runs is written over too: save nothing there '
+    + 'until it has ended.';
+
+// The first NAMED of the files, and how many more
+function named(files: string[]): string {
+    return files.slice(0, NAMED).join(', ') + (files.length > NAMED ? ` and ${files.length - NAMED} more` : '');
 }
 
 // The question before an export over files not committed, or none: its message and detail; error, git's words when
-// it could not say which files
-export function overwriteQuestion(title: string, files: string[], error?: string):
+// it could not say which files. The export writes over the file on disk: what is not staged of it is lost, what is
+// staged stays in the index
+export function overwriteQuestion(title: string, files: Uncommitted[], error?: string):
     { message: string; detail: string } | undefined {
     if (error) {
         return { message: `${title} may write over files not committed.`, detail: 'The export writes the file of each '
-            + `object TIA holds, and git could not say which files are not committed: ${error}` };
+            + `object TIA holds, and git could not say which files are not committed: ${error.replace(/[.]?$/, '.')} `
+            + SAVE_NOTHING };
     }
     if (!files.length) {
         return undefined;
     }
     const n = files.length;
-    const named = files.slice(0, NAMED).join(', ') + (n > NAMED ? ` and ${n - NAMED} more` : '');
+    const lost = files.filter((f) => f.unstaged).map((f) => f.file);
+    const kept = files.filter((f) => f.staged).map((f) => f.file);
     return {
         message: `${title} may write over ${n === 1 ? 'a file' : `${n} files`} not committed.`,
-        detail: `The export writes the file of each object TIA holds. An edit not committed in such a file is lost, and `
-            + `git cannot bring it back. Not committed in the folders it writes: ${named}. Commit ${n === 1 ? 'it' : 'them'} `
-            + 'first to keep the edits.',
+        detail: [
+            'The export writes the file of each object TIA holds over the file on disk.',
+            ...lost.length
+                ? [`Edits not staged and new files are lost, and git cannot bring them back: ${named(lost)}.`] : [],
+            ...kept.length ? [`Staged edits stay in the index, and git restore brings them back: ${named(kept)}.`] : [],
+            SAVE_NOTHING, `Commit ${n === 1 ? 'it' : 'them'} first to keep the edits.`,
+        ].join(' '),
     };
 }
 
@@ -128,6 +163,8 @@ export interface JobCommandServices {
     openExternal: (uri: vscode.Uri) => Thenable<boolean>;
     log: Log;
     overwrites?: typeof overwrites;     // what looks up the files an export may write over (tests: a stand-in)
+    readMs?: number;                    // READ_MS (tests: shorter)
+    readyMs?: number;                   // READY_MS (the same)
 }
 
 type Item = vscode.QuickPickItem & { rev?: string; tree?: boolean };
@@ -159,10 +196,14 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         return name ? projects().find((x) => x.name === name) : undefined;
     };
 
-    // Whether the job can start on the project now, once each run started here has its words; when not, why is said
+    // Whether the job can start on the project now, once each run started here has its words (at most READY_MS);
+    // when not, why is said. A job that attaches to no TIA can at once
     const canStart = async (project: string, job: JobName): Promise<boolean> => {
-        await s.jobs.ready();
-        const why = s.jobs.waits(project, job);
+        if (!JOBS[job].tia) {
+            return true;
+        }
+        const starting = await s.jobs.ready(s.readyMs);
+        const why = starting.length ? stillStarting(starting[0].title) : s.jobs.waits(project, job);
         if (why) {
             s.log('info', `${JOBS[job].title} of ${project}: ${why}`);
             void vscode.window.showWarningMessage(why);
@@ -185,20 +226,22 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
 
     // Whether an export into dirs may start: at once when it writes over no file not committed, else on Start
     const overNothing = async (spec: JobSpec, dirs: readonly string[]): Promise<boolean> => {
-        let files: string[] = [];
+        let files: Uncommitted[] = [];
         let error: string | undefined;
         try {
-            files = await (s.overwrites ?? overwrites)(spec.repo, dirs);
+            files = await within((s.overwrites ?? overwrites)(spec.repo, dirs), s.readMs ?? READ_MS, 'git status');
         } catch (e) {
             error = e instanceof Error ? e.message : String(e);
         }
         const q = overwriteQuestion(`${JOBS[spec.job].title} of ${spec.project}`, files, error);
-        return !q || await vscode.window.showWarningMessage(q.message, { modal: true, detail: q.detail }, START) === START;
+        return !q
+            || await vscode.window.showWarningMessage(q.message, { modal: true, detail: q.detail }, START) === START;
     };
 
     const fullExport = (full: boolean) => async (arg: unknown) => {
         const p = await project(arg);
-        const spec: JobSpec | undefined = p && { job: 'full-export', project: p.name, repo: p.path, ...full ? { full } : {} };
+        const spec: JobSpec | undefined = p
+            && { job: 'full-export', project: p.name, repo: p.path, ...full ? { full } : {} };
         if (spec && await canStart(spec.project, spec.job) && await overNothing(spec, EXPORT_DIRS)) {
             await start(spec);
         }
@@ -216,8 +259,9 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         if (!p || !await canStart(p.name, 'snapshot-report')) {
             return;
         }
-        const chosen = await vscode.window.showWarningMessage(`Snapshot & change report of ${p.name}: exports the `
-            + 'project from TIA, commits it and makes a change report.', { modal: true, detail: SNAPSHOT_DETAIL }, START);
+        const what = `Snapshot & change report of ${p.name}: exports the project from TIA, commits it and makes a `
+            + 'change report.';
+        const chosen = await vscode.window.showWarningMessage(what, { modal: true, detail: SNAPSHOT_DETAIL }, START);
         if (chosen === START) {
             await start({ job: 'snapshot-report', project: p.name, repo: p.path });
         }
@@ -228,22 +272,30 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         if (!p) {
             return;
         }
-        let commits: CommitPage['commits'] = [];
-        try {
-            commits = (await s.worker.commits(p.path, 0, 50)).commits;
-        } catch (e) {
-            void s.showError(e);
+        // what it reads before a pick: each at most READ_MS, else it says so (showError) and picks nothing. The
+        // branches and tags git cannot give are left out
+        const read = async <T>(what: Promise<T>, name: string): Promise<T | undefined> => {
+            try {
+                return await within(what, s.readMs ?? READ_MS, name);
+            } catch (e) {
+                void s.showError(e);
+                return undefined;
+            }
+        };
+        const refsOf = async (merged?: string) => (await read(git(p.path, ['for-each-ref',
+            '--format=%(refname:short)', ...merged ? [`--merged=${merged}`] : [], 'refs/heads', 'refs/tags'])
+            .catch(() => ''), 'git for-each-ref'))?.split(/\r?\n/).filter(Boolean);
+        const commits = (await read(s.worker.commits(p.path, 0, 50), 'The commits'))?.commits;
+        const refs = commits && await refsOf();
+        if (!commits || !refs) {
             return;
         }
         if (!commits.length) {
             void vscode.window.showWarningMessage(`${p.name} has no commit: nothing to compare.`);
             return;
         }
-        const refsOf = async (merged?: string) => (await git(p.path, ['for-each-ref', '--format=%(refname:short)',
-            ...merged ? [`--merged=${merged}`] : [], 'refs/heads', 'refs/tags']).catch(() => '')).split(/\r?\n/).filter(Boolean);
         const commitItem = (c: CommitPage['commits'][number]): Item =>
             ({ label: `${c.short} ${c.subject}`, description: `${c.author}, ${c.date}`, rev: c.short });
-        const refs = await refsOf();
         const after = await vscode.window.showQuickPick<Item>([
             { label: WORKING_TREE, description: 'the files as they are now', tree: true },
             ...refs.map((r) => ({ label: r, description: 'branch or tag', rev: r })), ...commits.map(commitItem),
@@ -255,16 +307,18 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         let history = commits;
         let first: CommitPage['commits'][number] | undefined = commits[0];
         if (!after.tree) {
-            try {
-                const page = (await s.worker.commits(p.path, 0, 51, after.rev)).commits;
-                first = page.find((c) => c.sha === page[0]?.parents[0]);
-                history = page.slice(1);
-            } catch (e) {
-                void s.showError(e);
+            const page = (await read(s.worker.commits(p.path, 0, 51, after.rev), 'The commits'))?.commits;
+            if (!page) {
                 return;
             }
+            first = page.find((c) => c.sha === page[0]?.parents[0]);
+            history = page.slice(1);
         }
-        const ancestors = new Set(await refsOf(after.tree ? 'HEAD' : after.rev));
+        const merged = await refsOf(after.tree ? 'HEAD' : after.rev);
+        if (!merged) {
+            return;
+        }
+        const ancestors = new Set(merged);
         const items: Item[] = [
             ...first ? [commitItem(first)] : [],
             ...refs.filter((r) => r !== after.rev).map((r) => ({ label: r, rev: r, description: ancestors.has(r)
@@ -288,7 +342,8 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
         if (!p || !await canStart(p.name, 'selective-export')) {
             return;
         }
-        const kind = await vscode.window.showQuickPick(EXPORT_KINDS.map((k) => ({ label: k.kind, description: k.what })),
+        const kind = await vscode.window.showQuickPick(
+            EXPORT_KINDS.map((k) => ({ label: k.kind, description: k.what })),
             { placeHolder: 'The kind of the objects to export' });
         if (!kind) {
             return;
@@ -325,7 +380,8 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
                 + 'wildcards with * and ?, separated by commas', placeHolder: 'Pump, Main*' });
             names = typed?.split(',').map((n) => n.trim()).filter(Boolean);
         }
-        const spec: JobSpec = { job: 'selective-export', project: p.name, repo: p.path, kind: kind.label, names, device };
+        const spec: JobSpec = { job: 'selective-export', project: p.name, repo: p.path, kind: kind.label, names,
+            device };
         const dir = EXPORT_KINDS.find((k) => k.kind === kind.label)!.dir;
         if (names?.length && await overNothing(spec, [dir])) {
             await start(spec);

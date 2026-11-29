@@ -567,8 +567,8 @@ export interface ProjectLine {
     previews: number;
     agents: AgentLine[];
     job: RunningJob | null;
-    lastJob: JobRecord | null;  // how the last job of a program on the repo ended: no outcome when its process ended
-                                // without an end; while the next run or job runs, the one its record keeps
+    lastJobs: JobRecord[];      // how the last jobs of a program on the repo ended, newest first: no outcome when its
+                                // process ended without an end; while the next run or job runs, those its record keeps
     waits: string;              // why a job that attaches to TIA cannot start now, '' when it can, in its own words
     jobLog?: string;            // the log of the bridge of the repo's jobs
     memory: string[];           // of each TIA its bridges hold: "2.4 GB"
@@ -600,7 +600,8 @@ export interface JobProgress {
     skipped?: number;
     failed?: number;
     parts?: number;
-    last?: { part?: string; device?: string; state?: string; exported?: number; count?: number; failed?: number; ms?: number };
+    last?: { part?: string; device?: string; state?: string; exported?: number; count?: number; failed?: number;
+        ms?: number };
     step?: string;
 }
 

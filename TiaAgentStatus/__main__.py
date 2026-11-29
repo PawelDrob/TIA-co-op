@@ -67,8 +67,8 @@ VC_JOBS = {      # what each job does, as vc-job --help lists them
     'snapshot-report': "the report run's export, commit and change report, in a repo with every file committed",
     'selective-export': 'export of objects of one kind by name, of one device or library, into the working tree',
     'archive': 'an archive of the project (.zap20) in archives\\ of the repo',
-    'list': "the names of the objects of one kind in TIA, with their folders, in the job's record: what to pick from for "
-            'a selective-export',
+    'list': "the names of the objects of one kind in TIA, with their folders, in the job's record: what to pick from "
+            'for a selective-export',
     'change-report': 'the change report of two commits, or of a commit and the working tree: git only, no TIA',
 }
 

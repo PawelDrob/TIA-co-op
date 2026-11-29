@@ -66,10 +66,13 @@ PROGRESS_EVERY = 0.5        # seconds: the record takes an object's progress at 
 READER_WAIT = 10            # seconds close waits for the reader of the bridge's stderr after the bridge ended
 
 
-# Of a job's record, what the next record of its repo keeps of it (lastJob) and what the VS Code extension's snapshot
+# Of a job's record, what the next records of its repo keep of it (lastJobs) and what the VS Code extension's snapshot
 # gives of how it ended (TiaVsCode\worker\status.py): how it ended and what it left
 LAST_JOB = ('job', 'caller', 'project', 'started', 'ended', 'outcome', 'text', 'warnings', 'failed', 'keptUncommitted',
             'export', 'exported', 'archive', 'removed', 'kind', 'names', 'commit', 'page', 'unsaved')
+# The jobs before it a record keeps (lastJobs): a caller that followed one finds how it ended though as many runs, a
+# refused one or a report run too, wrote their records in its place before the caller looked again
+JOBS_KEPT = 3
 
 
 def going(project, r=None):
@@ -573,6 +576,19 @@ def last_job(r):
     return {k: r[k] for k in LAST_JOB if k in r}
 
 
+def kept_jobs(r):
+    """The jobs before it that the record r keeps (lastJobs), newest first; [] for none or no record."""
+    kept = (r or {}).get('lastJobs')
+    return [j for j in kept if isinstance(j, dict)] if isinstance(kept, list) else []
+
+
+def last_jobs(r):
+    """How the jobs up to the record r ended, newest first, as the next record keeps them (lastJobs): r's own when it is
+    a job's (last_job), then those r keeps; at most JOBS_KEPT."""
+    own = last_job(r)
+    return (([own] if own else []) + kept_jobs(r))[:JOBS_KEPT]
+
+
 class Job:
     """What a run does once its bridge is connected to the user's TIA, and its words. This one is the dashboard's report
     run: export, commit, change report, in a repo with every file committed, put back when it cannot commit the whole
@@ -636,11 +652,11 @@ def run_held(repo, root, start_bridge, procs, pid, job, stream):
         return {'outcome': 'refused', 'text': going(mine.get('project') or folder, mine)}
     path = project_path(repo)
     # a job's record stands where the report run's did: it keeps the last report run, which the dashboard shows, and
-    # any run's keeps how the job before it ended, which a caller that followed that job reads (lastJob)
+    # any run's keeps how the jobs before it ended, which a caller that followed one of them reads (lastJobs)
     last = None if job.name == CLIENT else last_report_run(mine)
     kept = {'reportRun': last} if last else {}
-    if last_job(mine):
-        kept['lastJob'] = last_job(mine)
+    if last_jobs(mine):
+        kept['lastJobs'] = last_jobs(mine)
     if job.caller:
         kept['caller'] = job.caller
     rec = Record(root, folder, stream, pid=pid, job=job.name, project=folder, repo=repo, projectPath=path, tia=None, bridge=None,

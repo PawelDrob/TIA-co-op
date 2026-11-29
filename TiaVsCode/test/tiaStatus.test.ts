@@ -280,8 +280,8 @@ function tabJobs() {
     return { waits, ran, changed, jobs };
 }
 
-const buttons = (html: string) => [...html.matchAll(/<button class="act[^"]*" type="button" data-job="([^"]+)"[^>]*?( disabled)?>/g)]
-    .map((m) => `${m[1]}${m[2] ? ' disabled' : ''}`);
+const BUTTON = /<button class="act[^"]*" type="button" data-job="([^"]+)"[^>]*?( disabled)?>/g;
+const buttons = (html: string) => [...html.matchAll(BUTTON)].map((m) => `${m[1]}${m[2] ? ' disabled' : ''}`);
 
 test('the buttons of the jobs, in the part of the change reports: those on TIA disabled while a job waits, with why '
     + 'under them; drawn again as that changes, by message', async (t) => {
@@ -289,13 +289,15 @@ test('the buttons of the jobs, in the part of the change reports: those on TIA d
     const s = start(t, j.jobs);
     await s.answer(found());
     assert.deepEqual(buttons(s.writes[0]), BUTTONS.map((b) => b.command));
-    assert.match(s.writes[0], /<h3>Change reports<\/h3><div id="part-jobs"><div class="jobs">.*<\/div><div id="part-run">/);
+    assert.match(s.writes[0],
+        /<h3>Change reports<\/h3><div id="part-jobs"><div class="jobs">.*<\/div><div id="part-run">/);
     assert.match(s.writes[0], /<p class="run plain why" role="status"><\/p>/);
     j.waits.Line = 'Not now: a bridge is connected to this TIA.';
     j.changed.fire();
     const [posted] = s.panel().posted as { type: string; parts: Record<string, string> }[];
     assert.deepEqual(Object.keys(posted.parts), ['jobs']);
-    assert.deepEqual(buttons(posted.parts.jobs), BUTTONS.map((b) => b.command + (b.job === 'change-report' ? '' : ' disabled')));
+    assert.deepEqual(buttons(posted.parts.jobs),
+        BUTTONS.map((b) => b.command + (b.job === 'change-report' ? '' : ' disabled')));
     assert.match(posted.parts.jobs, /role="status">Not now: a bridge is connected to this TIA.<\/p>/);
     j.changed.fire();
     assert.equal(s.panel().posted.length, 1, 'the same: nothing posted');

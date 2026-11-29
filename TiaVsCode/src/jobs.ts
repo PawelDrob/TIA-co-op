@@ -29,9 +29,12 @@
 //     seen(snapshot)           each snapshot of the agents (agents.ts): a job of a project the window has open that
 //                              runs and no run here follows is followed from now on (attached): its step, progress
 //                              and words from each snapshot, each step and part to the log; its end below
-//     ready()                  -> once each run here that attaches to TIA has its words, or has ended
+//     ready(ms)                -> the runs started here that attach to TIA and have neither their started line nor an
+//                                 end, once each has one or ms (READY_MS) ran out: [] when none is starting. An
+//                                 attached run has its words from the snapshot, and is not waited for
 //     waits(project, job)      -> why the job cannot start now, '' when it can: a job that attaches to TIA waits
-//                                 while a run here that attaches runs, in that run's words; else as the snapshot's
+//                                 while a run here, started or attached, that attaches to TIA runs, in that run's
+//                                 words (of its started line, else of the snapshot); else as the snapshot's
 //                                 waits of the project says, but for the words of a run here that has ended since
 //                                 that snapshot. change-report waits for nothing
 //     onDidStart, onDidChange  a run started or attached; any run started, attached or ended
@@ -43,10 +46,11 @@
 // a snapshot made before its end (its start).
 //
 // An attached run ends when the snapshot's project of its repo no longer has it running (endOf):
-//   lastJob of its start               as its record ended; when that has no outcome, failed: its process ended
-//                                      without an end (gone, with the log of the repo's jobs)
-//   another job, or another's lastJob  ended, how is not known: another job has run since, its record in the place
-//                                      of this one's (SINCE)
+//   one of lastJobs of its start       as its record ended, also when another job, refused or not, or a report run
+//                                      wrote its record in this one's place since (it keeps the last JOBS_KEPT of
+//                                      reportrun.py); when that has no outcome, failed: its process ended without an
+//                                      end (gone, with the log of the repo's jobs)
+//   another job, or other lastJobs     ended, how is not known: more jobs have run since than a record keeps (SINCE)
 //   neither                            ended, how is not known: its record is gone (RECORD_GONE)
 //   no project of its repo             ended, how is not known (NO_PROJECT)
 import type { ChildProcess } from 'node:child_process';
@@ -219,17 +223,18 @@ export function outputLine(title: string, line: JobLine, allow?: string): string
 }
 
 // How an attached run ends when the snapshot has no end of it in words (endOf)
-export const gone = (log?: string) => 'The job ended without a word: its process is gone.' + (log ? ` Its log: ${log}` : '');
+export const gone = (log?: string) => 'The job ended without a word: its process is gone.'
+    + (log ? ` Its log: ${log}` : '');
 export const SINCE = 'It has ended, and another job has run on the repo since: how it ended is not known here.';
 export const RECORD_GONE = 'It has ended, and its record is gone: how it ended is not known here.';
 export const NO_PROJECT = 'Its project is no longer among the projects: how the job ended is not known here.';
 
 export function endOf(start: string | undefined, p: ProjectLine): JobRecord {
-    const last = p.lastJob;
-    if (last && last.started === start) {
+    const last = (p.lastJobs ?? []).find((j) => j.started === start);
+    if (last) {
         return last.outcome ? last : { ...last, outcome: 'failed', text: gone(p.jobLog) };
     }
-    return { outcome: 'ended', text: p.job || last ? SINCE : RECORD_GONE };
+    return { outcome: 'ended', text: p.job || p.lastJobs?.length ? SINCE : RECORD_GONE };
 }
 
 export class JobRun {
@@ -304,6 +309,8 @@ export class JobRun {
 }
 
 const STDERR_KEPT = 10;
+// The longest a command waits for the words of a run started here (its started line comes in 50 to 120 ms), in ms
+export const READY_MS = 1_000;
 
 interface JobsOptions {
     clone: () => string | undefined;
@@ -339,9 +346,16 @@ export class Jobs implements vscode.Disposable {
         return this.latest?.words?.allowAccess;
     }
 
-    ready(): Promise<void> {
-        return Promise.all(this.runs.filter((r) => !r.done && JOBS[r.spec.job].tia).map((r) => r.known))
-            .then(() => undefined);
+    ready(ms = READY_MS): Promise<JobRun[]> {
+        const starting = () => this.runs.filter((r) => !r.attached && !r.done && r.pid === undefined
+            && JOBS[r.spec.job].tia);
+        if (!starting().length) {
+            return Promise.resolve([]);
+        }
+        let timer: NodeJS.Timeout | undefined;
+        return Promise.race([Promise.all(starting().map((r) => r.known)),
+            new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })])
+            .then(() => starting()).finally(() => clearTimeout(timer));
     }
 
     waits(project: string, job: JobName): string {
@@ -385,7 +399,8 @@ export class Jobs implements vscode.Disposable {
             stderr.splice(0, stderr.length - STDERR_KEPT);
             this.log('warn', `${run.title}: ${text}`);
         });
-        child.on('error', (e) => run.finish({ outcome: 'failed', text: `The job could not be started: ${e.message}.` }));
+        child.on('error', (e) => run.finish({ outcome: 'failed',
+            text: `The job could not be started: ${e.message}.` }));
         child.on('close', () => {
             this.children.delete(child);
             if (this.disposed) {
@@ -439,7 +454,8 @@ export class Jobs implements vscode.Disposable {
     }
 
     // A run attached: its step, progress and words of a snapshot, a step or part that is another to the log
-    private follow(run: JobRun, step: string | undefined, progress: JobProgress | null | undefined, words: string): void {
+    private follow(run: JobRun, step: string | undefined, progress: JobProgress | null | undefined,
+        words: string): void {
         const part = (p: JobProgress | null | undefined) => [p?.part, p?.device].filter(Boolean).join(' ');
         if (step && step !== run.step) {
             this.log('info', `${run.title}: ${stepText(step, this.allow())}`);

@@ -46,14 +46,15 @@ export function jobs(t: { after: (fn: () => void) => void }, more: { now?: () =>
 export const REPO = 'C:\\Projects\\Line';
 
 export function project(more: Partial<ProjectLine> = {}): ProjectLine {
-    return { name: 'Line', path: REPO, open: true, job: null, lastJob: null, waits: '', ...more } as ProjectLine;
+    return { name: 'Line', path: REPO, open: true, job: null, lastJobs: [], waits: '', ...more } as ProjectLine;
 }
 
-export function snapshot(projects: ProjectLine[], opened = projects.filter((p) => p.open).map((p) => p.name)): StatusSnapshot {
+export function snapshot(projects: ProjectLine[],
+    opened = projects.filter((p) => p.open).map((p) => p.name)): StatusSnapshot {
     return { projectsRoot: 'C:\\Projects', sessionsDir: null, bridges: [], projects, opened };
 }
 
 export function running(more: Partial<RunningJob> = {}): RunningJob {
-    return { what: 'Other runs the job full-export', doing: 'export', time: '0:10', name: 'full-export', caller: 'Other',
-        started: '2026-11-28T17:00:00+01:00', step: 'full_export', progress: null, ...more };
+    return { what: 'Other runs the job full-export', doing: 'export', time: '0:10', name: 'full-export',
+        caller: 'Other', started: '2026-11-28T17:00:00+01:00', step: 'full_export', progress: null, ...more };
 }
