@@ -821,8 +821,9 @@ class JobsOfAProject(unittest.TestCase):
     def test_a_job_that_ended_is_the_last_job_with_what_it_left_and_waits_no_more(self):
         self.record(pid=400, job='full-export', caller='VS Code', started=grid.at(5), ended=grid.at(1),
                     outcome='warnings', text='Exported into the working tree, with warnings: 1 object failed.',
-                    warnings=['1 object failed'], failed=['Pump: TIA said no'], keptUncommitted=['plc/blocks/Old.s7dcl'],
-                    export={'exported': 3}, bridge=401, tia={'pid': 402}, reportRun={'outcome': 'done'})
+                    warnings=['1 object failed'], failed=['Pump: TIA said no'],
+                    keptUncommitted=['plc/blocks/Old.s7dcl'], export={'exported': 3}, bridge=401, tia={'pid': 402},
+                    reportRun={'outcome': 'done'})
         p = self.projects()['zzLine']
         self.assertIsNone(p['job'])
         self.assertEqual('', p['waits'])
