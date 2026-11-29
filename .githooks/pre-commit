@@ -34,6 +34,11 @@
 #      touches .githooks/ or tools/hooks/
 #  12. First setup tests (about 10 s, on temp clones, with a fake claude), when the commit touches tools/setup/ or
 #      TiaAgentStatus/ (a test runs the status line setup writes, with its fakes)
+#  13. TiaVsCode worker tests (about 11 s), when the commit touches TiaVsCode/worker/ or what the worker draws and reads
+#      with: TiaChangeReports/, TiaHmiGenerator/hmipreview/ and TiaAgentStatus/. The extension's typecheck and tests (npm
+#      run typecheck and npm test in TiaVsCode/, about 70 s, headless: no test starts VS Code), when it touches
+#      TiaVsCode/. Without npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they
+#      fail and say to run npm ci there, once per clone and per worktree
 # The checks and tests run side by side, at most PRE_COMMIT_JOBS at once (default 2; CI may set more), the long suites
 # first. A suite runs its own tests side by side too, in PRE_COMMIT_WORKERS processes at once: a Python suite through
 # tools/hooks/run_tests.py (default 6), the TiaBridge unit tests through TiaBridge/Tests/run.ps1 (default 4), the
@@ -115,14 +120,15 @@ fi
 
 root=$(pwd)
 py="$root/.venv/Scripts/python.exe"
-if [ "$mode" != --groups ] && echo "$staged" | grep -qE '^(TiaBridge|TiaChangeReports|TiaArchiveCompare|TiaAgentStatus|TiaHmiGenerator|tools/dashboard|tools/pointers|tools/session|tools/hooks|tools/setup|\.githooks|\.claude/skills)/|^(AGENTS|CODING_STANDARDS|CONTRIBUTING)\.md$|^docs/agent/wincc-comfort-openness\.md$' && [ ! -x "$py" ]; then
+if [ "$mode" != --groups ] && echo "$staged" | grep -qE '^(TiaBridge|TiaChangeReports|TiaArchiveCompare|TiaAgentStatus|TiaHmiGenerator|TiaVsCode|tools/dashboard|tools/pointers|tools/session|tools/hooks|tools/setup|\.githooks|\.claude/skills)/|^(AGENTS|CODING_STANDARDS|CONTRIBUTING)\.md$|^docs/agent/wincc-comfort-openness\.md$' && [ ! -x "$py" ]; then
     echo "pre-commit: no .venv in this tree: run uv sync here (once per clone and per worktree). Commit refused."
     exit 1
 fi
 
 # The steps. suite <key> <kind> <title> <failure> [long] adds one; its command is the function run_<key>, its log
-# <key with - for _>.log in the git dir. Kind unittest or pester: the summary greps the log, and on failure says
-# "pre-commit: <failure>, full output in <log>". Kind text: the summary is the whole log, which says itself what failed.
+# <key with - for _>.log in the git dir. Kind unittest, pester or node (node's test runner, its TAP): the summary greps
+# the log, and on failure says "pre-commit: <failure>, full output in <log>". Kind text: the summary is the whole log,
+# which says itself what failed.
 # An empty title prints no "pre-commit: <title>" line. A long step starts before the others.
 suites=""
 long_suites=""
@@ -257,6 +263,26 @@ if echo "$staged" | grep -qE '^(tools/setup|TiaAgentStatus)/'; then
     suite setup_unittest unittest "first setup tests" "first setup tests failed"
 fi
 
+if echo "$staged" | grep -qE '^(TiaVsCode/worker|TiaChangeReports|TiaHmiGenerator/hmipreview|TiaAgentStatus)/'; then
+    run_tiavscode_worker() { unittest discover -s TiaVsCode/worker/tests -t .; }
+    suite tiavscode_worker unittest "TiaVsCode worker tests" "TiaVsCode worker tests failed"
+fi
+
+if echo "$staged" | grep -q '^TiaVsCode/'; then
+    run_tiavscode_npm() {
+        if ! command -v npm > /dev/null 2>&1; then
+            echo "pre-commit: no npm on the PATH, so the TiaVsCode extension tests are skipped: they run on Node.js"
+            return 0
+        fi
+        if [ ! -d TiaVsCode/node_modules ]; then
+            echo "pre-commit: no TiaVsCode/node_modules: run npm ci in TiaVsCode, once per clone and per worktree"
+            return 1
+        fi
+        (cd TiaVsCode && npm run typecheck && npm test)
+    }
+    suite tiavscode_npm node "TiaVsCode extension tests" "TiaVsCode extension tests failed" long
+fi
+
 # Named suites: those alone, in the order above
 if [ -n "$named_suites" ]; then
     for key in $named_suites; do
@@ -340,6 +366,12 @@ report_step() {
             if [ "$code" = 0 ]; then grep -E '^Ran |^OK' "$log"; else grep -E '^(FAIL|ERROR):|^Ran |^FAILED' "$log"; fi ;;
         pester)
             if [ "$code" = 0 ]; then grep -E 'Passed:' "$log"; else grep -E '\[-\]|Passed:' "$log"; fi ;;
+        node)
+            if [ "$code" = 0 ]; then
+                grep -E '^pre-commit:|^# (tests|pass|skipped) ' "$log"
+            else
+                grep -E '^pre-commit:|^not ok |error TS|\[ERROR\]|^# (tests|pass|fail) ' "$log"
+            fi ;;
         text)
             cat "$log" ;;
     esac

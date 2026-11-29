@@ -254,7 +254,8 @@ class StubsOfEveryFolder(HookRepo):
         super().setUp()
         self.put('TiaBridge/Tests/run.ps1', '')
         self.put('tools/__init__.py', '')
-        for folder in ('TiaAgentStatus', 'TiaChangeReports', 'tools/hooks', 'tools/pointers', 'tools/setup'):
+        self.put('TiaVsCode/__init__.py', '')
+        for folder in ('TiaAgentStatus', 'TiaChangeReports', 'TiaVsCode/worker', 'tools/hooks', 'tools/pointers', 'tools/setup'):
             self.suite(folder)
         self.git('add', '-A')
         self.commit_past_the_hooks('stubs')
@@ -331,8 +332,9 @@ class TheJobsOfCI(StubsOfEveryFolder):
             {'name': 'TiaBridge unit tests', 'suites': 'tiabridge_pester'},
             {'name': 'TiaChangeReports unit tests', 'suites': 'tiachangereports_unittest'},
             {'name': 'hook tests', 'suites': 'hooks_unittest'},
+            {'name': 'TiaVsCode extension tests', 'suites': 'tiavscode_npm'},
             {'name': 'the other suites', 'suites': 'parse_check tiaagentstatus_unittest pointer_check pointers_unittest '
-                                                   'setup_unittest'}])
+                                                   'setup_unittest tiavscode_worker'}])
 
     def test_the_jobs_run_every_suite_once(self):
         every = titles(self.sh('.githooks/pre-commit', '--all').stdout)
@@ -365,6 +367,10 @@ class ABranchWithSuites(HookRepo):
             self.put(f'{folder}/__init__.py', '')
             self.put(f'{folder}/tests/__init__.py', '')
             self.put(f'{folder}/tests/test_stub.py', self.stub(folder))
+        if 'TiaAgentStatus' in self.FOLDERS:     # the worker reads with it: its suite runs too
+            for name in ('TiaVsCode/__init__.py', 'TiaVsCode/worker/__init__.py', 'TiaVsCode/worker/tests/__init__.py'):
+                self.put(name, '')
+            self.put('TiaVsCode/worker/tests/test_stub.py', PASSES)
         self.git('add', '-A')
         self.commit_past_the_hooks('suites')
 
@@ -741,6 +747,101 @@ class T(unittest.TestCase):
         result = self.git('-c', 'core.abbrev=9', 'commit', '-m', 'a change', check=False)    # -c reaches a hook as GIT_CONFIG_PARAMETERS
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('pre-commit: first setup tests', result.stdout + result.stderr)
+
+
+class TheExtensionsSuites(HookRepo):
+    """TiaVsCode: the worker's suite for its Python and what it draws and reads with, the extension's typecheck and tests
+    for any change in the folder, through a stand-in npm that logs its calls; without npm on the PATH they are skipped."""
+    # A stand-in for npm: logs its arguments, and answers npm test as node's runner does, failing with NPM_FAILS set
+    NPM = '''#!/bin/sh
+echo "$*" >> "%s"
+[ "$1" = test ] || exit 0
+if [ -n "$NPM_FAILS" ]; then
+    echo "not ok 1 - a test that fails"
+    echo "# tests 1"
+    echo "# pass 0"
+    echo "# fail 1"
+    exit 1
+fi
+echo "ok 1 - a test"
+echo "# tests 1"
+echo "# pass 1"
+echo "# fail 0"
+'''
+
+    def setUp(self):
+        super().setUp()
+        for name in ('TiaVsCode/__init__.py', 'TiaVsCode/worker/__init__.py', 'TiaVsCode/worker/tests/__init__.py'):
+            self.put(name, '')
+        self.put('TiaVsCode/worker/tests/test_stub.py', PASSES)
+        self.put('TiaChangeReports/page.py', '')
+        for name in ('TiaChangeReports/__init__.py', 'TiaChangeReports/tests/__init__.py'):
+            self.put(name, '')
+        self.put('TiaChangeReports/tests/test_stub.py', PASSES)
+        self.put('.gitignore', '.scratch/\n.venv/\n__pycache__/\nnode_modules/\n')
+        self.git('add', '-A')
+        self.commit_past_the_hooks('stubs')
+        self.calls = self.folder / 'npm-calls.log'
+        self.fakes = self.folder / 'fakes'
+        self.fakes.mkdir()
+        (self.fakes / 'npm').write_text(self.NPM % self.calls.as_posix(), encoding='utf-8', newline='\n')
+        self.path = CLEAN_ENV['PATH']     # without npm
+
+    def commit_a_change_of(self, name, with_npm=True, **env):
+        (self.repo / 'TiaVsCode' / 'node_modules').mkdir(exist_ok=True)
+        self.put(name, '// a change\n')
+        self.git('add', name)
+        return self.commit(PATH=os.pathsep.join([str(self.fakes), self.path]) if with_npm else self.path, **env)
+
+    def assertMade(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.commits(), 3, result.stdout + result.stderr)
+
+    def assertNotMade(self, result, *texts):
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.commits(), 2, result.stdout + result.stderr)
+        for text in texts:
+            self.assertIn(text, result.stdout + result.stderr)
+
+    def npm_calls(self):
+        return self.calls.read_text(encoding='utf-8').splitlines() if self.calls.exists() else []
+
+    def test_a_change_of_the_extension_runs_its_typecheck_and_tests(self):
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts')
+        self.assertMade(result)
+        self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
+        self.assertIn('pre-commit: TiaVsCode extension tests\n# tests 1\n# pass 1\n', result.stderr)
+        self.assertNotIn('TiaVsCode worker tests', result.stderr)
+
+    def test_an_extension_test_that_fails_refuses_the_commit(self):
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts', NPM_FAILS='1')
+        self.assertNotMade(result, 'not ok 1 - a test that fails', 'TiaVsCode extension tests failed, full output in ')
+
+    def test_without_npm_they_are_skipped_and_say_so(self):
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts', with_npm=False)
+        self.assertMade(result)
+        self.assertIn('pre-commit: no npm on the PATH, so the TiaVsCode extension tests are skipped', result.stderr)
+        self.assertEqual(self.npm_calls(), [])
+
+    def test_without_node_modules_they_fail_and_say_to_run_npm_ci(self):
+        self.put('TiaVsCode/src/a.ts', '// a change\n')
+        self.git('add', 'TiaVsCode')
+        result = self.commit(PATH=os.pathsep.join([str(self.fakes), self.path]))
+        self.assertNotMade(result, 'run npm ci in TiaVsCode')
+        self.assertEqual(self.npm_calls(), [])
+
+    def test_a_change_of_the_worker_runs_its_suite_and_the_extensions(self):
+        result = self.commit_a_change_of('TiaVsCode/worker/a.py')
+        self.assertMade(result)
+        self.assertIn('pre-commit: TiaVsCode worker tests\nRan 1 test', result.stderr)
+        self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
+
+    def test_a_change_of_what_the_worker_draws_with_runs_its_suite_alone(self):
+        result = self.commit_a_change_of('TiaChangeReports/page.py')
+        self.assertMade(result)
+        self.assertIn('pre-commit: TiaVsCode worker tests', result.stderr)
+        self.assertNotIn('TiaVsCode extension tests', result.stderr)
+        self.assertEqual(self.npm_calls(), [])
 
 
 class AnOuterRun(unittest.TestCase):

@@ -3,9 +3,17 @@ import os
 import subprocess
 import unittest
 
+
+def without_npm(path):
+    """A PATH without the folders that hold an npm: no Node.js, whatever this PC has; nothing on the PC is touched."""
+    return os.pathsep.join(p for p in path.split(os.pathsep)
+                           if p and not any(os.path.isfile(os.path.join(p, name)) for name in ('npm', 'npm.cmd')))
+
+
 # The hook runs these tests; its PRE_COMMIT_ variables (an audit's PRE_COMMIT_NO_SKIP, a CI's PRE_COMMIT_JOBS) would
-# reach every hook a test starts.
+# reach every hook a test starts. No hook a test starts finds this PC's npm: a test that wants one puts a stand-in first.
 CLEAN_ENV = {key: value for key, value in os.environ.items() if not key.startswith(('GIT_', 'PRE_COMMIT_'))}
+CLEAN_ENV['PATH'] = without_npm(CLEAN_ENV.get('PATH', ''))
 
 
 def init_repo(folder):

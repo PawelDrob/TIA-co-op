@@ -38,6 +38,11 @@ jobs:
           if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -eq 3 })) {
               Install-Module Pester -RequiredVersion 3.4.0 -Scope CurrentUser -Force -SkipPublisherCheck
           }
+      # The extension's suite runs on the runner's Node.js, with the packages of its lock file
+      - name: The packages of the VS Code extension
+        if: contains(matrix.suites, 'tiavscode_npm')
+        working-directory: TiaVsCode
+        run: npm ci
       - name: The suites of this job
         shell: bash
         env:
