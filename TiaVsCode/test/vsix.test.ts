@@ -1,8 +1,8 @@
 // scripts/package.mjs, which npm run package runs, into a folder of the test and with a made-up repo for the links:
-// the .vsix it packs holds the bundle, the manifest, the README and the clone's LICENSE, each relative link of its
-// README opens on GitHub the file or folder git tracks that it names, a page's at blob/ and an image's at raw/, and
-// every other link stays as it is, and a .vscodeignore that lets another file in stops it. The script builds in a folder of its own, so the out/ the other
-// tests run from stays as it is. An option of package.mjs or build.mjs that takes a value stops without one.
+// the .vsix holds the bundle, the manifest, the README and the clone's LICENSE, the README's links lead where
+// linkProblems asks, and a .vscodeignore that lets another file in stops it. The script builds in a folder of its own,
+// so the out/ the other tests run from stays as it is. An option of package.mjs or build.mjs that takes a value stops
+// without one.
 import * as assert from 'node:assert/strict';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -43,12 +43,12 @@ function withoutLinks(md: string): string {
         .replace(/(\s(?:href|src)=)["'][^"']*["']/gi, '$1');
 }
 
-// What is wrong with the links of a packed README, link by link against the README it was packed from. vsce keeps a
-// link with a scheme (https://, mailto:) or to a heading (#) as it is; it bases a relative inline one and an <img> or
-// <video> src at FOLDER/ of the repo, an image's at raw/HEAD/ and any other at blob/HEAD/, and leaves a reference
-// definition and an <a href> relative, which then lead nowhere. A relative link, resolved as a browser does, opens
-// the file or folder it names in the clone (from FOLDER/, or from the clone's top when it starts with /, as GitHub
-// reads it), and that is one git tracks: one that is only on this disk is not on GitHub. A folder holds a tracked file.
+// What is wrong with the links of a packed README, link by link against the README it was packed from. A link with a
+// scheme (https://, mailto:) or to a heading (#) stays as it is. Any other, resolved as a browser does, lies under
+// blob/HEAD/ of the repo, or raw/HEAD/ for an image, and opens the repo's top, a folder that holds a file git tracks
+// or such a file, an image only a file: one that is only on this disk is not on GitHub. A link from the top (/x) is
+// refused: vsce bases it at FOLDER/, where GitHub reads it from the repo's top. Which forms vsce rewrites and which it
+// leaves relative: docs/dev/tools/tia-vscode.md.
 function linkProblems(readme: string, packed: string, files: Set<string>): string[] {
     const before = links(readme);
     const after = links(packed);
@@ -58,16 +58,17 @@ function linkProblems(readme: string, packed: string, files: Set<string>): strin
         if (/^\w+:\/\//.test(target) || /^mailto:/i.test(target) || target.startsWith('#')) {
             return got === target ? [] : [`${target}: became ${got}, where vsce keeps it`];
         }
+        if (target.startsWith('/')) {
+            return [`${target}: vsce bases it at ${FOLDER}/, where GitHub reads it from the top`];
+        }
         const base = `${REPO}/${image ? 'raw' : 'blob'}/HEAD/`;
         if (!URL.canParse(got)) return [`${target}: stays ${got}, which leads nowhere on the extension's page`];
         const url = new URL(got);
         if (!url.href.startsWith(base)) return [`${target}: became ${got}, not under ${base}`];
         const opens = decodeURIComponent(url.pathname.slice(new URL(base).pathname.length)).replace(/\/$/, '');
-        const from = target.startsWith('/') ? '.' : FOLDER;
-        const names = path.posix.join(from, decodeURIComponent(target.split(/[?#]/)[0])).replace(/\/$/, '');
-        if (opens !== names) return [`${target}: opens ${opens}, where the README names ${names}`];
-        const known = files.has(opens) || (!image && [...files].some((file) => file.startsWith(`${opens}/`)));
-        return known ? [] : [`${target}: ${opens} is no ${image ? 'file' : 'file or folder'} git tracks`];
+        const inside = opens === '' ? '' : `${opens}/`;
+        const known = files.has(opens) || (!image && [...files].some((file) => file.startsWith(inside)));
+        return known ? [] : [`${target}: ${opens || 'the top'} is no ${image ? 'file' : 'file or folder'} git tracks`];
     });
 }
 
@@ -159,7 +160,7 @@ function standIn(t: TestContext, readme: string, vscodeignore: string, more: Rec
     return { clone, root };
 }
 
-// Each form of link that vsce reads in a README, in a stand-in of it.
+// Each form of link that vsce reads in a README, and the edges of where a relative one leads, in a stand-in of it.
 const EVERY_FORM = [
     '# Stand-in', '', '## Use', '',
     'A file: [license](../LICENSE), with a title: [license](../LICENSE "The license"), of this folder:',
@@ -168,11 +169,13 @@ const EVERY_FORM = [
     'top: [license](/LICENSE). An image: ![shot](../docs/shot.png), in a link: [![shot](../docs/shot.png)](../Tools/).',
     'A web page: [a page](https://example.com/page), mail: [mail](mailto:someone@example.com), a heading: [use](#use).',
     'By reference: [the license][license].', '',
+    'The repo\'s top: [top](../) and [top](..), this folder: [here](./) and [here](.), a folder without its /:',
+    '[tools](../Tools), above the top: [above](../../LICENSE).', '',
     '<a href="../Tools/">tools</a> <img src="../docs/shot.png" alt="shot">', '',
     '[license]: ../LICENSE', '',
 ].join('\n');
 
-test('each relative link opens the file or folder it names, on GitHub, and a web, mail or heading link stays', (t) => {
+test('each relative link leads to the top, a folder or a file of the repo; a web, mail or heading link stays', (t) => {
     const { clone, root } = standIn(t, EVERY_FORM, fs.readFileSync(path.join(ROOT, '.vscodeignore'), 'utf8'),
         { 'Tools/README.md': '# Tools\n\n## Use\n', 'docs/shot.png': 'a stand-in image\n' });
     fs.writeFileSync(path.join(clone, 'notes.md'), 'on this disk, not in git\n');
@@ -182,7 +185,8 @@ test('each relative link opens the file or folder it names, on GitHub, and a web
     const packed = unzip(vsix).get('extension/readme.md')!.toString('utf8');
     assert.deepEqual(linkProblems(EVERY_FORM, packed, tracked(clone)), [
         '../notes.md: notes.md is no file or folder git tracks',
-        `/LICENSE: opens ${FOLDER}/LICENSE, where the README names LICENSE`,
+        `/LICENSE: vsce bases it at ${FOLDER}/, where GitHub reads it from the top`,
+        `../../LICENSE: became ${REPO}/blob/HEAD/${FOLDER}/../../LICENSE, not under ${REPO}/blob/HEAD/`,
         '../LICENSE: stays ../LICENSE, which leads nowhere on the extension\'s page',
         '../Tools/: stays ../Tools/, which leads nowhere on the extension\'s page',
     ]);

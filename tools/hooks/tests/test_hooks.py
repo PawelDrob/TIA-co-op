@@ -930,7 +930,8 @@ echo "# skipped 0"
 
     def test_a_change_of_its_readme_that_fails_to_pack_refuses_the_commit(self):
         result = self.commit_a_change_of('TiaVsCode/README.md', NPM_FAILS='test')
-        self.assertNotMade(result, 'not ok 1 - a test that fails\n', 'TiaVsCode extension tests failed, full output in ')
+        self.assertNotMade(result, 'not ok 1 - a test that fails\n',
+                           'TiaVsCode extension tests failed, full output in ')
 
     def test_a_change_of_another_md_file_of_it_runs_neither(self):
         result = self.commit_a_change_of('TiaVsCode/NOTES.md')

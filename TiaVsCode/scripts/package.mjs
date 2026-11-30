@@ -3,9 +3,9 @@
 // folder stay as they are. The .vsix holds the bundle, package.json, this README and the clone's LICENSE, and no
 // node_modules: the bundle needs none, and a .vscodeignore that lets any other file of this folder in stops the
 // packing. vsce packs a README whatever .vscodeignore says, and VS Code shows it on the extension's page.
-// The README's links to files of the clone become links to those files on GitHub, in the repo the clone's origin names
-// (or <url>), on its default branch: vsce prepends this folder of that repo to each relative link. A clone whose
-// origin is not on GitHub keeps them relative, and says so: they then lead nowhere on the extension's page.
+// vsce rewrites the README's links to files of the clone, of the forms docs/dev/tools/tia-vscode.md names, to lead to
+// those files on GitHub, in the repo the clone's origin names (or <url>), on its default branch. A clone whose origin
+// is not on GitHub keeps them relative, and says so: they then lead nowhere on the extension's page.
 // --out or --repo with no value stops, and says so.
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
