@@ -31,7 +31,7 @@
 #  10. Session tool tests (about 9 s, on temp git repos, with no claude or herdr), when the commit touches
 #      tools/session/, tools/setup/setup.py, whose command for the bridge a session starts too, or
 #      tools/dashboard/board.py or review_page.py, which its merge reads a ticket's head and takes a page down with
-#  11. The hook's own tests (tools/hooks/tests/, about 50 s, 75 tests in 51 s alone and 71 s beside first setup's on
+#  11. The hook's own tests (tools/hooks/tests/, about 50 s, 77 tests in 47 s alone and 59 s beside first setup's on
 #      2026-11-29, on temp git repos with the suites stubbed), when the commit touches .githooks/ or tools/hooks/
 #  12. First setup tests (about 3 min, 233 tests in 181 to 187 s on 2026-11-29, on temp clones, with a fake claude),
 #      when the commit touches tools/setup/ or TiaAgentStatus/ (a test runs the status line setup writes, with its
