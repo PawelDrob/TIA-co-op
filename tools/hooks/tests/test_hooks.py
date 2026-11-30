@@ -921,7 +921,7 @@ echo "# skipped 0"
         self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
 
     def test_a_change_of_its_readme_alone_runs_the_test_that_packs_it_alone(self):
-        # the .vsix holds the README, and vsce refuses some READMEs: the test of npm run package, no typecheck
+        # the .vsix holds the README, and vsce refuses some READMEs: the test of npm run package, not npm run typecheck
         result = self.commit_a_change_of('TiaVsCode/README.md')
         self.assertMade(result)
         self.assertEqual(self.npm_calls(), ['test -- vsix'])

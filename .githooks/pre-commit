@@ -42,9 +42,8 @@
 #      the two with 353 tests in 89 to 92 s on 2026-11-29, headless: no test starts VS Code), when it touches a file of
 #      TiaVsCode/ but a .md one; the integration tests run the worker, so a change of the worker runs them too. Of them,
 #      test/vsix.test.ts runs npm run package (about 2 s, 2026-11-30). A commit that touches TiaVsCode/README.md and no
-#      other file of TiaVsCode/ but .md ones runs that test alone (npm test -- vsix, about 2.5 s, no typecheck): the
-#      .vsix holds the README, and vsce refuses some. Without
-#      npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say to run
+#      other file of TiaVsCode/ but .md ones runs that test alone (npm test -- vsix, about 2.5 s, not npm run
+#      typecheck): the .vsix holds the README, and vsce refuses some. Without npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say to run
 #      npm ci there, once per clone and per worktree. PRE_COMMIT_NPM names the npm they run, a command or an absolute
 #      path (default npm, also when it is empty). A value that names nothing skips them too, in a line that gives the
 #      value. The hook's tests name a stand-in or one that is not there, or unset it and put a stand-in first on the
