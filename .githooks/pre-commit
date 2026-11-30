@@ -32,14 +32,15 @@
 #      tools/dashboard/board.py or review_page.py, which its merge reads a ticket's head and takes a page down with
 #  11. The hook's own tests (tools/hooks/tests/, about 40 s, on temp git repos with the suites stubbed), when the commit
 #      touches .githooks/ or tools/hooks/
-#  12. First setup tests (about 10 s, on temp clones, with a fake claude), when the commit touches tools/setup/ or
-#      TiaAgentStatus/ (a test runs the status line setup writes, with its fakes)
+#  12. First setup tests (about 3 min, 233 tests in 187 s on 2026-11-29, on temp clones, with a fake claude), when the
+#      commit touches tools/setup/ or TiaAgentStatus/ (a test runs the status line setup writes, with its fakes)
 #  13. TiaVsCode worker tests (about 11 s), when the commit touches TiaVsCode/worker/ or what the worker draws and reads
-#      with: TiaChangeReports/, TiaHmiGenerator/hmipreview/ and TiaAgentStatus/. The extension's typecheck and tests (npm
-#      run typecheck and npm test in TiaVsCode/, about 75 s, headless: no test starts VS Code), when it touches a file of
-#      TiaVsCode/ but a .md one; the integration tests run the worker, so a change of the worker runs them too. Without
-#      npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say to run
-#      npm ci there, once per clone and per worktree
+#      with: TiaChangeReports/, TiaHmiGenerator/hmipreview/ and TiaAgentStatus/. The extension's typecheck and tests
+#      (npm run typecheck and npm test in TiaVsCode/, about 75 s, headless: no test starts VS Code), when it touches a
+#      file of TiaVsCode/ but a .md one; the integration tests run the worker, so a change of the worker runs them too.
+#      Without npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say
+#      to run npm ci there, once per clone and per worktree. PRE_COMMIT_NPM names the npm they run, a command or an
+#      absolute path (default npm): the hook's tests name a stand-in, or one that is not there
 # The checks and tests run side by side, at most PRE_COMMIT_JOBS at once (default 2; CI may set more), the long suites
 # first. A suite runs its own tests side by side too, in PRE_COMMIT_WORKERS processes at once: a Python suite through
 # tools/hooks/run_tests.py (default 6), the TiaBridge unit tests through TiaBridge/Tests/run.ps1 (default 4), the
@@ -271,7 +272,8 @@ fi
 
 if echo "$staged" | grep '^TiaVsCode/' | grep -qv '\.md$'; then
     run_tiavscode_npm() {
-        if ! command -v npm > /dev/null 2>&1; then
+        npm_command=${PRE_COMMIT_NPM:-npm}
+        if ! command -v "$npm_command" > /dev/null 2>&1; then
             echo "pre-commit: no npm on the PATH, so the TiaVsCode extension tests are skipped: they run on Node.js"
             return 0
         fi
@@ -279,7 +281,7 @@ if echo "$staged" | grep '^TiaVsCode/' | grep -qv '\.md$'; then
             echo "pre-commit: no TiaVsCode/node_modules: run npm ci in TiaVsCode, once per clone and per worktree"
             return 1
         fi
-        (cd TiaVsCode && npm run typecheck && npm test)
+        (cd TiaVsCode && "$npm_command" run typecheck && "$npm_command" test)
     }
     suite tiavscode_npm node "TiaVsCode extension tests" "TiaVsCode extension tests failed" long
 fi

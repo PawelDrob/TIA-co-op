@@ -1,19 +1,28 @@
 """What the hook's tests share: an environment no outer git or hook run reaches, a repo to commit in, and a cleanup that cannot finish."""
+import ctypes
 import os
 import subprocess
 import unittest
-
-
-def without_npm(path):
-    """A PATH without the folders that hold an npm: no Node.js, whatever this PC has; nothing on the PC is touched."""
-    return os.pathsep.join(p for p in path.split(os.pathsep)
-                           if p and not any(os.path.isfile(os.path.join(p, name)) for name in ('npm', 'npm.cmd')))
-
+from pathlib import Path
 
 # The hook runs these tests; its PRE_COMMIT_ variables (an audit's PRE_COMMIT_NO_SKIP, a CI's PRE_COMMIT_JOBS) would
-# reach every hook a test starts. No hook a test starts finds this PC's npm: a test that wants one puts a stand-in first.
+# reach every hook a test starts. No hook a test starts runs this PC's npm: PRE_COMMIT_NPM names one that is not there,
+# and a test that wants one names a stand-in. The PATH stays whole, with the git, sh or Python that share npm's folder.
+NO_NPM = (Path(__file__).resolve().parent / 'no-npm' / 'npm').as_posix()
 CLEAN_ENV = {key: value for key, value in os.environ.items() if not key.startswith(('GIT_', 'PRE_COMMIT_'))}
-CLEAN_ENV['PATH'] = without_npm(CLEAN_ENV.get('PATH', ''))
+CLEAN_ENV['PRE_COMMIT_NPM'] = NO_NPM
+
+
+def ended(pid):
+    """Whether the Windows process pid ends within ten seconds."""
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return True
+    try:
+        return kernel32.WaitForSingleObject(handle, 10000) == 0
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def init_repo(folder):

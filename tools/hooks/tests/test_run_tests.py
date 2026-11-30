@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.hooks.tests.fixture import ended
+
 RUNNER = Path(__file__).resolve().parents[1] / 'run_tests.py'
 
 
@@ -94,9 +96,7 @@ import unittest
 
 class Dies(unittest.TestCase):
     def test(self):
-        # stdout as the worker's; not its stderr, the run's err.txt, which a child ended only a moment before the
-        # cleanup still held on a busy PC (taskkill returns before the files are let go)
-        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stderr=subprocess.DEVNULL)
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])     # stdout as the worker's
         with open(%r, 'w') as f:
             f.write(str(child.pid))
         os._exit(3)
@@ -110,7 +110,10 @@ class Lives(unittest.TestCase):
             r = run_runner(self.dir, '-j', '2')
         finally:
             if pid.exists():
-                subprocess.run(['taskkill', '/F', '/PID', pid.read_text()], capture_output=True)
+                # the child holds the run's err.txt, the worker's stdout, until it has ended: taskkill returns before
+                child = int(pid.read_text())
+                subprocess.run(['taskkill', '/F', '/PID', str(child)], capture_output=True)
+                self.assertTrue(ended(child), 'the child of the test ran on after taskkill')
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('worker exited early (code 3) while running test_dies.Dies.test', r.stderr)
 

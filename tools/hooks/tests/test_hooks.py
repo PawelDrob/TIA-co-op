@@ -1,6 +1,5 @@
 """The real hook, run by git commit in a throwaway repo. The suites it runs are stubbed."""
 import atexit
-import ctypes
 import json
 import os
 import re
@@ -12,7 +11,7 @@ import unittest
 import venv
 from pathlib import Path
 
-from tools.hooks.tests.fixture import CLEAN_ENV, errors_of_a_test_holding_a_file, init_repo
+from tools.hooks.tests.fixture import CLEAN_ENV, ended, errors_of_a_test_holding_a_file, init_repo
 
 ROOT = Path(__file__).resolve().parents[3]
 _TEMPLATE_DIR = None
@@ -611,18 +610,6 @@ class B(unittest.TestCase):
         self.assertEqual(len({path.read_text() for path in (self.folder / 'meeting').iterdir()}), 2)
 
 
-def ended(pid):
-    """Whether the Windows process pid ends within ten seconds."""
-    kernel32 = ctypes.windll.kernel32
-    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
-    if not handle:
-        return True
-    try:
-        return kernel32.WaitForSingleObject(handle, 10000) == 0
-    finally:
-        kernel32.CloseHandle(handle)
-
-
 class AStoppedRun(ABranchWithSuites):
     """A hook stopped while a suite runs in the background ends that suite."""
     FOLDERS = ('tools/setup',)
@@ -751,8 +738,8 @@ class T(unittest.TestCase):
 
 class TheExtensionsSuites(HookRepo):
     """TiaVsCode: the worker's suite for its Python and what it draws and reads with, the extension's typecheck and tests
-    for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm on the PATH
-    they are skipped."""
+    for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm they are
+    skipped."""
     # A stand-in for npm: logs its arguments, and answers npm test as node's runner does, failing with NPM_FAILS set
     NPM = '''#!/bin/sh
 echo "$*" >> "%s"
@@ -785,14 +772,14 @@ echo "# fail 0"
         self.calls = self.folder / 'npm-calls.log'
         self.fakes = self.folder / 'fakes'
         self.fakes.mkdir()
-        (self.fakes / 'npm').write_text(self.NPM % self.calls.as_posix(), encoding='utf-8', newline='\n')
-        self.path = CLEAN_ENV['PATH']     # without npm
+        self.npm = self.fakes / 'npm'
+        self.npm.write_text(self.NPM % self.calls.as_posix(), encoding='utf-8', newline='\n')
 
     def commit_a_change_of(self, name, with_npm=True, **env):
         (self.repo / 'TiaVsCode' / 'node_modules').mkdir(exist_ok=True)
         self.put(name, '// a change\n')
         self.git('add', name)
-        return self.commit(PATH=os.pathsep.join([str(self.fakes), self.path]) if with_npm else self.path, **env)
+        return self.commit(**({'PRE_COMMIT_NPM': self.npm.as_posix()} if with_npm else {}), **env)
 
     def assertMade(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -819,7 +806,9 @@ echo "# fail 0"
         self.assertNotMade(result, 'not ok 1 - a test that fails', 'TiaVsCode extension tests failed, full output in ')
 
     def test_without_npm_they_are_skipped_and_say_so(self):
-        result = self.commit_a_change_of('TiaVsCode/src/a.ts', with_npm=False)
+        # the folder of an npm on the PATH stays, as git or Python may share it: the hook's tests name an npm not there
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts', with_npm=False,
+                                         PATH=os.pathsep.join([str(self.fakes), CLEAN_ENV['PATH']]))
         self.assertMade(result)
         self.assertIn('pre-commit: no npm on the PATH, so the TiaVsCode extension tests are skipped', result.stderr)
         self.assertEqual(self.npm_calls(), [])
@@ -827,7 +816,7 @@ echo "# fail 0"
     def test_without_node_modules_they_fail_and_say_to_run_npm_ci(self):
         self.put('TiaVsCode/src/a.ts', '// a change\n')
         self.git('add', 'TiaVsCode')
-        result = self.commit(PATH=os.pathsep.join([str(self.fakes), self.path]))
+        result = self.commit(PRE_COMMIT_NPM=self.npm.as_posix())
         self.assertNotMade(result, 'run npm ci in TiaVsCode')
         self.assertEqual(self.npm_calls(), [])
 
