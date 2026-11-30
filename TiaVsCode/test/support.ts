@@ -172,13 +172,14 @@ export function delay(ms: number): Promise<void> {
     return new Promise((r) => setTimeout(r, ms));
 }
 
-// Timers faked: time moves only by step(ms), so that a busy PC moves no time. step moves it 1 ms at a time and after
-// each ms runs three turns of the event loop: a timer set by a timer, or by what a timer starts, runs when it falls due
-// within the step, which one tick(ms) or runAll() leaves pending. Three turns: a worker that ends as it starts ends in
-// one (setImmediate of the test's spawn), its close comes in the next (FakeWorker.end), and one to spare. step(0) runs
-// the timers due now. setImmediate is never faked: the turns run on it
-export function fakeTime(t: TestContext, apis: ('setTimeout' | 'setInterval' | 'Date')[] = ['setTimeout']):
-    (ms: number) => Promise<void> {
+// Timers faked, setTimeout and setInterval unless apis names others: time moves only by step(ms), so that a busy PC
+// moves no time, and no timer is left on the real clock to fire after the test has looked. step moves it 1 ms at a time
+// and after each ms runs three turns of the event loop: a timer set by a timer, or by what a timer starts, runs when it
+// falls due within the step, which one tick(ms) or runAll() leaves pending. Three turns: a worker that ends as it
+// starts ends in one (setImmediate of the test's spawn), its close comes in the next (FakeWorker.end), and one to
+// spare. step(0) runs the timers due now. setImmediate is never faked: the turns run on it
+export function fakeTime(t: TestContext,
+    apis: ('setTimeout' | 'setInterval' | 'Date')[] = ['setTimeout', 'setInterval']): (ms: number) => Promise<void> {
     t.mock.timers.enable({ apis });
     return async (ms) => {
         let at = 0;

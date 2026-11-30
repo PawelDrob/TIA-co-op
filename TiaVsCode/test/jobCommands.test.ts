@@ -149,15 +149,15 @@ test('a job of this window that runs: every job on TIA waits for it, on any proj
 
 test('a job the window follows, started elsewhere: each command on TIA refused at once in the words of the snapshot, '
     + 'on any project, and none starts at its end; Create change report starts, waiting for no job', async (t) => {
-    // At once: before any wait the command could run into, which no clock tells on a busy PC; time stands still
-    // (setTimeout faked). Create change report waits for no job: it starts with Jobs.ready never asked, once its git
-    // has answered, within a minute on the real clock, which a wait for a timer never ends in. A refusal ends before
-    // the next turn of the event loop, with git's look-up of the files not committed never answering, so a command
-    // that waits for Jobs.ready's timer, a READ_MS or git first has not ended then. None starts at its end: after that
-    // end the faked clock is stepped 20 ms, main's wait on the real clock, 1 ms at a time (support.fakeTime), so a
-    // timer the refusals or the end set runs when it falls due by then, and so does one such a timer sets. No job
-    // started, git not asked (an export would stop in that look-up), nothing said but that end, and nothing picked,
-    // whichever stand-in shows the pick
+    // At once: before any wait the command could run into, which no clock tells on a busy PC. Create change report
+    // waits for no job: it starts with Jobs.ready never asked, once its git has answered, with setTimeout and
+    // setInterval faked (support.fakeTime) and within a minute on the real clock, which a wait for a timer never ends
+    // in. The refusals and their end run on the real clock, so that a start behind any timer, chain of timers or
+    // interval comes as it would. A refusal ends before the next turn of the event loop (support.atOnce), with git's
+    // look-up of the files not committed never answering, so a command that waits for git or a timer first has not
+    // ended then; load can only let a timer's wait end in time. None starts at its end: 20 ms after it, so that a start
+    // the refusals or the end put behind timers of that long has come, no job started, git not asked (an export would
+    // stop in that look-up), nothing said but that end, and nothing picked, whichever stand-in shows the pick
     const words = 'Not now: Other runs the job full-export of zzPlant.';
     const gitAsked: string[] = [];
     const c = commands(t, [project({ job: running(), waits: words }),
@@ -167,12 +167,13 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
     const ready = t.mock.method(c.j, 'ready');
     const [realTimeout, realClear] = [setTimeout, clearTimeout];
     let deadline: NodeJS.Timeout | undefined;
-    const step = fakeTime(t);
+    fakeTime(t);
     jobsUi.answers = [WORKING_TREE, 'b'.repeat(7) + ' second'];
     const report = Promise.resolve(stub.commands.get(CHANGE_REPORT)!('Line')).then(() => 'ended');
     assert.equal(await Promise.race([report,
         new Promise((r) => { deadline = realTimeout(r, 60_000, 'waits'); })]), 'ended', 'Create change report');
     realClear(deadline);
+    t.mock.timers.reset();
     assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report']);
     assert.equal(ready.mock.callCount(), 0, 'no wait for a job');
     stub.reply = START;
@@ -189,8 +190,7 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
     const [said, picked] = [stub.messages.length, picks()];
     c.j.seen(snapshot([project({ lastJobs: [{ started: running().started, outcome: 'done', text: 'Exported.' }] }),
         project({ name: 'Other', path: 'C:\\Projects\\Other' })]));
-    await step(20);
-    t.mock.timers.reset();
+    await delay(20);
     assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report'], 'nothing started at its end');
     assert.deepEqual(gitAsked, [], 'no export at its end: git not asked');
     assert.deepEqual(stub.messages.slice(said).map((m) => [m.level, m.text]),
@@ -329,24 +329,25 @@ test('Snapshot & change report says first what it puts back when it fails, modal
 
 test('the progress: shown from the start, again at each line, with the time; its end: the views read again, its text '
     + 'said', async (t) => {
-    // its time by a clock faked, so that a busy PC adds no second: one passes only by a step
-    const step = fakeTime(t, ['setInterval', 'Date']);
+    // its time by a clock faked, timers too, so that a busy PC adds no second and an end behind a timer comes within
+    // the step: one passes only by a step. The command called as it is: c.run's delay would wait on that clock
+    const step = fakeTime(t, ['setTimeout', 'setInterval', 'Date']);
     const c = commands(t);
-    await c.run(FULL_EXPORT);
+    await stub.commands.get(FULL_EXPORT)!();
     const [shown] = jobsUi.progress;
     assert.equal(shown.options.title, 'Full export of Line');
     assert.deepEqual(shown.messages, ['starting · 0:00']);
     const p = c.started[0];
     p.say({ type: 'step', step: 'full_export' });
     p.say({ type: 'progress', event: { event: 'object' }, progress: { part: 'blocks', n: 31, of: 115, skipped: 2 } });
-    await delay(5);
+    await step(5);
     assert.deepEqual(shown.messages.slice(1), ['full export · 0:00', 'blocks 31/115 · 2 skipped · 0:00']);
     await step(1_000);
     assert.equal(shown.messages.at(-1), 'blocks 31/115 · 2 skipped · 0:01', 'each second');
     assert.equal(shown.done, false);
     p.say({ type: 'result', outcome: 'done',
         text: 'Exported into the working tree: 3 files differ from the last commit.' });
-    await delay(5);
+    await step(5);
     assert.equal(shown.done, true);
     assert.deepEqual(c.wrote, [REPO]);
     assert.deepEqual(stub.messages.map((m) => [m.level, m.text, m.items]), [['information',
