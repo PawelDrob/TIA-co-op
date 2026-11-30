@@ -40,7 +40,10 @@
 #      TiaVsCode/worker/ or what the worker draws and reads with: TiaChangeReports/, TiaHmiGenerator/hmipreview/ and
 #      TiaAgentStatus/. The extension's typecheck and tests (npm run typecheck and npm test in TiaVsCode/, about 90 s,
 #      the two with 353 tests in 89 to 92 s on 2026-11-29, headless: no test starts VS Code), when it touches a file of
-#      TiaVsCode/ but a .md one; the integration tests run the worker, so a change of the worker runs them too. Without
+#      TiaVsCode/ but a .md one; the integration tests run the worker, so a change of the worker runs them too. Of them,
+#      test/vsix.test.ts runs npm run package (about 2 s, 2026-11-30). A commit that touches TiaVsCode/README.md and no
+#      other file of TiaVsCode/ but .md ones runs that test alone (npm test -- vsix, about 2.5 s, no typecheck): the
+#      .vsix holds the README, and vsce refuses some. Without
 #      npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say to run
 #      npm ci there, once per clone and per worktree. PRE_COMMIT_NPM names the npm they run, a command or an absolute
 #      path (default npm, also when it is empty). A value that names nothing skips them too, in a line that gives the
@@ -275,7 +278,8 @@ if echo "$staged" | grep -qE '^(TiaVsCode/worker|TiaChangeReports|TiaHmiGenerato
     suite tiavscode_worker unittest "TiaVsCode worker tests" "TiaVsCode worker tests failed"
 fi
 
-if echo "$staged" | grep '^TiaVsCode/' | grep -qv '\.md$'; then
+tiavscode_code=$(echo "$staged" | grep '^TiaVsCode/' | grep -v '\.md$')
+if [ -n "$tiavscode_code" ] || echo "$staged" | grep -q '^TiaVsCode/README\.md$'; then
     run_tiavscode_npm() {
         npm_command=${PRE_COMMIT_NPM:-npm}
         if ! command -v "$npm_command" > /dev/null 2>&1; then
@@ -290,7 +294,11 @@ if echo "$staged" | grep '^TiaVsCode/' | grep -qv '\.md$'; then
             echo "pre-commit: no TiaVsCode/node_modules: run npm ci in TiaVsCode, once per clone and per worktree"
             return 1
         fi
-        (cd TiaVsCode && "$npm_command" run typecheck && "$npm_command" test)
+        if [ -n "$tiavscode_code" ]; then
+            (cd TiaVsCode && "$npm_command" run typecheck && "$npm_command" test)
+        else
+            (cd TiaVsCode && "$npm_command" test -- vsix)    # the README alone: the test that packs it
+        fi
     }
     suite tiavscode_npm node "TiaVsCode extension tests" "TiaVsCode extension tests failed" long
 fi

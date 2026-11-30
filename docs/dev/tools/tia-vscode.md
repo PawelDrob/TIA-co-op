@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the custom editor and its selectors, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T22:22:28-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T01:15:26-05:00 }
 ---
 
 # TiaVsCode internals
@@ -91,7 +91,7 @@ The jobs of the TIA Changes title bar and of the TIA Status tab run without an a
 
 ## Build, package and tests
 
-`npm run build` checks the types and bundles `src\` with esbuild into `out\extension.js`, which needs no `node_modules`. `npm run package` builds it minified and packs `tia-vscode-<version>.vsix` in `TiaVsCode\` with three files: the bundle, `package.json` and the clone's `LICENSE`; it stops when `.vscodeignore` would let another file in. The `.vsix` is not tracked.
+`npm run build` checks the types and bundles `src\` with esbuild into `out\extension.js`, which needs no `node_modules`. `npm run package` builds it minified in a folder of its own in `%TEMP%`, so the `out\` the tests run from stays as it is, and packs `tia-vscode-<version>.vsix` in `TiaVsCode\` (`npm run package -- --out <file>`: there) with four files: the bundle, `package.json`, the README and the clone's `LICENSE`. It stops when vsce would pack another file (`.vscodeignore`). vsce packs a README whatever `.vscodeignore` says, and VS Code shows it on the extension's page. The README's links to files of the clone become links to those files on GitHub, in the repo the clone's `origin` names, on its default branch: vsce puts `https://github.com/<owner>/<repo>/blob/HEAD/TiaVsCode/` before each, so `../TiaBridge/README.md` leads to `TiaBridge/README.md` of the repo. The repo is read from the clone, not written in `package.json`, so a fork's build links to the fork; vsce would also take the root of a `repository` for the base, where the links are from `TiaVsCode\`. A clone whose origin is not on GitHub keeps them relative and says so: they then lead nowhere on that page. The `.vsix` is not tracked; `test\vsix.test.ts` packs one in a temp folder with each run of the extension's tests, and the commit hook runs that test alone for a change of the README ([Testing](../testing.md)).
 
 `npm test` builds each `test\*.test.ts` with `test\vscodeStub.ts` in place of VS Code's API and runs them on Node's test runner, two files at a time, headless: no test starts VS Code. The integration tests (`*.integration.test.ts`) run the real worker on the clone's `.venv`. The worker's own suite is `unittest`, `worker\tests\`. The commit hook runs both, and skips the npm one on a PC without npm: [Testing](../testing.md). The commands: [CONTRIBUTING.md](../../../CONTRIBUTING.md#the-vs-code-extension).
 

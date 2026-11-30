@@ -743,8 +743,8 @@ HOOK_NEEDS = ('git.exe', 'sh.exe', 'bash.exe', 'python.exe')
 
 class TheExtensionsSuites(HookRepo):
     """TiaVsCode: the worker's suite for its Python and what it draws and reads with, the extension's typecheck and
-    tests for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm they are
-    skipped."""
+    tests for any change in the folder but a .md file, the test that packs the .vsix alone for its README.md, through a
+    stand-in npm that logs its calls; without npm they are skipped."""
     # A stand-in for npm: logs its arguments and answers as the extension's scripts do, npm run typecheck as tsc, npm
     # test as esbuild's build of the tests, then node's runner. NPM_FAILS=typecheck, build or test fails that one. Run
     # in a folder but TiaVsCode/, it fails, as npm does there without the extension's package.json.
@@ -920,11 +920,31 @@ echo "# skipped 0"
         self.assertIn('pre-commit: TiaVsCode worker tests\nRan 1 test', result.stderr)
         self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
 
-    def test_a_change_of_its_readme_alone_runs_neither(self):
+    def test_a_change_of_its_readme_alone_runs_the_test_that_packs_it_alone(self):
+        # the .vsix holds the README, and vsce refuses some READMEs: the test of npm run package, no typecheck
         result = self.commit_a_change_of('TiaVsCode/README.md')
+        self.assertMade(result)
+        self.assertEqual(self.npm_calls(), ['test -- vsix'])
+        self.assertIn('pre-commit: TiaVsCode extension tests\n# tests 1\n# pass 1\n# skipped 0\n', result.stderr)
+        self.assertNotIn('TiaVsCode worker tests', result.stderr)
+
+    def test_a_change_of_its_readme_that_fails_to_pack_refuses_the_commit(self):
+        result = self.commit_a_change_of('TiaVsCode/README.md', NPM_FAILS='test')
+        self.assertNotMade(result, 'not ok 1 - a test that fails\n', 'TiaVsCode extension tests failed, full output in ')
+
+    def test_a_change_of_another_md_file_of_it_runs_neither(self):
+        result = self.commit_a_change_of('TiaVsCode/NOTES.md')
         self.assertMade(result)
         self.assertNotIn('TiaVsCode', result.stderr)
         self.assertEqual(self.npm_calls(), [])
+
+    def test_its_readme_with_a_change_of_its_code_runs_the_typecheck_and_every_test(self):
+        (self.repo / 'TiaVsCode' / 'node_modules').mkdir(exist_ok=True)
+        self.put('TiaVsCode/README.md', '// a change\n')
+        self.git('add', 'TiaVsCode/README.md')
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts')
+        self.assertMade(result)
+        self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
 
     def test_a_worker_test_that_fails_refuses_the_commit(self):
         self.put('TiaVsCode/worker/tests/test_stub.py', PASSES.replace('pass', 'self.fail()'))
