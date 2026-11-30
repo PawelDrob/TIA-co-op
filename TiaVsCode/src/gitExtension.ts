@@ -9,10 +9,11 @@
 //                   and once, after a tops() that gave what was there before the first look ended, when it has ended.
 //                   A repo it opens during its first look fires nothing
 //
-// Which repos VS Code's Git has open, by VS Code 1.148's Git extension as read on 2026-11-29 (its dist\main.js and
-// package.json), and what TIA's list (repos.ts) does with each. TIA lists the repo each workspace folder lies in, then
-// every repo of repositories: the views show what VS Code's Source Control shows, but for a workspace folder's own
-// repo, which TIA always lists.
+// TIA's list (repos.ts) is the repo each workspace folder lies in, then every repo of repositories, whatever opened it:
+// the views show what VS Code's Source Control shows, but for a workspace folder's own repo, which TIA always lists.
+// Below, the ways VS Code 1.148's Git extension was seen to open or leave out a repo, as read on 2026-11-29 in its
+// dist\main.js and package.json, each with what TIA's list does. They may not be all of them; one not listed is
+// covered by the rule above all the same.
 //   Opened:
 //   - the repo a workspace folder lies in; one whose top is above the folder only as git.openRepositoryInParentFolders
 //     says (by default it asks first, and opens it once a person says yes). TIA lists it whether VS Code's Git opened
@@ -26,12 +27,14 @@
 //     an editor's file, as for one above the folder: only as git.openRepositoryInParentFolders says. Listed
 //   - with any but false: a repo whose .git is made later where the watcher of the workspace sees it. Listed
 //   - by Git: Open Repository, Reopen Closed Repositories, or a clone opened: any repo, wherever it lies. Listed
+//   - by another extension through the API's openRepository, or by the git: file system for a git: uri it is asked
+//     for: any repo, a closed one or one above the folders too. Listed
 //   - the submodules of each (git.detectSubmodules, at most git.detectSubmodulesLimit), and with git.detectWorktrees
 //     (false by default) its worktrees, at most git.detectWorktreesLimit. Listed
 //   Not opened, or closed:
 //   - a repo git.ignoredRepositories names. Not listed, but a workspace folder's own
-//   - a repo closed by Git: Close Repository or Close Other Repositories, which stays closed in that workspace until a
-//     command above opens it. Not listed, but a workspace folder's own
+//   - a repo closed by Git: Close Repository or Close Other Repositories, which stays closed in that workspace until
+//     a command above, another extension or the git: file system opens it. Not listed, but a workspace folder's own
 //   - a repo in a location that is not trusted, when a person says no to VS Code's ask whether to trust it
 //     (workspace.requestResourceTrust, before each open). Not listed, but a workspace folder's own
 //   - a repo whose .git is gone, or whose workspace folder is removed. Not listed, a folder's own neither
