@@ -736,25 +736,41 @@ class T(unittest.TestCase):
         self.assertIn('pre-commit: first setup tests', result.stdout + result.stderr)
 
 
+# What sh may find an npm by, and what the hook cannot run without
+NPM_NAMES = ('npm', 'npm.exe', 'npm.cmd')
+HOOK_NEEDS = ('git.exe', 'sh.exe', 'bash.exe', 'python.exe')
+
+
 class TheExtensionsSuites(HookRepo):
     """TiaVsCode: the worker's suite for its Python and what it draws and reads with, the extension's typecheck and
     tests for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm they are
     skipped."""
-    # A stand-in for npm: logs its arguments, and answers npm test as node's runner does, failing with NPM_FAILS set
+    # A stand-in for npm: logs its arguments and answers as the extension's scripts do, npm run typecheck as tsc, npm
+    # test as esbuild's build of the tests, then node's runner. NPM_FAILS=typecheck, build or test fails that one.
     NPM = '''#!/bin/sh
 echo "$*" >> "%s"
-[ "$1" = test ] || exit 0
-if [ -n "$NPM_FAILS" ]; then
+if [ "$1" = run ]; then
+    [ "$NPM_FAILS" = typecheck ] || exit 0
+    echo "src/a.ts(1,7): error TS2322: Type 'number' is not assignable to type 'string'."
+    exit 2
+fi
+if [ "$NPM_FAILS" = build ]; then
+    echo "X [ERROR] Could not resolve ./missing"
+    exit 1
+fi
+if [ "$NPM_FAILS" = test ]; then
     echo "not ok 1 - a test that fails"
     echo "# tests 1"
     echo "# pass 0"
     echo "# fail 1"
+    echo "# skipped 0"
     exit 1
 fi
 echo "ok 1 - a test"
 echo "# tests 1"
 echo "# pass 1"
 echo "# fail 0"
+echo "# skipped 0"
 '''
 
     def setUp(self):
@@ -766,6 +782,16 @@ echo "# fail 0"
         for name in ('TiaChangeReports/__init__.py', 'TiaChangeReports/tests/__init__.py'):
             self.put(name, '')
         self.put('TiaChangeReports/tests/test_stub.py', PASSES)
+        # the suites a change of TiaAgentStatus/ or TiaHmiGenerator/ runs beside the worker's
+        self.put('TiaBridge/Tests/run.ps1', '')
+        self.put('TiaHmiGenerator/Tests/__init__.py', '')
+        self.put('TiaHmiGenerator/Tests/test_stub.py', PASSES)
+        self.put('TiaHmiGenerator/catalogue/build.py', '')
+        for folder in ('TiaAgentStatus', 'tools', 'tools/setup'):
+            self.put(f'{folder}/__init__.py', '')
+        for folder in ('TiaAgentStatus', 'tools/setup'):
+            self.put(f'{folder}/tests/__init__.py', '')
+            self.put(f'{folder}/tests/test_stub.py', PASSES)
         self.put('.gitignore', '.scratch/\n.venv/\n__pycache__/\nnode_modules/\n')
         self.git('add', '-A')
         self.commit_past_the_hooks('stubs')
@@ -798,15 +824,47 @@ echo "# fail 0"
         result = self.commit_a_change_of('TiaVsCode/src/a.ts')
         self.assertMade(result)
         self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
-        self.assertIn('pre-commit: TiaVsCode extension tests\n# tests 1\n# pass 1\n', result.stderr)
+        self.assertIn('pre-commit: TiaVsCode extension tests\n# tests 1\n# pass 1\n# skipped 0\n', result.stderr)
         self.assertNotIn('TiaVsCode worker tests', result.stderr)
 
     def test_an_extension_test_that_fails_refuses_the_commit(self):
-        result = self.commit_a_change_of('TiaVsCode/src/a.ts', NPM_FAILS='1')
-        self.assertNotMade(result, 'not ok 1 - a test that fails', 'TiaVsCode extension tests failed, full output in ')
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts', NPM_FAILS='test')
+        self.assertNotMade(result, 'not ok 1 - a test that fails\n# tests 1\n# pass 0\n# fail 1\n',
+                           'TiaVsCode extension tests failed, full output in ')
 
-    def test_without_npm_they_are_skipped_and_say_so(self):
-        # the folder of an npm on the PATH stays, as git or Python may share it: the hook's tests name an npm not there
+    def test_a_typecheck_that_fails_refuses_the_commit_and_runs_no_tests(self):
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts', NPM_FAILS='typecheck')
+        self.assertNotMade(result, "src/a.ts(1,7): error TS2322: Type 'number' is not assignable to type 'string'.",
+                           'TiaVsCode extension tests failed, full output in ')
+        self.assertEqual(self.npm_calls(), ['run typecheck'])
+
+    def test_a_build_of_the_tests_that_fails_refuses_the_commit(self):
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts', NPM_FAILS='build')
+        self.assertNotMade(result, 'X [ERROR] Could not resolve ./missing', 'TiaVsCode extension tests failed')
+
+    def test_without_npm_on_the_path_they_are_skipped_and_say_so(self):
+        # The line a person without Node.js sees: PRE_COMMIT_NPM unset, on a PATH of this test's own, the hook tests'
+        # PATH without the folders that hold an npm. The hook cannot run where one of them holds git, sh or Python too.
+        folders = CLEAN_ENV['PATH'].split(os.pathsep)
+        with_npm = [folder for folder in folders if any((Path(folder) / name).is_file() for name in NPM_NAMES)]
+        shared = [folder for folder in with_npm if any((Path(folder) / name).is_file() for name in HOOK_NEEDS)]
+        if shared:
+            self.skipTest('npm shares %s with git, sh or Python on this PC' % ', '.join(shared))
+        env = {key: value for key, value in CLEAN_ENV.items() if key != 'PRE_COMMIT_NPM'}
+        env['PATH'] = os.pathsep.join(folder for folder in folders if folder not in with_npm)
+        found = subprocess.run(['sh', '-c', 'command -v npm'], env=env, capture_output=True, encoding='utf-8')
+        self.assertNotEqual(found.returncode, 0, 'an npm on the PATH of the test: ' + found.stdout)
+        (self.repo / 'TiaVsCode' / 'node_modules').mkdir()
+        self.put('TiaVsCode/src/a.ts', '// a change\n')
+        self.git('add', 'TiaVsCode/src/a.ts')
+        result = subprocess.run(['git', 'commit', '-m', 'a change'], cwd=self.repo, env=env, capture_output=True,
+                                encoding='utf-8')
+        self.assertMade(result)
+        self.assertIn('pre-commit: no npm on the PATH, so the TiaVsCode extension tests are skipped: they run on'
+                      ' Node.js', result.stderr)
+
+    def test_pre_commit_npm_wins_over_an_npm_on_the_path(self):
+        # the stand-in npm first on the PATH, and PRE_COMMIT_NPM naming one that is not there: the hook runs neither
         result = self.commit_a_change_of('TiaVsCode/src/a.ts', with_npm=False,
                                          PATH=os.pathsep.join([str(self.fakes), CLEAN_ENV['PATH']]))
         self.assertMade(result)
@@ -840,12 +898,26 @@ echo "# fail 0"
         self.assertNotIn('TiaVsCode', result.stderr)
         self.assertEqual(self.npm_calls(), [])
 
+    def test_a_worker_test_that_fails_refuses_the_commit(self):
+        self.put('TiaVsCode/worker/tests/test_stub.py', PASSES.replace('pass', 'self.fail()'))
+        self.git('add', 'TiaVsCode/worker/tests/test_stub.py')
+        result = self.commit_a_change_of('TiaVsCode/worker/a.py')
+        self.assertNotMade(result, 'TiaVsCode worker tests failed, full output in ')
+
     def test_a_change_of_what_the_worker_draws_with_runs_its_suite_alone(self):
-        result = self.commit_a_change_of('TiaChangeReports/page.py')
+        for name in ('TiaChangeReports/page.py', 'TiaHmiGenerator/hmipreview/a.py', 'TiaAgentStatus/a.py'):
+            with self.subTest(name):
+                result = self.commit_a_change_of(name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('pre-commit: TiaVsCode worker tests', result.stderr)
+                self.assertNotIn('TiaVsCode extension tests', result.stderr)
+                self.assertEqual(self.npm_calls(), [])
+
+    def test_the_rest_of_the_generator_runs_neither(self):
+        result = self.commit_a_change_of('TiaHmiGenerator/a.py')
         self.assertMade(result)
-        self.assertIn('pre-commit: TiaVsCode worker tests', result.stderr)
-        self.assertNotIn('TiaVsCode extension tests', result.stderr)
-        self.assertEqual(self.npm_calls(), [])
+        self.assertIn('pre-commit: TiaHmiGenerator unit tests', result.stderr)
+        self.assertNotIn('TiaVsCode', result.stderr)
 
 
 class AnOuterRun(unittest.TestCase):
@@ -868,6 +940,11 @@ class WithNoVenv(HookRepo):
     def test_a_commit_that_needs_python_is_refused(self):
         self.put('tools/setup/a.py', '')
         self.git('add', 'tools/setup')
+        self.assertRefused(self.commit(), 'no .venv in this tree', 'uv sync')
+
+    def test_a_commit_of_the_vs_code_extension_is_refused_too(self):
+        self.put('TiaVsCode/src/a.ts', '')
+        self.git('add', 'TiaVsCode')
         self.assertRefused(self.commit(), 'no .venv in this tree', 'uv sync')
 
     def test_any_other_commit_goes_through_without_the_pointer_check(self):

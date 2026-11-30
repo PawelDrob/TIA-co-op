@@ -99,7 +99,8 @@ SLEEPS = 'import os, sys, time; print(os.getpid(), file=sys.stderr, flush=True);
 
 class Dies(unittest.TestCase):
     def test(self):
-        child = subprocess.Popen([sys.executable, '-c', SLEEPS], stderr=subprocess.PIPE, text=True)  # stdout the worker's
+        # The child's stdout is the worker's, and so the run's err.txt; its stderr is a pipe of its own, for the number
+        child = subprocess.Popen([sys.executable, '-c', SLEEPS], stderr=subprocess.PIPE, text=True)
         interpreter = int(child.stderr.readline())
         with open(%r, 'w') as f:
             f.write('%%d %%d' %% (child.pid, interpreter))
@@ -114,8 +115,8 @@ class Lives(unittest.TestCase):
             r = run_runner(self.dir, '-j', '2')
         finally:
             if pids.exists():
-                # the launcher and the interpreter hold the run's err.txt, the worker's stdout, until each has ended:
-                # taskkill returns before
+                # the launcher and the interpreter hold the run's err.txt, their stdout, until each has ended, and
+                # taskkill returns before they have: the folder goes only after both
                 launcher, interpreter = (int(n) for n in pids.read_text().split())
                 subprocess.run(['taskkill', '/F', '/T', '/PID', str(launcher)], capture_output=True)
                 self.assertTrue(ended(launcher), 'the launcher of the test\'s child ran on after taskkill')
