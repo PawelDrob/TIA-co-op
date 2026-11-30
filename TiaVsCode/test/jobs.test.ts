@@ -11,7 +11,7 @@ import {
 } from '../src/jobs';
 import type { JobRecord } from '../src/workerClient';
 import { jobs, project, REPO, running, snapshot } from './jobSupport';
-import { atOnce, delay } from './support';
+import { atOnce, delay, fakeTime } from './support';
 
 const ALLOW = 'TIA may ask to allow access: answer it in TIA.';
 
@@ -164,17 +164,17 @@ test('ready: at once when no run started here is starting, a followed run never 
     const { j, started } = jobs(t);
     j.seen(snapshot([project({ job: running(), waits: 'Not now: Other runs the job full-export of zzPlant.' })]));
     assert.equal(j.runs[0].attached, true);
-    // the time each wait takes by the timers faked: none runs out but by a tick, so a busy PC changes nothing
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    // the time each wait takes by the timers faked: none runs out but by a step, so a busy PC changes nothing
+    const step = fakeTime(t);
     const followed = j.ready(5_000);
     assert.ok(await atOnce(followed), 'a followed run: at once');
     assert.deepEqual(await followed, []);
     const run = j.start({ job: 'archive', project: 'Other', repo: 'C:\\Projects\\Other' });
     j.start({ job: 'change-report', project: 'Other', repo: 'C:\\Projects\\Other' });
     const out = j.ready(30);
-    t.mock.timers.tick(29);
+    await step(29);
     assert.equal(await atOnce(out), false, 'waits its 30 ms');
-    t.mock.timers.tick(1);
+    await step(1);
     assert.ok(await atOnce(out), 'and no longer');
     assert.deepEqual(await out, [run], 'the run on TIA, not the change report');
     const later = j.ready(5_000);

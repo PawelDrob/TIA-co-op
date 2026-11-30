@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
+import type { TestContext } from 'node:test';
 import { findClone } from '../src/python';
 
 // The clone this folder is in (out/test/ when built)
@@ -169,6 +170,27 @@ export function fakeRuns() {
 
 export function delay(ms: number): Promise<void> {
     return new Promise((r) => setTimeout(r, ms));
+}
+
+// Timers faked: time moves only by step(ms), so that a busy PC moves no time. step moves it 1 ms at a time and after
+// each ms runs three turns of the event loop: a timer set by a timer, or by what a timer starts, runs when it falls due
+// within the step, which one tick(ms) or runAll() leaves pending. Three turns: a worker that ends as it starts ends in
+// one (setImmediate of the test's spawn), its close comes in the next (FakeWorker.end), and one to spare. step(0) runs
+// the timers due now. setImmediate is never faked: the turns run on it
+export function fakeTime(t: TestContext, apis: ('setTimeout' | 'setInterval' | 'Date')[] = ['setTimeout']):
+    (ms: number) => Promise<void> {
+    t.mock.timers.enable({ apis });
+    return async (ms) => {
+        let at = 0;
+        do {
+            const by = Math.min(1, ms - at);
+            t.mock.timers.tick(by);
+            at += by;
+            for (let i = 0; i < 3; i++) {
+                await new Promise(setImmediate);
+            }
+        } while (at < ms);
+    };
 }
 
 // Whether p ends before the next turn of the event loop: it waited for nothing but promises and process.nextTick,

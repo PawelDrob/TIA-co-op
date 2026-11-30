@@ -4,7 +4,7 @@ title: Testing
 description: What each test suite covers and what it fakes, what the commit hook runs across tools, and what only a real TIA can show.
 tags: [dev, testing]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T02:27:50-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T03:03:41-05:00 }
 ---
 
 # Testing
@@ -41,7 +41,7 @@ No suite the hook runs needs TIA, a window or a person, so anyone can run them a
 - The Archive Compare package tests, on a change to `TiaBridge\Mcp.ps1`: the download's version must equal the bridge's.
 - The VS Code extension's worker suite, on a change to `TiaChangeReports\`, `TiaHmiGenerator\hmipreview\` or `TiaAgentStatus\`: the worker draws and reads with them. The extension's npm suite runs on a change to `TiaVsCode\` alone, but for its `.md` files, and is skipped, with a line that says so, on a PC without npm.
 
-A suite's tests run in worker processes at once: a Python suite's through `tools\hooks\run_tests.py`, each test on its own or a class with `setUpClass` whole, and the bridge's test files through `TiaBridge\Tests\run.ps1`. So a test shares the PC with the others of its suite. It keeps what it writes in a temp folder of its own, reads a file another process writes only once that file is whole, and waits for another process with a bound, so that a test that fails ends. A time a passing test must stay under, as "at once" told by the clock, fails at random on a busy PC. So the extension's tests (`TiaVsCode\test\`) hold what was awaited instead, a stand-in whose slow call never started or a timer faked (`t.mock.timers`), and keep a bound by the clock only as a deadline far above the work.
+A suite's tests run in worker processes at once: a Python suite's through `tools\hooks\run_tests.py`, each test on its own or a class with `setUpClass` whole, and the bridge's test files through `TiaBridge\Tests\run.ps1`. So a test shares the PC with the others of its suite. It keeps what it writes in a temp folder of its own, reads a file another process writes only once that file is whole, and waits for another process with a bound, so that a test that fails ends. A time a passing test must stay under, as "at once" told by the clock, fails at random on a busy PC. So the extension's tests (`TiaVsCode\test\`) hold what was awaited instead, a stand-in whose slow call never started or a timer faked (`t.mock.timers`). A test that holds that something did not happen moves a faked clock by `fakeTime` of `test\support.ts`, 1 ms at a time, which runs a timer set by a timer too, where one `tick` or `runAll` leaves it pending. They keep a bound by the clock only as a deadline far above the work.
 
 ## By hand
 

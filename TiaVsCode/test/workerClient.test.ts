@@ -2,25 +2,12 @@
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import { GIT_CONTEXT, SetupError } from '../src/python';
 import {
     INVALID_PARAMS, WorkerClient, WorkerError, WorkerGaveUp, WorkerStopped, WorkerTimeout, type WorkerClientOptions,
 } from '../src/workerClient';
-import { delay, fakeClone, fakeSpawn, logs, tempDir, type FakeWorker } from './support';
-
-// The client's times faked: time moves only by step(ms), which then lets what that moment starts run before it returns,
-// so that a busy PC moves no time. Three turns of the event loop: a worker that ends as it starts ends in one
-// (setImmediate of the test's spawn), its close comes in the next (FakeWorker.end), and one to spare
-function fakeTime(t: TestContext): (ms: number) => Promise<void> {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    return async (ms) => {
-        t.mock.timers.tick(ms);
-        for (let i = 0; i < 3; i++) {
-            await new Promise(setImmediate);
-        }
-    };
-}
+import { delay, fakeClone, fakeSpawn, fakeTime, logs, tempDir, type FakeWorker } from './support';
 
 function client(t: Parameters<typeof fakeClone>[0], more: Partial<WorkerClientOptions> = {},
     onRequest?: (w: FakeWorker, r: { id: number; method: string }) => void) {
@@ -223,7 +210,7 @@ test('at the end in a row after the last step of the backoff the client gives up
     const refused = await c.request('y').catch((x) => x);
     assert.ok(refused instanceof WorkerGaveUp);
     assert.match(refused.message, /ended 3 times in a row.*Restart the worker/s);
-    await step(5);                          // past the backoff's longest step, the only timer that starts a worker
+    await step(5);                          // as long as the backoff's longest step, the only timer that starts a worker
     assert.equal(workers.length, 3, 'no worker for a request after it gave up');
     c.restart();
     assert.equal(workers.length, 4, 'restart tries again');

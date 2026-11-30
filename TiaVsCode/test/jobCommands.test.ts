@@ -18,7 +18,7 @@ import type { Uncommitted } from '../src/git';
 import type { CommitPage, ProjectLine } from '../src/workerClient';
 import { jobs, project, REPO, running, snapshot } from './jobSupport';
 import { commit, git, put, repo } from './scmSupport';
-import { atOnce, delay, tempDir } from './support';
+import { atOnce, delay, fakeTime, tempDir } from './support';
 import { agents, jobsUi, stub } from './vscodeStub';
 
 // A file not committed as the look-up gives it: edited and not staged, or staged and not changed since
@@ -153,10 +153,11 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
     // (setTimeout faked). Create change report waits for no job: it starts with Jobs.ready never asked, once its git
     // has answered, within a minute on the real clock, which a wait for a timer never ends in. A refusal ends before
     // the next turn of the event loop, with git's look-up of the files not committed never answering, so a command
-    // that waits for Jobs.ready's timer, a READ_MS or git first has not ended then. None starts at its end: the faked
-    // clock runs every timer the refusals set, the real one is back before that end, and the wait after it is due
-    // after any timer the end sets. No job started, git not asked (an export would stop in that look-up), nothing
-    // said but that end, and nothing picked, whichever stand-in shows the pick
+    // that waits for Jobs.ready's timer, a READ_MS or git first has not ended then. None starts at its end: after that
+    // end the faked clock is stepped 20 ms, main's wait on the real clock, 1 ms at a time (support.fakeTime), so a
+    // timer the refusals or the end set runs when it falls due by then, and so does one such a timer sets. No job
+    // started, git not asked (an export would stop in that look-up), nothing said but that end, and nothing picked,
+    // whichever stand-in shows the pick
     const words = 'Not now: Other runs the job full-export of zzPlant.';
     const gitAsked: string[] = [];
     const c = commands(t, [project({ job: running(), waits: words }),
@@ -166,7 +167,7 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
     const ready = t.mock.method(c.j, 'ready');
     const [realTimeout, realClear] = [setTimeout, clearTimeout];
     let deadline: NodeJS.Timeout | undefined;
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const step = fakeTime(t);
     jobsUi.answers = [WORKING_TREE, 'b'.repeat(7) + ' second'];
     const report = Promise.resolve(stub.commands.get(CHANGE_REPORT)!('Line')).then(() => 'ended');
     assert.equal(await Promise.race([report,
@@ -184,17 +185,17 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
         }
     }
     assert.deepEqual(gitAsked, [], 'git not asked before the refusal');
-    const [said, picked] = [stub.messages.length, jobsUi.picks.length + agents.picks.length];
-    t.mock.timers.runAll();
-    t.mock.timers.reset();
+    const picks = () => jobsUi.picks.length + agents.picks.length;
+    const [said, picked] = [stub.messages.length, picks()];
     c.j.seen(snapshot([project({ lastJobs: [{ started: running().started, outcome: 'done', text: 'Exported.' }] }),
         project({ name: 'Other', path: 'C:\\Projects\\Other' })]));
-    await delay(20);
+    await step(20);
+    t.mock.timers.reset();
     assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report'], 'nothing started at its end');
     assert.deepEqual(gitAsked, [], 'no export at its end: git not asked');
     assert.deepEqual(stub.messages.slice(said).map((m) => [m.level, m.text]),
         [['information', 'Full export of Line: Exported.']], 'at its end only that end said');
-    assert.equal(jobsUi.picks.length + agents.picks.length, picked, 'nothing picked at its end, by either stand-in');
+    assert.equal(picks(), picked, 'nothing picked at its end, by either stand-in');
 });
 
 test('a wait that runs out says so and starts nothing, then or later: a run started here with no started line yet, '
@@ -328,8 +329,8 @@ test('Snapshot & change report says first what it puts back when it fails, modal
 
 test('the progress: shown from the start, again at each line, with the time; its end: the views read again, its text '
     + 'said', async (t) => {
-    // its time by a clock faked, so that a busy PC adds no second: one passes only by a tick
-    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    // its time by a clock faked, so that a busy PC adds no second: one passes only by a step
+    const step = fakeTime(t, ['setInterval', 'Date']);
     const c = commands(t);
     await c.run(FULL_EXPORT);
     const [shown] = jobsUi.progress;
@@ -340,7 +341,7 @@ test('the progress: shown from the start, again at each line, with the time; its
     p.say({ type: 'progress', event: { event: 'object' }, progress: { part: 'blocks', n: 31, of: 115, skipped: 2 } });
     await delay(5);
     assert.deepEqual(shown.messages.slice(1), ['full export · 0:00', 'blocks 31/115 · 2 skipped · 0:00']);
-    t.mock.timers.tick(1_000);
+    await step(1_000);
     assert.equal(shown.messages.at(-1), 'blocks 31/115 · 2 skipped · 0:01', 'each second');
     assert.equal(shown.done, false);
     p.say({ type: 'result', outcome: 'done',
