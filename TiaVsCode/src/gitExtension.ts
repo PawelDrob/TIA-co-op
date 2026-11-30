@@ -10,7 +10,7 @@
 //                   A repo it opens during its first look fires nothing
 //
 // TIA's list (repos.ts) is the repo each workspace folder lies in, then every repo of repositories, whatever opened it:
-// the views show what VS Code's Source Control shows, but for a workspace folder's own repo, which TIA always lists.
+// the views show the repo a folder lies in and the repos VS Code's Git has open in that window.
 // Below, the ways VS Code 1.148's Git extension was seen to open or leave out a repo, as read on 2026-11-29 in its
 // dist\main.js and package.json, each with what TIA's list does. They may not be all of them; one not listed is
 // covered by the rule above all the same.
@@ -44,7 +44,11 @@
 //     folders' own are listed
 //   - every repo in a workspace that is not trusted (Restricted Mode), where neither extension runs: VS Code's Git
 //     declares no support for it, and this one declares nothing, which VS Code takes as none
-// Each repo opened or closed after its first look looks again (onDidChange, repos.ts).
+// Source Control's Changes view draws fewer: only the repos a person selected in its Repositories section (one with
+// scm.repositories.selectionMode single), and no hidden one (every repo when no workspace folder is open, a worktree
+// named copilot-* or agents-* of a repo it has open, a warm repo). The API tells neither, its ui.selected being only
+// the focused repo, so TIA's views then list more repos than Changes draws.
+// Each repo VS Code's Git opens or closes after its first look starts a new look (onDidChange, repos.ts).
 //
 // getAPI(1) makes a new object at each call (seen in VS Code's api.ts): it is asked once while the extension is on, and
 // again after it is turned on.

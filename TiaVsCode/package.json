@@ -170,12 +170,12 @@
     "viewsWelcome": [
       {
         "view": "tiaCoop.changes",
-        "contents": "No git repo found. Open the folder of a TIA project repo, or a folder that holds such repos, as the projects root does, to see what changed in their TIA objects. The views show the repo a folder lies in and the repos VS Code's Source Control shows (git.repositoryScanMaxDepth: how deep it looks below a folder).",
+        "contents": "No git repo found. Open the folder of a TIA project repo, or a folder that holds such repos, as the projects root does, to see what changed in their TIA objects. The views show the repo a folder lies in and the repos VS Code's Git has open in that window (git.repositoryScanMaxDepth: how deep VS Code's Git looks below a folder).",
         "when": "tiaCoop.noRepo"
       },
       {
         "view": "tiaCoop.history",
-        "contents": "No git repo found. Open the folder of a TIA project repo, or a folder that holds such repos, as the projects root does, to see their commits. The views show the repo a folder lies in and the repos VS Code's Source Control shows (git.repositoryScanMaxDepth: how deep it looks below a folder).",
+        "contents": "No git repo found. Open the folder of a TIA project repo, or a folder that holds such repos, as the projects root does, to see their commits. The views show the repo a folder lies in and the repos VS Code's Git has open in that window (git.repositoryScanMaxDepth: how deep VS Code's Git looks below a folder).",
         "when": "tiaCoop.noRepo"
       }
     ],

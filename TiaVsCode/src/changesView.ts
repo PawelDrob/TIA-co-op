@@ -66,7 +66,7 @@
 //   nothing changed                                         Changes, "No changes."
 //   the worker fails                                        each section's error line
 //   the first read not back yet                             no rows and no welcome text; VS Code's progress bar
-// With several repos, a repo's node holds these lines; a closed one is read once opened.
+// With several repos, a repo's node holds these lines; a closed one is read when opened.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { discard, discardPlan, hasHead, ignored, repoState, stage, unstage } from './git';

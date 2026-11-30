@@ -28,7 +28,7 @@
 //   a repo with no commit                                   NO_COMMITS
 //   the worker fails                                        the error line
 //   the first read not back yet                             no rows and no welcome text; VS Code's progress bar
-// With several repos, a repo's node holds these lines; a closed one is read once opened.
+// With several repos, a repo's node holds these lines; a closed one is read when opened.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { REPORTS, type Repos } from './repos';

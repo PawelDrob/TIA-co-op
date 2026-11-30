@@ -1,13 +1,13 @@
 // The git repos of the open workspace's folders, which TIA Changes and TIA History show, and what changes in them.
 //
 //   list()          -> the repos' top folders, each once: the repo each workspace folder lies in, in the order of the
-//                      folders (a folder in no repo has none), then the others VS Code's Git has open (opened, from
-//                      gitExtension.ts), by their paths, as its own views list them: those it found below the
-//                      folders, and those it opened otherwise (gitExtension.ts says how); each once, by its real path
-//                      too. With no folder in a repo, a look waits for VS Code's Git to end its first look
-//                      (FIRST_LOOK ms at most); else it takes those it has open now, and the end of that look looks
-//                      again. Asked once, and again after lookAgain(). Always the newest look's: a list() asked while
-//                      an older look ran waits for the newer one
+//                      folders (a folder in no repo has none), then the others VS Code's Git has open in that window
+//                      (opened, from gitExtension.ts), by their paths: those it found below the folders, and those it
+//                      opened otherwise (gitExtension.ts says how); each once, by its real path too. With no folder in
+//                      a repo, a look waits for VS Code's Git to end its first look (FIRST_LOOK ms at most); else it
+//                      takes those it has open now, and the end of that look starts a new look. Asked once, and again
+//                      after lookAgain(). Always the newest look's: a list() asked while an older look ran waits for
+//                      the newer one
 //   ofFolder(top)   -> whether the repo is one a workspace folder lies in, by the newest look; else one of opened
 //   lookAgain()     the workspace's folders changed, or the repos VS Code's Git has open, or a refresh button (scm.ts):
 //                   the next list() asks again, and the repos no longer listed are no longer watched

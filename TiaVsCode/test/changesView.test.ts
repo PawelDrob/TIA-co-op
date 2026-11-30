@@ -125,7 +125,7 @@ test('several repos: a node each, a repo once though two of its folders are open
     });
 
 test("a folder in no repo that holds repos: a node for each VS Code's Git has open, after the repo a folder lies in, "
-    + 'by their paths, each once and watched, closed and read only once opened; NO_REPO false', async (t) => {
+    + 'by their paths, each once and watched, closed and read only when opened; NO_REPO false', async (t) => {
     const root = tempDir(t);
     const [plant, line] = [repo(t, true, 'Plant', root), repo(t, true, 'Line', root)];
     const mixer = repo(t, true, 'Mixer');
@@ -996,7 +996,7 @@ async (t) => {
         await stub.commands.get('tiaCoop.refreshHistory')!();
         await look();
     }), 'History commits commits', 'refresh of TIA History, the same repos');
-    stub.folders = [{ uri: { fsPath: line } }];                     // no event: a refresh looks again
+    stub.folders = [{ uri: { fsPath: line } }];                     // no event: a refresh starts a new look
     assert.equal(await asks(v, async () => {
         await stub.commands.get('tiaCoop.refreshChanges')!();
         await look();

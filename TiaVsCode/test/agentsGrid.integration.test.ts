@@ -217,7 +217,7 @@ test('Show of a notification opens the TIA Status tab of its project', async (t)
 });
 
 test("Open TIA Status with no project named: the one the window has open; of several, or none, one picked, the active "
-    + "editor's first", async (t) => {
+    + "tab's file first", async (t) => {
     const { ask } = start(t);
     const names = G.snapshot.projects!.map((p) => p.name);
     const [first, second] = names;
@@ -235,7 +235,7 @@ test("Open TIA Status with no project named: the one the window has open; of sev
     assert.deepEqual(agents.panels.map((p) => p.title), [`TIA Status: ${second}`]);
     assert.deepEqual(await open([first, second]), [[first, second]], 'two open: one of them');
     assert.deepEqual(await open([first, second], inSecond), [[second, first]],
-        "the active editor's first");
+        "the active tab's file first");
     assert.deepEqual(await open([], inSecond),
         [[second, ...names.filter((n) => n !== second)]], 'none open: all');
 });
