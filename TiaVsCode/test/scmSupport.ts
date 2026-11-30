@@ -1,6 +1,7 @@
 // What the tests of the Source Control views share: repos made in temp folders, a worker whose answers the test gives,
-// the views registered on the stand-in of VS Code, a tree read as VS Code draws it, when VS Code would, and the events
-// VS Code's watcher gives for each thing the tests do (GIVES).
+// the views registered on the stand-in of VS Code, its Git extension with the repos the test gives open (vscodeGit), a
+// tree read as VS Code draws it, when VS Code would, and the events VS Code's watcher gives for each thing the tests do
+// (GIVES).
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -10,7 +11,7 @@ import { SaidOnce } from '../src/saidOnce';
 import { registerScmViews, type ScmDelays } from '../src/scm';
 import type { Commit, CommitPage, DiffResult, Manifest, ManifestObject } from '../src/workerClient';
 import { logs, tempDir } from './support';
-import { stub, type TreeItem, Uri } from './vscodeStub';
+import { EventEmitter, jobsUi, stub, type TreeItem, Uri } from './vscodeStub';
 
 export type T = Parameters<typeof tempDir>[0];
 
@@ -43,9 +44,10 @@ export function status(top: string): Record<string, string> {
     return out;
 }
 
-// A repo named name with one commit (none with commit false): the block A (.s7dcl and .s7res) and B
-export function repo(t: T, commit = true, name = 'Plant'): string {
-    const top = path.join(tempDir(t), name);
+// A repo named name in a temp folder (in parent when given) with one commit (none with commit false): the block A
+// (.s7dcl and .s7res) and B
+export function repo(t: T, commit = true, name = 'Plant', parent = tempDir(t)): string {
+    const top = path.join(parent, name);
     fs.mkdirSync(top);
     git(top, 'init', '-q');
     git(top, 'config', 'user.email', 'test@example.invalid');
@@ -116,6 +118,55 @@ export function fakeWorker(answer?: (a: Asked) => unknown) {
 }
 
 export const DELAYS: ScmDelays = { notice: 40, refresh: 40 };
+
+type GitState = 'uninitialized' | 'initialized';
+
+// VS Code's Git extension on the stand-in (gitExtension.ts), on, with the repos of tops open, and its first look ended
+// unless initialized is false; until the test ends. Each repo's fsPath has the drive letter in lower case, as VS Code
+// gives it. open(top), close(top) and initialize() as the extension does them, and turn(on) turns it off or on
+export function vscodeGit(t: T, tops: string[], initialized = true) {
+    t.after(() => jobsUi.reset());
+    const state = new EventEmitter<GitState>(), opened = new EventEmitter<unknown>();
+    const closed = new EventEmitter<unknown>(), enablement = new EventEmitter<boolean>();
+    const repository = (top: string) => ({
+        rootUri: Uri.file(top.replace(/^[A-Z]:/, (d) => d.toLowerCase())), status: async () => undefined,
+    });
+    const api = {
+        state: (initialized ? 'initialized' : 'uninitialized') as GitState, onDidChangeState: state.event,
+        repositories: tops.map(repository), onDidOpenRepository: opened.event, onDidCloseRepository: closed.event,
+        getRepository: () => null,
+    };
+    const git = {
+        enabled: true, onDidChangeEnablement: enablement.event,
+        getAPI: () => {
+            if (!git.enabled) {
+                throw new Error('Git model not found');
+            }
+            return api;
+        },
+    };
+    jobsUi.extensions.set('vscode.git', { isActive: true, exports: git });
+    return {
+        open(top: string) {
+            const r = repository(top);
+            api.repositories.push(r);
+            opened.fire(r);
+        },
+        close(top: string) {
+            const r = api.repositories.find((x) => x.rootUri.fsPath.toLowerCase() === top.toLowerCase())!;
+            api.repositories = api.repositories.filter((x) => x !== r);
+            closed.fire(r);
+        },
+        initialize() {
+            api.state = 'initialized';
+            state.fire('initialized');
+        },
+        turn(on: boolean) {
+            git.enabled = on;
+            enablement.fire(on);
+        },
+    };
+}
 
 // The views registered over folders, with the worker given; shown: what the shell was given, in order
 export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, failing?: string) {

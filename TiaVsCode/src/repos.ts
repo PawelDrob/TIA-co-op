@@ -1,10 +1,13 @@
 // The git repos of the open workspace's folders, which TIA Changes and TIA History show, and what changes in them.
 //
-//   list()          -> the repos' top folders, each once, in the order of the folders; a folder in no repo has none.
-//                      Asked of git once, and again after foldersChanged(). Always the newest look's: a list() asked
+//   list()          -> the repos' top folders, each once: the repo each workspace folder lies in, in the order of the
+//                      folders (a folder in no repo has none), then the others VS Code's Git has open (opened, from
+//                      gitExtension.ts), by their paths: those it found below the folders, as its own views list
+//                      them. Asked once, and again after foldersChanged(). Always the newest look's: a list() asked
 //                      while an older look ran waits for the newer one
-//   foldersChanged() the workspace's folders changed: the next list() asks again, and the repos no longer listed are
-//                   no longer watched
+//   ofFolder(top)   -> whether the repo is one a workspace folder lies in, by the newest look; else one of opened
+//   foldersChanged() the workspace's folders changed, or the repos VS Code's Git has open (scm.ts): the next list()
+//                   asks again, and the repos no longer listed are no longer watched
 //   wrote(repo)     -> the repo's top folder as watched: a program wrote the repo and is done (a job ended),
 //                   onDidChange of every kind at once, with the events that wait. The repo is found by its real path,
 //                   so one the window opened through a junction or a mapped drive is the same; undefined for one not
@@ -126,10 +129,11 @@ export class Repos implements vscode.Disposable {
     private readonly found = new vscode.EventEmitter<string[]>();
     readonly onDidFind = this.found.event;
     private looks = 0;              // the looks for the repos begun: only the newest changes what is watched
+    private own = new Set<string>();    // of the newest look, the repos a workspace folder lies in, by key
     private disposed = false;
 
     constructor(private readonly folders: () => string[], private readonly delay = REFRESH,
-        private readonly repoGit: RepoGit = GIT) {}
+        private readonly repoGit: RepoGit = GIT, private readonly opened: () => Promise<string[]> = async () => []) {}
 
     async list(): Promise<string[]> {
         let asked: Promise<string[]>;
@@ -139,6 +143,11 @@ export class Repos implements vscode.Disposable {
             tops = await asked;
         } while (this.tops !== asked);
         return tops;
+    }
+
+    // Whether the repo is one a workspace folder lies in, by the newest look that ended; else VS Code's Git found it
+    ofFolder(top: string): boolean {
+        return this.own.has(key(top));
     }
 
     foldersChanged(): void {
@@ -161,11 +170,16 @@ export class Repos implements vscode.Disposable {
 
     private async find(): Promise<string[]> {
         const look = ++this.looks;
-        const found = await Promise.all(this.folders().map((f) => this.repoGit.toplevel(f)));
-        const tops = [...new Map(found.filter((t): t is string => !!t).map((t) => [key(t), t])).values()];
+        const [own, opened] = await Promise.all([Promise.all(this.folders().map((f) => this.repoGit.toplevel(f))),
+            this.opened()]);
+        const found = [...own.filter((t): t is string => !!t),
+            ...opened.map((t) => path.normalize(t)).sort((x, y) => key(x).localeCompare(key(y)))];
+        const seen = new Set<string>();
+        const tops = found.filter((t) => !seen.has(key(t)) && !!seen.add(key(t)));
         if (!this.newest(look)) {
             return tops;
         }
+        this.own = new Set(own.filter((t): t is string => !!t).map(key));
         const listed = new Set(tops.map(key));
         for (const k of [...this.watched.keys()].filter((k) => !listed.has(k))) {
             this.unwatch(k);

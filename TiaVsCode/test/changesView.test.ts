@@ -16,7 +16,7 @@ import { changeUri, decoration, type Comparison } from '../src/tiaTree';
 import { WorkerError } from '../src/workerClient';
 import {
     BLOCK, commit, DELAYS, draw, fired, git, give, GIVES, manifest, node, obj, OTHER, put, read, repo, status, tree,
-    until, views, type Asked, type Given, type Kind,
+    until, views, vscodeGit, type Asked, type Given, type Kind,
 } from './scmSupport';
 import { delay, tempDir } from './support';
 import { stub, Uri } from './vscodeStub';
@@ -123,6 +123,50 @@ test('several repos: a node each, a repo once though two of its folders are open
         assert.deepEqual(await draw(tree(HISTORY_VIEW)),
             [`Plant (${plant})`, '  No commits yet.', `Line (${line})`, '  No commits yet.']);
     });
+
+test("a folder in no repo that holds repos: a node for each VS Code's Git has open, after the repo a folder lies in, "
+    + 'by their paths, each once and watched, closed and read only once opened; NO_REPO false', async (t) => {
+    const root = tempDir(t);
+    const [plant, line] = [repo(t, true, 'Plant', root), repo(t, true, 'Line', root)];
+    const mixer = repo(t, true, 'Mixer');
+    vscodeGit(t, [plant, mixer, line]);
+    const v = views(t, [mixer, root], answers(manifest([]), manifest([])));
+    assert.deepEqual(await draw(tree(CHANGES_VIEW)), [
+        `Mixer (${mixer})`, '  Changes (0)', '    No changes.', `Line (${line})`, `Plant (${plant})`,
+    ]);
+    assert.deepEqual(await draw(tree(HISTORY_VIEW)), [`Mixer (${mixer})`, '  No commits yet.', `Line (${line})`,
+        `Plant (${plant})`]);
+    assert.deepEqual(manifestsAsked(v.asked).map((a) => a[0]), [mixer, mixer], "only the folder's own repo read");
+    assert.deepEqual(await draw(tree(CHANGES_VIEW), (i) => i.label === 'Line'), [
+        `Mixer (${mixer})`, '  Changes (0)', '    No changes.', `Line (${line})`, '  Changes (0)', '    No changes.',
+        `Plant (${plant})`,
+    ], 'one opened');
+    assert.deepEqual(manifestsAsked(v.asked).map((a) => a[0]), [mixer, mixer, line, line]);
+    assert.deepEqual(noRepo(), [false]);
+    assert.ok([mixer, line, plant].every((top) => watcher(top)), 'each watched');
+    assert.deepEqual(await v.repos.list(), [mixer, line, plant], 'the paths as git gives them');
+});
+
+test("VS Code's Git opens a repo after its first look, and closes one: listed and watched, or gone and no longer "
+    + "watched; the views read nothing more of the repo still listed", async (t) => {
+    const root = tempDir(t);
+    const plant = repo(t, true, 'Plant', root), line = repo(t, true, 'Line', root);
+    const git = vscodeGit(t, [plant]);
+    const v = views(t, [root], answers(manifest([]), manifest([])));
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    const listed = (tops: string[]) => until(`${tops.length} listed`, () => found.at(-1)?.length === tops.length);
+    const found: string[][] = [];
+    v.repos.onDidFind((tops) => found.push(tops));
+    assert.equal(await asks(v, async () => { git.open(line); await listed([line, plant]); }), 'Changes History',
+        'opened: listed, closed, so not read; the other not read again');
+    assert.deepEqual(drawn.Changes, [`Line (${line})`, `Plant (${plant})`]);
+    assert.ok(watcher(line));
+    assert.equal(await asks(v, async () => { git.close(plant); await listed([line]); }),
+        'Changes History diffManifest diffManifest commits', 'closed: the repo left is shown at the root, so read');
+    assert.deepEqual(drawn.Changes, ['Changes (0)', '  No changes.']);
+    assert.ok(!watcher(plant), 'no longer watched');
+});
 
 test('a manifest that fails: its line says why, and the error is said once for the errors in a row', async (t) => {
     const top = repo(t);
@@ -848,8 +892,9 @@ test('what an event of a repo is, and the view it asks: a file of the working tr
     }
 });
 
-test('the repos found are others: both views asked again, all repos; the folders changed with the same repos found: '
-    + 'neither; a refresh button its own view, and both when it finds others', async (t) => {
+test('the repos found are others: both views drawn again, a repo listed anew read, one still listed not; the folders '
+    + 'changed with the same repos found: neither; a refresh button its own view, and both when it finds others',
+async (t) => {
     const plant = repo(t), line = repo(t, true, 'Line');
     const v = views(t, [plant], answers(manifest([]), manifest([])));
     await draw(tree(CHANGES_VIEW));
@@ -858,7 +903,7 @@ test('the repos found are others: both views asked again, all repos; the folders
     assert.equal(await asks(v, async () => { stub.setFolders([plant, path.join(plant, 'plc')]); await look(); }), '',
         'the same repo');
     assert.equal(await asks(v, async () => { stub.setFolders([plant, line]); await look(); }),
-        'Changes History diffManifest diffManifest diffManifest diffManifest commits commits', 'a repo more');
+        'Changes History diffManifest diffManifest commits', 'a repo more: its own read');
     assert.equal(await asks(v, async () => {
         await stub.commands.get('tiaCoop.refreshChanges')!();
         await look();
@@ -871,7 +916,7 @@ test('the repos found are others: both views asked again, all repos; the folders
     assert.equal(await asks(v, async () => {
         await stub.commands.get('tiaCoop.refreshChanges')!();
         await look();
-    }), 'Changes History diffManifest diffManifest commits', 'refresh of TIA Changes finds one repo gone');
+    }), 'Changes History diffManifest diffManifest', 'refresh of TIA Changes finds one repo gone: its own view read');
     stub.folders = [{ uri: { fsPath: tempDir(t) } }];
     assert.equal(await asks(v, async () => {
         await stub.commands.get('tiaCoop.refreshChanges')!();

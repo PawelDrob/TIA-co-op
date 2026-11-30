@@ -7,7 +7,9 @@
 // index.version 4) and with them together (two ways, SETTINGS): TIA Changes drawn, the reads git runs (repoState's
 // git status, check-ignore of an edit, the worker's two diff_manifest with their git calls) let settle, with a few
 // checks from the edit on (EDIT_CHECKS), and then a while with no check and no read; then a job's end on each tree
-// (Repos.wrote): a check each, no read, and settled again.
+// (Repos.wrote): a check each, no read, and settled again. And a folder in no repo that holds three, which VS Code's
+// Git has open (its stand-in, scmSupport.vscodeGit): each opened in TIA Changes and TIA History and read, an edit in
+// one, let settle, then a while with no check and no read.
 //
 // VS Code's watcher: the @parcel/watcher that the VS Code installed on this PC bundles (its watcher.node, the newest
 // install's), subscribed to each folder the stand-in is asked to watch, as VS Code subscribes for each, .git/objects
@@ -22,11 +24,11 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { SaidOnce } from '../src/saidOnce';
-import { CHANGES_VIEW, registerScmViews } from '../src/scm';
+import { CHANGES_VIEW, HISTORY_VIEW, registerScmViews } from '../src/scm';
 import { WorkerClient } from '../src/workerClient';
-import { checks, DELAYS, draw, fired, git, put, tree } from './scmSupport';
+import { checks, DELAYS, draw, fired, git, put, tree, vscodeGit } from './scmSupport';
 import { CLONE, delay, logs, PYTHON, tempDir } from './support';
-import { stub, Uri } from './vscodeStub';
+import { stub, type TreeItem, Uri } from './vscodeStub';
 
 // A project repo of the change report's fixtures, one commit, and a branch "changed" with block A changed
 const MAKE = `
@@ -254,4 +256,91 @@ test('a repo left alone settles: no check of git\'s state after the reads, with 
             }
         });
     }
+});
+
+test("a folder in no repo that holds three repos settles: no check and no read after the reads, with VS Code's "
+    + 'watcher', async (t) => {
+    const found = vscodeWatcher();
+    if (!found) {
+        t.skip(`VS Code's watcher.node is in neither ${INSTALLS.join(' nor ')}, nor a folder in them`);
+        return;
+    }
+    const parcel = createRequire(__filename)(found) as Parcel;
+    const fixture = path.join(tempDir(t), 'Fixture');
+    execFileSync(PYTHON, ['-X', 'utf8', '-c', MAKE, fixture], { cwd: CLONE });
+    const root = tempDir(t);
+    const tops = ['Line', 'Mixer', 'Plant'].map((n) => path.join(root, n));
+    for (const top of tops) {
+        git(fixture, 'clone', '-q', '-c', 'core.autocrlf=false', fixture, top);
+        git(top, 'checkout', 'origin/changed', '--', A);                // A staged as changed
+    }
+    const l = logs();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-vscode-cache-'));
+    const worker = new WorkerClient({ clone: () => CLONE, log: l.log, cacheDir });
+    const reads = { n: 0 };
+    stub.reset();
+    stub.folders = [{ uri: { fsPath: root } }];
+    vscodeGit(t, tops);
+    const v = registerScmViews({
+        worker: {
+            diffManifest: (repo: string, rev1: string, rev2?: string) => {
+                reads.n++;
+                return worker.diffManifest(repo, rev1, rev2);
+            },
+            diffObject: worker.diffObject.bind(worker),
+            commits: (repo: string, skip?: number, limit?: number) => {
+                reads.n++;
+                return worker.commits(repo, skip, limit);
+            },
+        },
+        shells: { show: async () => undefined } as never, said: new SaidOnce(async () => undefined), log: l.log,
+    }, DELAYS);
+    const c = checks(v.changes);
+    const repoRow = (i: TreeItem) => tops.some((top) => i.label === path.basename(top));
+    let stop: (() => Promise<void>) | undefined;
+    let drawing = Promise.resolve();
+    const drawn: Record<string, number> = { [CHANGES_VIEW]: -1, [HISTORY_VIEW]: -1 };
+    const redraw = setInterval(() => {                  // as VS Code, each tree drawn again each time it fires
+        for (const id of [CHANGES_VIEW, HISTORY_VIEW]) {
+            if (fired(id) !== drawn[id]) {
+                drawn[id] = fired(id);
+                drawing = drawing.then(() => draw(tree(id), repoRow)).then(() => undefined);
+            }
+        }
+    }, 5);
+    const settle = async () => {
+        for (let i = 0; i < TRIES; i++) {
+            const before = c.checks() + fired(CHANGES_VIEW) + fired(HISTORY_VIEW) + reads.n;
+            await delay(QUIET);
+            await c.settled();
+            await drawing;
+            if (c.checks() + fired(CHANGES_VIEW) + fired(HISTORY_VIEW) + reads.n === before) {
+                return true;
+            }
+        }
+        return false;
+    };
+    t.after(async () => {
+        clearInterval(redraw);
+        await stop?.();
+        await drawing.catch(() => undefined);
+        v.disposables.forEach((d) => d.dispose());
+        await worker.dispose();
+        fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
+    });
+    assert.deepEqual(await v.repos.list(), tops);
+    assert.equal(stub.watchers.filter((w) => !w.disposed).length, 3, 'a watcher of each repo');
+    stop = await watchAsVsCode(parcel);
+    await delay(50);
+    await drawing;
+    assert.ok(await settle(), 'never settles after the first reads');
+    assert.equal(reads.n, 9, 'each repo read: two manifests and its commits');
+    fs.writeFileSync(path.join(tops[1], ...A.split('/')), git(tops[1], 'show', `HEAD:${A}`));
+    assert.ok(await settle(), 'never settles after an edit');
+    assert.ok(reads.n > 9, "the edit's events read again");
+    const [checksBefore, readsBefore] = [c.checks(), reads.n];
+    await delay(LEFT_ALONE);
+    await c.settled();
+    assert.deepEqual([c.checks() - checksBefore, reads.n - readsBefore], [0, 0],
+        `checks and reads in ${LEFT_ALONE} ms left alone`);
 });

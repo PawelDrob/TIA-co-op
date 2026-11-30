@@ -12,6 +12,7 @@
 //   showInputBox        its options kept; the promise gives the next of jobsUi.inputs, or undefined (closed)
 //   extensions.getExtension  the extension jobsUi.extensions holds under the id, else undefined
 //   env.appName         jobsUi.appName
+//   window.activeTextEditor  an editor of the file jobsUi.active names, else none
 import { agentsWindow } from './agentsStub';
 
 export enum ProgressLocation { SourceControl = 1, Window = 10, Notification = 15 }
@@ -33,6 +34,7 @@ export const jobsUi = {
     boxes: [] as { prompt?: string; placeHolder?: string }[],
     extensions: new Map<string, unknown>(),
     appName: 'Visual Studio Code',
+    active: undefined as string | undefined,
     reset(): void {
         this.progress = [];
         this.picks = [];
@@ -41,6 +43,7 @@ export const jobsUi = {
         this.boxes = [];
         this.extensions = new Map();
         this.appName = 'Visual Studio Code';
+        this.active = undefined;
     },
 };
 
@@ -59,6 +62,9 @@ function chosen(list: readonly (string | Item)[], answer: string | string[] | un
 }
 
 export const jobsWindow = {
+    get activeTextEditor() {
+        return jobsUi.active === undefined ? undefined : { document: { uri: { fsPath: jobsUi.active } } };
+    },
     withProgress: <R>(options: Shown['options'],
         task: (p: { report(v: { message?: string }): void }, token: unknown) => Thenable<R>): Thenable<R> => {
         const shown: Shown = { options, messages: [], done: false };

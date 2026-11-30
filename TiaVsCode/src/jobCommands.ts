@@ -9,13 +9,14 @@
 //   tiaCoop.archiveProject         an archive of the project (.zap20) in archives\
 //
 // Each takes the name of a project (the TIA Status tab's buttons give theirs), else the project the window has open,
-// else one picked from the projects. A job that attaches to TIA and cannot start now says why at once, in a warning,
-// and starts nothing: the words of Jobs.waits, which are the job's own; while a run started here has not said them yet,
-// it waits for them READY_MS at most (Jobs.ready), then says it is still starting. Create change report waits for no
-// job. Between the click and the start a command waits for nothing a person would watch: git and the worker READ_MS at
-// most; the rest are its questions and picks, and the list of names a Selective export runs as a job of its own, with
-// its progress. The git call before an export that runs out, or fails, brings the question below, which says git could
-// not tell; Create change report's reads that run out say so and offer no pick. No command starts by itself later. What
+// else one picked from those it has open, else from the projects, the one whose repo holds the active editor's file
+// first (activeFirst). A job that attaches to TIA and cannot start now says why at once, in a warning, and starts
+// nothing: the words of Jobs.waits, which are the job's own; while a run started here has not said them yet, it waits
+// for them READY_MS at most (Jobs.ready), then says it is still starting. Create change report waits for no job.
+// Between the click and the start a command waits for nothing a person would watch: git and the worker READ_MS at most;
+// the rest are its questions and picks, and the list of names a Selective export runs as a job of its own, with its
+// progress. The git call before an export that runs out, or fails, brings the question below, which says git could not
+// tell; Create change report's reads that run out say so and offer no pick. No command starts by itself later. What
 // each says first, modal, and starts only on Start (Escape and closing start nothing):
 //   - Snapshot & change report: what it puts back when its export or commit fails
 //   - Full export, every object and Selective export: the files not committed in the folders the export writes
@@ -38,6 +39,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { git, uncommitted, type Uncommitted } from './git';
+import { GIT_EXTENSION, type GitExtension } from './gitExtension';
 import { done, JOBS, type JobName, type JobRun, type Jobs, type JobSpec, progressText } from './jobs';
 import { REPORTS } from './repos';
 import type { CommitPage, JobRecord, Log, ProjectLine, StatusSnapshot } from './workerClient';
@@ -193,7 +195,8 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
                 : s.agents.latest?.words?.none ?? 'Reading the projects...');
             return undefined;
         }
-        const name = await vscode.window.showQuickPick(names, { placeHolder: 'The project of the job' });
+        const name = await vscode.window.showQuickPick(activeFirst(names, projects()),
+            { placeHolder: 'The project of the job' });
         return name ? projects().find((x) => x.name === name) : undefined;
     };
 
@@ -448,15 +451,22 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
     ];
 }
 
-// The API of VS Code's own Git extension (vscode.git, its git.d.ts), the part used: a repo's status read again
-interface GitApi {
-    getRepository(uri: vscode.Uri): { status(): Promise<void> } | null;
+// The names, the project whose repo holds the file of the active editor first, as VS Code's Git puts that file's repo
+// first when it asks which repo a command takes
+export function activeFirst(names: string[], projects: readonly ProjectLine[]): string[] {
+    const file = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const holds = (top: string) => {
+        const rel = file ? path.relative(top, file) : '';
+        return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+    };
+    const first = projects.find((p) => names.includes(p.name) && holds(p.path))?.name;
+    return first ? [first, ...names.filter((n) => n !== first)] : names;
 }
 
 // VS Code's Git view of the repo, read again: its status asked of the Git extension's API, once that has started;
 // nothing when it is off, or the repo is none of its
 export async function refreshGitView(repo: string): Promise<void> {
-    const ext = vscode.extensions.getExtension<{ getAPI(version: 1): GitApi }>('vscode.git');
+    const ext = vscode.extensions.getExtension<GitExtension>(GIT_EXTENSION);
     if (!ext?.isActive) {
         return;
     }

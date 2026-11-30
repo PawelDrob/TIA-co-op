@@ -88,6 +88,22 @@ test('a project named (a TIA Status tab): that one; several open: picked; one no
     assert.equal(stub.messages.at(-1)!.text, 'There is no project Gone now.');
 });
 
+test("several to pick from: the project whose repo holds the active editor's file first, of any case; none, or a file "
+    + 'of none, in their order', async (t) => {
+    const other = project({ name: 'Other', path: 'C:\\Projects\\Other' });
+    const c = commands(t, [project(), other]);
+    const picked = async (active: string | undefined) => {
+        jobsUi.active = active;
+        agents.picks = [];
+        await c.run(ARCHIVE);
+        return agents.picks[0];
+    };
+    assert.deepEqual(await picked('c:\\projects\\other\\plc\\blocks\\A.s7dcl'), ['Other', 'Line']);
+    assert.deepEqual(await picked(undefined), ['Line', 'Other']);
+    assert.deepEqual(await picked('C:\\Projects\\OtherOne\\A.s7dcl'), ['Line', 'Other'], 'a folder beside it');
+    assert.deepEqual(await picked('C:\\Projects\\Other'), ['Line', 'Other'], 'the folder itself is no file in it');
+});
+
 test('a job that waits is refused at once in the words of its refusal, and nothing starts; a change report does not '
     + 'wait', async (t) => {
     const why = 'Not now: a bridge is connected to this TIA.';

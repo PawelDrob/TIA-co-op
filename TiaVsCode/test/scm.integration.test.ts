@@ -25,9 +25,9 @@ import { Shells } from '../src/shells';
 import { ThemeService } from '../src/themeService';
 import { WorkerClient } from '../src/workerClient';
 import { entryPaths, type Node } from '../src/tiaTree';
-import { checks, draw, fired, git, give, GIVES, node, put, status, tree, until } from './scmSupport';
+import { checks, draw, fired, git, give, GIVES, node, put, status, tree, until, vscodeGit } from './scmSupport';
 import { CLONE, delay, logs, PYTHON, tempDir } from './support';
-import { stub } from './vscodeStub';
+import { jobsUi, stub, type TreeItem } from './vscodeStub';
 
 const MAKE_PROJECT = `
 import os, sys
@@ -265,4 +265,65 @@ test('a repo of two PLCs on the real worker: listed by device, an object of two 
         ]);
     assert.deepEqual(said, []);
     assert.deepEqual(l.lines.filter((x) => x.level !== 'info'), []);
+});
+
+// The look for the repos and the first draws of both views, on the real worker started before: over one project repo
+// as a workspace folder; then over a folder in no repo that holds ten copies of it, which VS Code's Git has open, their
+// nodes closed, then one opened, then all
+test('one repo, and ten below a folder in no repo, on the real worker: the look for the repos and the first draws of '
+    + 'TIA Changes and TIA History, with their times', async (t) => {
+    const source = path.join(tempDir(t), 'Source');
+    execFileSync(PYTHON, ['-X', 'utf8', '-c', MAKE_PROJECT, source], { cwd: CLONE });
+    const root = tempDir(t);
+    const tops = Array.from({ length: 10 }, (_, i) => path.join(root, `Unit${String(i + 1).padStart(2, '0')}`));
+    for (const top of tops) {
+        fs.cpSync(source, top, { recursive: true });
+    }
+    const l = logs();
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-vscode-cache-'));
+    const worker = new WorkerClient({ clone: () => CLONE, log: l.log, cacheDir });
+    t.after(async () => {
+        await worker.dispose();
+        fs.rmSync(cacheDir, { recursive: true, force: true, maxRetries: 5 });
+    });
+    await worker.commits(source, 0, 1);
+    const times: string[] = [];
+    const timed = async <R>(what: string, f: () => Promise<R>) => {
+        const started = performance.now();
+        const r = await f();
+        times.push(`${what}: ${Math.round(performance.now() - started)} ms`);
+        return r;
+    };
+    const register = (folders: string[], open: string[]) => {
+        stub.reset();
+        stub.folders = folders.map((fsPath) => ({ uri: { fsPath } }));
+        vscodeGit(t, open);
+        const v = registerScmViews({ worker, shells: { show: async () => undefined } as never,
+            said: new SaidOnce(async () => undefined), log: l.log });
+        t.after(() => v.disposables.forEach((d) => d.dispose()));
+        return v;
+    };
+    const staged = (lines: string[]) => lines.filter((x) => x.trim() === 'Staged Changes (2)').length;
+    const commits = (lines: string[]) => lines.filter((x) => x.trim().startsWith('run on M1.1')).length;
+
+    const one = register([tops[0]], []);
+    assert.deepEqual(await timed('one repo, the look', () => one.repos.list()), [tops[0]]);
+    assert.equal(staged(await timed('one repo, TIA Changes drawn', () => draw(tree(CHANGES_VIEW)))), 1);
+    assert.equal(commits(await timed('one repo, TIA History drawn', () => draw(tree(HISTORY_VIEW)))), 1);
+    one.disposables.forEach((d) => d.dispose());
+    jobsUi.reset();
+
+    const ten = register([root], tops);
+    assert.deepEqual(await timed('ten below the folder, the look', () => ten.repos.list()), tops);
+    const unit = (n: number) => (i: TreeItem) => i.label === path.basename(tops[n]);
+    const all = (i: TreeItem) => tops.some((top) => i.label === path.basename(top));
+    for (const [view, read] of [[CHANGES_VIEW, staged], [HISTORY_VIEW, commits]] as const) {
+        const name = view === CHANGES_VIEW ? 'TIA Changes' : 'TIA History';
+        const p = tree(view);
+        assert.equal((await timed(`ten, ${name} drawn, closed`, () => draw(p))).length, 10);
+        assert.equal(read(await timed(`ten, ${name}, one opened`, () => draw(p, unit(0)))), 1);
+        assert.equal(read(await timed(`ten, ${name}, the other nine opened`, () => draw(p, all))), 10);
+    }
+    assert.deepEqual(l.lines.filter((x) => x.level !== 'info'), []);
+    t.diagnostic(times.join('; '));
 });

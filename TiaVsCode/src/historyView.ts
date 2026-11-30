@@ -1,9 +1,11 @@
 // TIA History (tiaCoop.history, in the Source Control sidebar): the commits of each repo of the workspace, newest
 // first, a page at a time, and the TIA objects each changed.
 //
-//   HistoryTree     the tree's data: with one repo, its commits; with several, a node per repo holding them. A page is
-//                   PAGE commits of the worker's commits(); "Load more commits" after the last, while there are more,
-//                   adds the next page (more(top)). A repo with no commit yet: a line saying so (NO_COMMITS)
+//   HistoryTree     the tree's data: with one repo, its commits; with several, a node per repo holding them, open
+//                   for a repo a workspace folder lies in, closed for one VS Code's Git found below a folder, as in TIA
+//                   Changes (changesView.ts). A page is PAGE commits of the worker's commits(); "Load more commits"
+//                   after the last, while there are more, adds the next page (more(top)). A repo with no commit yet: a
+//                   line saying so (NO_COMMITS)
 //   a commit        its subject; as description its short id, author, how long ago (ago()) and its change reports
 //                   (the worker's reports, those of changes\reports\ made of it); its tooltip has the rest. Opened, its
 //                   objects: diff_manifest of its first parent -> it, asked for when first opened and kept, as a commit
@@ -12,6 +14,8 @@
 //   refresh(top?, objectsToo?) the commits asked for again from the first page (scm.ts says when: HEAD, a ref or a
 //                   change report changed, among others); the objects of each commit are kept, unless objectsToo
 //                   (another tiaCoop.language)
+//   relisted(tops)  other repos listed (scm.ts): what is kept of each repo no longer listed dropped; one still listed
+//                   keeps its commits, as Repos went on watching it
 //
 // A page that comes after the list changed meanwhile (a refresh, or another page added) is dropped. A request that
 // fails is a line with the error, said through SaidOnce; a commit whose objects failed is asked again when VS Code
@@ -19,11 +23,12 @@
 // meanwhile (another tiaCoop.language), whose answer stays.
 //
 // What the view shows when there is nothing to list:
-//   no repo found (no folder open, or none in a git repo)  no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
+//   no repo found (no folder open, none in a git repo,     no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
+//   and VS Code's Git has none open)
 //   a repo with no commit                                   NO_COMMITS
 //   the worker fails                                        the error line
 //   the first read not back yet                             no rows and no welcome text; VS Code's progress bar
-// With several repos, a repo's node holds these lines.
+// With several repos, a repo's node holds these lines; a closed one is read once opened.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { REPORTS, type Repos } from './repos';
@@ -48,7 +53,7 @@ export const NO_COMMITS = 'No commits yet.';
 
 export type HistoryNode =
     | Node
-    | { type: 'repo'; top: string }
+    | { type: 'repo'; top: string; open: boolean }
     | { type: 'commit'; top: string; commit: Commit }
     | { type: 'more'; top: string };
 
@@ -79,6 +84,18 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
         this.changed.fire(undefined);
     }
 
+    // Other repos listed: what is kept of each no longer listed dropped, the root drawn again. A repo still listed
+    // keeps its commits, as its watcher went on (repos.ts); one listed anew has none
+    relisted(tops: string[]): void {
+        for (const top of [...this.pages.keys()].filter((t) => !tops.includes(t))) {
+            this.pages.delete(top);
+        }
+        for (const k of [...this.objects.keys()].filter((k) => !tops.includes(k.split('\0')[0]))) {
+            this.objects.delete(k);
+        }
+        this.changed.fire(undefined);
+    }
+
     dispose(): void {
         this.changed.dispose();
     }
@@ -103,7 +120,8 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
     async getChildren(n?: HistoryNode): Promise<HistoryNode[]> {
         if (!n) {
             const tops = await this.repos.list();
-            return tops.length === 1 ? this.commits(tops[0]) : tops.map((top) => ({ type: 'repo', top }));
+            return tops.length === 1 ? this.commits(tops[0])
+                : tops.map((top) => ({ type: 'repo', top, open: this.repos.ofFolder(top) }));
         }
         if (n.type === 'repo') {
             return this.commits(n.top);
@@ -129,7 +147,8 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
 
     getTreeItem(n: HistoryNode): vscode.TreeItem {
         if (n.type === 'repo') {
-            const t = new vscode.TreeItem(path.basename(n.top), vscode.TreeItemCollapsibleState.Expanded);
+            const t = new vscode.TreeItem(path.basename(n.top),
+                n.open ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
             t.id = `history:${n.top}`;
             t.description = n.top;
             t.iconPath = new vscode.ThemeIcon('repo');

@@ -17,7 +17,7 @@ import { shellHtml } from '../src/webview';
 import type { ProjectStatus, StatusSnapshot } from '../src/workerClient';
 import type { Drawn } from './agentsStub';
 import { CLONE, delay, PYTHON } from './support';
-import { agents, memento, stub } from './vscodeStub';
+import { agents, jobsUi, memento, stub } from './vscodeStub';
 
 interface GridOut {
     root: string;
@@ -214,6 +214,30 @@ test('Show of a notification opens the TIA Status tab of its project', async (t)
     t.after(() => subs.forEach((d) => d.dispose()));
     await delay(10);
     assert.deepEqual(agents.panels.map((p) => p.title), [`TIA Status: ${G.snapshot.needs![0].project}`]);
+});
+
+test("Open TIA Status with no project named: the one the window has open; of several, or none, one picked, the active "
+    + "editor's first", async (t) => {
+    const { ask } = start(t);
+    const names = G.snapshot.projects!.map((p) => p.name);
+    const [first, second] = names;
+    const inSecond = path.join(G.snapshot.projects![1].path, 'plc', 'A.s7dcl');
+    const open = async (opened: string[], active?: string) => {
+        await ask({ ...G.snapshot, opened });
+        jobsUi.active = active;
+        agents.picks = [];
+        agents.pick = undefined;
+        await stub.commands.get(OPEN_STATUS)!();
+        return agents.picks;
+    };
+    t.after(() => jobsUi.reset());
+    assert.deepEqual(await open([second]), [], 'one open: no pick');
+    assert.deepEqual(agents.panels.map((p) => p.title), [`TIA Status: ${second}`]);
+    assert.deepEqual(await open([first, second]), [[first, second]], 'two open: one of them');
+    assert.deepEqual(await open([first, second], inSecond), [[second, first]],
+        "the active editor's first");
+    assert.deepEqual(await open([], inSecond),
+        [[second, ...names.filter((n) => n !== second)]], 'none open: all');
 });
 
 // Everything the views send to the window: the trees' messages, titles, badges and refreshes, the status bar's item,

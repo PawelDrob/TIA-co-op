@@ -23,7 +23,7 @@
 import * as fs from 'node:fs';
 import * as vscode from 'vscode';
 import { AGENTS_VIEW, AgentsTree, notRead, OPEN_STATUS, READING } from './agentsTree';
-import { registerJobCommands, type JobCommandServices } from './jobCommands';
+import { activeFirst, registerJobCommands, type JobCommandServices } from './jobCommands';
 import type { JobName } from './jobs';
 import { NeedsYou, type Memento } from './needsYou';
 import { CHOOSE, OPEN_REPORT, ReportsTree } from './reportsTree';
@@ -131,8 +131,9 @@ export class Agents implements vscode.Disposable {
 
 // The views of the agents and their commands, to dispose with the extension:
 //   tiaCoop.openTiaStatus          the TIA Status tab of the project named, else of the project the window has open,
-//                                  else of one chosen from the projects
+//                                  else of one chosen from those it has open, else from the projects
 //   tiaCoop.chooseReportsProject   the project Change Reports shows, chosen from the projects
+// Each choice puts first the project whose repo holds the active editor's file (jobCommands.ts, activeFirst).
 //   tiaCoop.openReport             a report Change Reports lists, in the browser
 // and, given jobs, the commands of the version-control jobs (jobCommands.ts) and their buttons on each TIA Status tab,
 // each snapshot passed to the jobs (Jobs.seen) and a job's end asking for one at once;
@@ -189,18 +190,20 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     const tabs = new TiaStatusTabs({ agents, worker: s.worker, shells: s.shells, log: s.log, openExternal, showAgents,
         jobs: tabJobs });
     const reports = new ReportsTree({ agents, worker: s.worker });
-    const pick = async (placeHolder: string) => {
-        const names = reports.projects();
+    // A project picked of names (by default all), the one whose repo holds the active editor's file first
+    const pick = async (placeHolder: string, names = reports.projects()) => {
         if (!names.length) {
             void vscode.window.showInformationMessage(agents.error ? notRead(agents.error)
                 : agents.latest?.words?.none ?? READING);
             return undefined;
         }
-        return vscode.window.showQuickPick(names, { placeHolder });
+        return vscode.window.showQuickPick(activeFirst(names, agents.latest?.projects ?? []), { placeHolder });
     };
+    // The project named, else the one the window has open, else one picked of those it has open, else of all
     const openStatus = async (name?: unknown) => {
-        const chosen = typeof name === 'string' ? name
-            : agents.latest?.opened?.[0] ?? await pick('The project whose TIA Status to show');
+        const opened = agents.latest?.opened ?? [];
+        const chosen = typeof name === 'string' ? name : opened.length === 1 ? opened[0]
+            : await pick('The project whose TIA Status to show', opened.length ? opened : undefined);
         if (chosen) {
             tabs.open(chosen);
         }

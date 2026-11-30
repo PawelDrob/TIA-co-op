@@ -38,8 +38,10 @@
 //                                                      when git ran nothing (changesView.ts). A Discard that makes
 //                                                      an object's folder again reads once more, by the folder's
 //                                                      event
-//   the folders changed, or a refresh button           the repos are looked for again: when others are found, both
-//                                                      views, all repos; when the same, neither (but the button's)
+//   the folders changed, a refresh button, or VS Code's the repos are looked for again: when others are found, both
+//   Git opened or closed a repo (gitExtension.ts)      views drawn again, a repo listed anew read when shown, one
+//                                                      still listed not (Repos keeps watching it); when the same,
+//                                                      neither (but the button's)
 //   a new worker: Restart the worker, another clone    both, all repos (readAgain, from extension.ts): a read that
 //                                                      failed is tried again
 //   a job's end (jobCommands.ts)                       as an event of every kind of that repo at once, with those
@@ -49,7 +51,7 @@
 //
 // NO_REPO, a context key, is true when the newest look for the repos found none. The views' welcome text (package.json,
 // viewsWelcome) shows only then. Without the key, VS Code would show it whenever a tree has no rows, also while the
-// first read is not back, and say "No git repo is open" while a repo's changes are read.
+// first read is not back, and say "No git repo found" while a repo's changes are read.
 //
 // The views and the tab say a worker's error through services.said, the extension's one SaidOnce. The badges of the
 // rows are decorations of their resources (tiaTree.decoration); the raw diff's sides at a revision are text of
@@ -57,6 +59,7 @@
 import * as vscode from 'vscode';
 import { ChangesTree, type ChangesNode } from './changesView';
 import { DIFF_DELAYS, DiffPanel, REV_SCHEME, revText, type DiffDelays, type DiffServices } from './diffView';
+import { GitRepos } from './gitExtension';
 import { HistoryTree } from './historyView';
 import { REFRESH, Repos } from './repos';
 import type { SaidOnce } from './saidOnce';
@@ -93,7 +96,9 @@ export interface ScmViews {
 
 export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_DELAYS): ScmViews {
     const { worker, shells, said, log } = services;
-    const repos = new Repos(() => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath), delays.refresh);
+    const gitRepos = new GitRepos();
+    const repos = new Repos(() => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath), delays.refresh,
+        undefined, () => gitRepos.tops());
     const changes = new ChangesTree(repos, { worker, said, log });
     const history = new HistoryTree(repos, { worker, said, log });
     const diff = new DiffPanel({ worker, shells, said, log }, delays);
@@ -101,7 +106,7 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
     // waits for the newest look (Repos.list)
     let found: string | undefined;
     const disposables: vscode.Disposable[] = [
-        repos, changes, history, diff,
+        repos, gitRepos, changes, history, diff,
         vscode.window.createTreeView(CHANGES_VIEW, { treeDataProvider: changes, showCollapseAll: true }),
         vscode.window.createTreeView(HISTORY_VIEW, { treeDataProvider: history, showCollapseAll: true }),
         vscode.window.registerFileDecorationProvider({ provideFileDecoration: decoration }),
@@ -110,8 +115,8 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
             void vscode.commands.executeCommand('setContext', NO_REPO, !tops.length);
             const now = tops.join('\0');
             if (found !== undefined && found !== now) {
-                changes.refresh();
-                history.refresh();
+                changes.relisted(tops);
+                history.relisted(tops);
             }
             found = now;
         }),
@@ -124,6 +129,7 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
             }
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => repos.foldersChanged()),
+        gitRepos.onDidChange(() => repos.foldersChanged()),
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('tiaCoop.language')) {
                 changes.refresh();

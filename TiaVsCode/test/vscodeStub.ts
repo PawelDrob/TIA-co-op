@@ -375,6 +375,6 @@ Object.assign(Uri, { parse: (s: string) => new Uri(s.split(':')[0], s) });
 // The part of the version-control jobs, in a module of its own: jobsStub.ts. Its pick takes over the agents' for an
 // answer of jobsUi.answers and for items that are not plain texts, and passes the others to it.
 export { jobsUi, ProgressLocation } from './jobsStub';
-Object.assign(window, jobsWindow);
+Object.defineProperties(window, Object.getOwnPropertyDescriptors(jobsWindow));      // its getter as a getter
 Object.assign(extensions, jobsExtensions);
 Object.defineProperty(env, 'appName', { get: () => jobsUi.appName, enumerable: true });

@@ -1,12 +1,17 @@
 // TIA Changes (tiaCoop.changes, in the Source Control sidebar): the TIA objects that changed in each repo of the
 // workspace, as Git's own view lists files, and Stage, Unstage and Discard on all the files of one at once.
 //
-//   ChangesTree     the tree's data: with one repo, its two sections; with several, a node per repo holding them.
+//   ChangesTree     the tree's data: with one repo, its two sections; with several, a node per repo holding them,
+//                   open for a repo a workspace folder lies in, closed for one VS Code's Git found below a folder
+//                   (Repos.ofFolder), so that a folder of many repos reads none until a person opens one: the worker
+//                   reads one repo at a time, about 0.4 s each.
 //                   Staged Changes: diff_manifest HEAD -> STAGED, shown when it has an entry or failed; in a repo with
 //                   no commit a line saying it lists nothing until the first commit. Changes: STAGED -> WORKTREE,
 //                   always, "No changes." when empty. Each section holds the groups of tiaTree.groups, their
 //                   entries below
 //   refresh(top?)   the sections of the repo (of every repo) asked for again, when VS Code next draws them
+//   relisted(tops)  other repos listed (scm.ts): what is kept of each repo no longer listed dropped; one still listed
+//                   keeps its read, as Repos went on watching it
 //   refreshIfChanged(top, paths?) an event of the repo (scm.ts; paths, the files of the working tree among its
 //                   events), or a write: a refresh of the repo when the table below says so
 //   stage, unstage, discard (node) the git writes of git.ts on entryPaths(node), then refreshIfChanged of its repo,
@@ -43,8 +48,8 @@
 //   the working tree (a path with a .git part)
 //   the write itself                              nothing: git ran nothing (Discard answered no or with nothing to
 //                                                 discard, no path to stage), or the view has read it already
-// Of the extension (scm.ts): a refresh button, another tiaCoop.language, other repos found and a new worker (Restart
-// the worker, another clone) each refresh every repo.
+// Of the extension (scm.ts): a refresh button, another tiaCoop.language and a new worker (Restart the worker, another
+// clone) each refresh every repo; other repos found read only those listed anew (relisted).
 // Not seen until a later event: a file Discard put back or deleted before its first event, the index, or HEAD, changed
 // and changed back while the manifests are read. Git's state is then the same before and after them. Also seen only
 // at a later event: an edit of a file outside the repo that says what git ignores, which no watcher of the repo sees:
@@ -55,12 +60,13 @@
 // request's time is logged, of an answer or an error.
 //
 // What the view shows when there is nothing to list:
-//   no repo found (no folder open, or none in a git repo)  no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
+//   no repo found (no folder open, none in a git repo,     no rows; VS Code shows the welcome text (scm.ts, NO_REPO)
+//   and VS Code's Git has none open)
 //   a repo with no commit                                   STAGED_AFTER_FIRST_COMMIT, then Changes
 //   nothing changed                                         Changes, "No changes."
 //   the worker fails                                        each section's error line
 //   the first read not back yet                             no rows and no welcome text; VS Code's progress bar
-// With several repos, a repo's node holds these lines.
+// With several repos, a repo's node holds these lines; a closed one is read once opened.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { discard, discardPlan, hasHead, ignored, repoState, stage, unstage } from './git';
@@ -92,7 +98,7 @@ type Read = Promise<{ snapshot: Snapshot; state: string | undefined }>;
 
 export type ChangesNode =
     | Node
-    | { type: 'repo'; top: string }
+    | { type: 'repo'; top: string; open: boolean }
     | { type: 'section'; top: string; where: Exclude<Where, 'history'>; part: Part };
 
 export const STAGED_AFTER_FIRST_COMMIT = 'No commit yet: staged files are listed here after the first commit.';
@@ -112,6 +118,17 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
             this.reads.clear();
         } else {
             this.reads.delete(top);
+        }
+        this.changed.fire(undefined);
+    }
+
+    // Other repos listed: what is kept of each no longer listed dropped, the root drawn again. A repo still listed
+    // keeps its read, as its watcher went on (repos.ts); one listed anew has none
+    relisted(tops: string[]): void {
+        for (const m of [this.reads, this.written]) {
+            for (const top of [...m.keys()].filter((t) => !tops.includes(t))) {
+                m.delete(top);
+            }
         }
         this.changed.fire(undefined);
     }
@@ -141,7 +158,8 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
     async getChildren(n?: ChangesNode): Promise<ChangesNode[]> {
         if (!n) {
             const tops = await this.repos.list();
-            return tops.length === 1 ? this.sections(tops[0]) : tops.map((top) => ({ type: 'repo', top }));
+            return tops.length === 1 ? this.sections(tops[0])
+                : tops.map((top) => ({ type: 'repo', top, open: this.repos.ofFolder(top) }));
         }
         if (n.type === 'repo') {
             return this.sections(n.top);
@@ -159,7 +177,8 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
 
     getTreeItem(n: ChangesNode): vscode.TreeItem {
         if (n.type === 'repo') {
-            const t = new vscode.TreeItem(path.basename(n.top), vscode.TreeItemCollapsibleState.Expanded);
+            const t = new vscode.TreeItem(path.basename(n.top),
+                n.open ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
             t.id = `changes:${n.top}`;
             t.description = n.top;
             t.iconPath = new vscode.ThemeIcon('repo');
