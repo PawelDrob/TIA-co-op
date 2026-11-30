@@ -238,7 +238,10 @@ export class Repos implements vscode.Disposable {
             paths: new Set() };
         this.watched.set(key(top), w);
         this.anew.add(key(top));
-        for (const folder of [top, ...new Set(gitDirs.filter((d) => !inside(top, d)))]) {
+        // git gives its folders by their real path, so one in a repo opened by another (a junction, a short name as
+        // C:\Users\RUNNER~1) lies in it by the repo's real path
+        const outside = (d: string) => !inside(top, d) && !inside(real(top), d);
+        for (const folder of [top, ...new Set(gitDirs.filter(outside))]) {
             const watcher = vscode.workspace.createFileSystemWatcher(
                 new vscode.RelativePattern(vscode.Uri.file(folder), '**'));
             const event = (u: vscode.Uri) => this.event(top, w, u.fsPath);

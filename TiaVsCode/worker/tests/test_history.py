@@ -30,7 +30,9 @@ class Log(unittest.TestCase):
         for n, hour in enumerate((10, 12, 14)):
             _put(r, {'plc/a.txt': str(n)})
             _git(r, 'add', '-A')
-            env = dict(os.environ, GIT_AUTHOR_DATE=at(hour).isoformat(), GIT_COMMITTER_DATE=at(hour).isoformat())
+            # the author by git's variables: in a commit git gives the hook its own, which win over user.name
+            env = dict(os.environ, GIT_AUTHOR_NAME='Ann Example', GIT_AUTHOR_EMAIL='ann@example.invalid',
+                       GIT_AUTHOR_DATE=at(hour).isoformat(), GIT_COMMITTER_DATE=at(hour).isoformat())
             subprocess.run(['git', '-C', r, '-c', 'user.name=Ann Example', '-c', 'user.email=ann@example.invalid',
                             '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'commit %d' % (n + 1)], check=True,
                            env=env, capture_output=True)

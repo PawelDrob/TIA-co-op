@@ -12,8 +12,11 @@ import { findClone } from '../src/python';
 export const CLONE = findClone(undefined, [__dirname])!;
 export const PYTHON = path.join(CLONE, '.venv', 'Scripts', 'python.exe');
 
+// A folder of the test's own, by its real path: git names a repo in it so (git rev-parse --show-toplevel), and the
+// tests hold the repos as the code gives them. %TEMP% may be a short name (C:\Users\RUNNER~1 on GitHub's runner); the
+// junction tests give a repo by another path than its real one
 export function tempDir(t: { after: (fn: () => void) => void }): string {
-    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-vscode-test-'));
+    const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'tia-vscode-test-')));
     t.after(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 }));
     return d;
 }

@@ -171,7 +171,8 @@ class Manifest(Repo):
 
     def test_a_revision_that_is_none(self):
         got = ask(self.w, 'diff_manifest', {'repo': self.repo, 'rev1': 'nothing-here'})
-        self.assertEqual((-32000, 'no commit nothing-here in %s' % os.path.normpath(self.repo)),
+        # the repo by its top as git gives it: its real path, the long one of a temp folder given by its short name
+        self.assertEqual((-32000, 'no commit nothing-here in %s' % os.path.realpath(self.repo)),
                          (got['error']['code'], got['error']['message']))
 
 
@@ -772,7 +773,9 @@ class Manifests(Repo):
         first = self.diff(self.manifest(*ids), A)['html']
         _put(self.repo, {A: CHANGED_A.replace('I_Contact( #a )', 'I_Contact( #c )')})
         _git(self.repo, 'add', A)
-        other = self.out(self.repo, 'commit-tree', self.out(self.repo, 'write-tree'), '-p', ids[0], '-m', 'other')
+        # the identity _git gives a commit: a PC with none set, as GitHub's runner, has git refuse the commit
+        other = self.out(self.repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree',
+                         self.out(self.repo, 'write-tree'), '-p', ids[0], '-m', 'other')
         _git(self.repo, 'reset', '-q', '--hard')
         _git(self.repo, 'replace', ids[1], other)
         again = self.manifest(*ids)

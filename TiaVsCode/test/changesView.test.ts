@@ -256,6 +256,19 @@ test("a repo VS Code's Git has open through a junction, which a folder lies in b
     assert.deepEqual(await v.repos.list(), [plant]);
 });
 
+// git gives the git folder by its real path, as for a short name (C:\Users\RUNNER~1, GitHub's runner): it lies in the
+// repo all the same, and the repo's own watcher sees it
+test("a repo VS Code's Git alone has open through a junction: listed by that path, and its git folder in its watcher",
+    async (t) => {
+    const plant = repo(t);
+    const junction = path.join(tempDir(t), 'Linked');
+    fs.symlinkSync(plant, junction, 'junction');
+    vscodeGit(t, [junction]);
+    const v = views(t, []);
+    assert.deepEqual(await v.repos.list(), [junction]);
+    assert.deepEqual(stub.watchers.filter((w) => !w.disposed).map((w) => w.pattern.base.fsPath), [junction]);
+});
+
 test('a manifest that fails: its line says why, and the error is said once for the errors in a row', async (t) => {
     const top = repo(t);
     let fail = true;

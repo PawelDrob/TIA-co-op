@@ -803,8 +803,10 @@ class WhatAnEntryStarts(SetupCase):
         hard.parent.mkdir(parents=True)
         os.link(script, hard)
         other.append(self.form(str(hard)))
-        if self.short_name(script):
-            other.append(self.form(self.short_name(script)))
+        # the clone by its short name, where the volume keeps one (a runner of GitHub's: its temp folder): the script's
+        # own name stays, which setup reads
+        if self.short_name(str(self.clone)):
+            other.append(self.form(str(Path(self.short_name(str(self.clone))) / 'TiaBridge' / 'TiaBridge.ps1')))
         for entry in other:
             for client in self.TOPICS:
                 with self.subTest(entry=entry, client=client):
@@ -815,14 +817,22 @@ class WhatAnEntryStarts(SetupCase):
                         self.assert_cannot_tell(self.read(client, entry, *flags), client)
 
     def test_an_entry_that_names_the_bridge_nowhere_runs_another_command(self):
-        for client in self.TOPICS:
-            with self.subTest(client):
-                lines, _ = self.read(client, {'command': 'node', 'args': ['server.js']})
-                self.assertNotIn('cannot tell', lines[0])
-                self.assertNotIn('in the form setup writes', lines[0])
-                self.assertTrue(lines[-1].endswith(', tia runs node server.js'), lines)
-                if client != 'claude':
-                    self.assertIn("stays as it is. To make it this clone's", lines[0])
+        entries = [{'command': 'node', 'args': ['server.js']}]
+        # this clone's script by its short name, where the volume keeps one of the file itself (a runner of GitHub's):
+        # TIABRI~1.PS1 names no TiaBridge.ps1, and setup reads the text alone
+        short = self.short_name(self.script())
+        if short and Path(short).name.lower() != 'tiabridge.ps1':
+            entries.append(self.form(short))
+        for entry in entries:
+            for client in self.TOPICS:
+                with self.subTest(entry=entry, client=client):
+                    lines, _ = self.read(client, entry)
+                    self.assertNotIn('cannot tell', lines[0])
+                    self.assertNotIn('in the form setup writes', lines[0])
+                    runs = subprocess.list2cmdline([entry['command'], *entry['args']])
+                    self.assertTrue(lines[-1].endswith(f', tia runs {runs}'), lines)
+                    if client != 'claude':
+                        self.assertIn("stays as it is. To make it this clone's", lines[0])
 
 
 class FollowedWordForWord(SetupCase):

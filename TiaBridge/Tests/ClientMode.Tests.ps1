@@ -151,7 +151,12 @@ Describe 'connect beside a report run or a version-control job' {
         $d = Invoke-BridgeTool 'archive' { param($a) Invoke-ArchiveTool $a } ('{"reason": "before the release"}' | ConvertFrom-Json)
         try {
             $d.result.ok | Should Be $true
-            $d.result.file | Should Match '^archives\\tia-co-op-zzLine-.*-before_the_r\.zap20$'
+            # the reason as far as TIA's limit leaves it after the folder, which is as long as the temp folder is
+            # (Session.Tests.ps1 holds the cut)
+            $d.result.file -match '^archives\\tia-co-op-zzLine-(\d{4}-\d\d-\d\d_\d{6})[-.]' | Should Be $true
+            $at = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd_HHmmss', $null)
+            $archives = Join-Path $root 'zzLine\archives'
+            $d.result.file | Should Be "archives\$(ConvertTo-ArchiveName 'zzLine' 'before the release' -At $at -Dir $archives)"
             $script:archived | Should Be 1
             @(Get-ChildItem (Join-Path $root 'zzLine\archives')).Count | Should Be 1
         }
