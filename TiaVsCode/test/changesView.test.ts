@@ -217,17 +217,17 @@ test("VS Code's Git closes a repo and opens it again while the look the close be
     assert.ok(!watcher(mixer), "the older look's answer watches nothing");
 });
 
-test("VS Code's Git still in its first look: a folder's own repo listed at once with those it has open now, and the "
-    + 'rest once that look ends; a folder of none waits for it', async (t) => {
+test("VS Code's Git still in its first look: a folder's own repo listed with those it has open now, not after that "
+    + "look's wait, and the rest once that look ends; a folder of none waits for it", async (t) => {
     const root = tempDir(t);
     const plant = repo(t, true, 'Plant', root), line = repo(t, true, 'Line', root), mixer = repo(t, true, 'Mixer');
     const git = vscodeGit(t, [line], false);
     const v = views(t, [mixer]);
-    // at once, not after its wait: VS Code's Git asked for the repos it has open now (that the ask waits for nothing
+    // not after the look's wait: VS Code's Git asked for the repos it has open now (that the ask waits for nothing
     // then is gitExtension.test.ts's), which no clock tells while git runs on a busy PC
     const asked = t.mock.method(GitRepos.prototype, 'tops');
     assert.deepEqual(await v.repos.list(), [mixer, line]);
-    assert.deepEqual(asked.mock.calls.map((c) => c.arguments), [[false]], 'at once, not after its wait');
+    assert.deepEqual(asked.mock.calls.map((c) => c.arguments), [[false]], "not after the look's wait");
     asked.mock.restore();
     git.open(plant);
     git.initialize();
@@ -610,9 +610,10 @@ test('a write while a read is in flight: TIA Changes reads again once that read 
     v.changes.refresh(top);
     const drawn = draw(p);
     await until('the read asks', () => v.asked.length === 3);
-    const before = fired(CHANGES_VIEW);
+    const before = fired(CHANGES_VIEW), begun = v.checks();
     const staged = stub.commands.get('tiaCoop.stageObject')!(row);
-    await delay(DELAYS.refresh);                        // git add runs, and the write waits for the read
+    // git add ran, and the write's check waits for the read: by the check begun, as git may take long on a busy PC
+    await until("the write's check", () => v.checks() > begun);
     h.hold = false;
     await answer(2);
     await Promise.all([drawn, staged]);

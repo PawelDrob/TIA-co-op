@@ -1,9 +1,10 @@
 // The commands of the jobs (src/jobCommands.ts) on the stand-in of VS Code's API and of the job's process: which job
-// each starts and on which project, a job that waits refused at once in its words and nothing started (also beside a
-// job the window follows, and when a wait runs out; none starts later), Snapshot &
-// change report only on Start, an export over files not committed only on Start (and the look-up of those files on a
-// real repo), the progress shown from the start to the end, what each end says and reads again, a job seen running
-// followed, and the picks of Selective export and Create change report (its "before" on a real repo).
+// each starts and on which project, a job that waits refused in its words, nothing asked first and nothing started
+// (also beside a job the window follows, there before the next turn of the event loop, and when a wait runs out; none
+// starts later), Snapshot & change report only on Start, an export over files not committed only on Start (and the
+// look-up of those files on a real repo), the progress shown from the start to the end, what each end says and reads
+// again, a job seen running followed, and the picks of Selective export and Create change report (its "before" on a
+// real repo).
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -111,8 +112,8 @@ test("several to pick from: the project whose repo holds the active tab's file f
     assert.deepEqual(await picked('C:\\Projects\\Other'), ['Line', 'Other'], 'the folder itself is no file in it');
 });
 
-test('a job that waits is refused at once in the words of its refusal, and nothing starts; a change report does not '
-    + 'wait', async (t) => {
+test('a job that waits is refused in the words of its refusal, nothing asked first, and nothing starts; a change '
+    + 'report does not wait', async (t) => {
     const why = 'Not now: a bridge is connected to this TIA.';
     const c = commands(t, [project({ waits: why })]);
     jobsUi.answers = ['block'];
@@ -147,7 +148,7 @@ test('a job of this window that runs: every job on TIA waits for it, on any proj
 });
 
 test('a job the window follows, started elsewhere: each command on TIA refused at once in the words of the snapshot, '
-    + 'on any project, and none starts at its end; Create change report starts at once', async (t) => {
+    + 'on any project, and none starts at its end; Create change report starts, waiting for no job', async (t) => {
     // At once: before any wait the command could run into, which no clock tells on a busy PC; time stands still
     // (setTimeout faked). Create change report waits for no job: it starts with Jobs.ready never asked, once its git
     // has answered, within a minute on the real clock, which a wait for a timer never ends in. A refusal ends before
@@ -316,7 +317,7 @@ test('Snapshot & change report says first what it puts back when it fails, modal
     assert.equal(c.args()[0], 'snapshot-report');
 });
 
-test('the progress: shown at once, again at each line, with the time; its end: the views read again, its text '
+test('the progress: shown from the start, again at each line, with the time; its end: the views read again, its text '
     + 'said', async (t) => {
     // its time by a clock faked, so that a busy PC adds no second: one passes only by a tick
     t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
