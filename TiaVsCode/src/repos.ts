@@ -2,11 +2,12 @@
 //
 //   list()          -> the repos' top folders, each once: the repo each workspace folder lies in, in the order of the
 //                      folders (a folder in no repo has none), then the others VS Code's Git has open (opened, from
-//                      gitExtension.ts), by their paths: those it found below the folders, as its own views list
-//                      them; each once, by its real path too. With no folder in a repo, a look waits for VS Code's
-//                      Git to end its first look (FIRST_LOOK ms at most); else it takes those it has open now, and
-//                      the end of that look looks again. Asked once, and again after lookAgain(). Always the newest
-//                      look's: a list() asked while an older look ran waits for the newer one
+//                      gitExtension.ts), by their paths, as its own views list them: those it found below the
+//                      folders, and those it opened otherwise (gitExtension.ts says how); each once, by its real path
+//                      too. With no folder in a repo, a look waits for VS Code's Git to end its first look
+//                      (FIRST_LOOK ms at most); else it takes those it has open now, and the end of that look looks
+//                      again. Asked once, and again after lookAgain(). Always the newest look's: a list() asked while
+//                      an older look ran waits for the newer one
 //   ofFolder(top)   -> whether the repo is one a workspace folder lies in, by the newest look; else one of opened
 //   lookAgain()     the workspace's folders changed, or the repos VS Code's Git has open, or a refresh button (scm.ts):
 //                   the next list() asks again, and the repos no longer listed are no longer watched
@@ -14,8 +15,12 @@
 //                   onDidChange of every kind at once, with the events that wait. The repo is found by its real path,
 //                   so one the window opened through a junction or a mapped drive is the same; undefined for one not
 //                   watched
-//   onDidFind       the repos found, once each is watched. Only the newest look for them fires it and changes what is
-//                   watched: an older look that ends later, its git slower, changes nothing
+//   onDidFind       {tops, anew}: the repos found, once each is watched, and of them those watched anew since it last
+//                   fired. Only the newest look for them fires it and changes what is watched: an older look that ends
+//                   later, its git slower, changes nothing. A repo is without a watcher between two looks when one
+//                   that does not list it unwatched it: listed again, it is watched anew, and is in anew though the
+//                   look that unwatched it fired nothing, a newer one having begun. A change made in it meanwhile was
+//                   seen by none, so the views drop what they read of it (scm.ts)
 //   onDidChange     {top, files, head, refs, reports, paths}: what changed in a repo, `delay` ms after the last of its
 //                   events, as an export or a git command writes many files; each true when one of the events was:
 //                     files    a file of the working tree, a change report too; a file git ignores too, as TIA
@@ -124,6 +129,12 @@ export function inside(folder: string, p: string): string | undefined {
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : undefined;
 }
 
+// What a look for the repos found: all of them, and those of them watched anew since the last look that fired
+export interface Found {
+    tops: string[];
+    anew: string[];
+}
+
 export interface ReposOptions {
     delay?: number;                         // ms after the last event of a repo before onDidChange (REFRESH)
     git?: RepoGit;                          // what is asked of git (GIT)
@@ -136,9 +147,10 @@ export class Repos implements vscode.Disposable {
     private readonly watched = new Map<string, Watched>();
     private readonly changed = new vscode.EventEmitter<RepoEvent>();
     readonly onDidChange = this.changed.event;
-    private readonly found = new vscode.EventEmitter<string[]>();
+    private readonly found = new vscode.EventEmitter<Found>();
     readonly onDidFind = this.found.event;
     private looks = 0;              // the looks for the repos begun: only the newest changes what is watched
+    private readonly anew = new Set<string>();  // the repos watched since onDidFind last fired, by key
     private own = new Set<string>();    // of the newest look, the repos a workspace folder lies in, by key
     private disposed = false;
 
@@ -210,7 +222,9 @@ export class Repos implements vscode.Disposable {
         }
         await Promise.all(tops.filter((t) => !this.watched.has(key(t))).map((t) => this.watch(t, look)));
         if (this.newest(look)) {
-            this.found.fire(tops);
+            const anew = tops.filter((t) => this.anew.has(key(t)));
+            this.anew.clear();
+            this.found.fire({ tops, anew });
         }
         return tops;
     }
@@ -223,6 +237,7 @@ export class Repos implements vscode.Disposable {
         const w: Watched = { top, disposables: [], gitDirs, waiting: { ...NONE }, refsChanged: new Set(),
             paths: new Set() };
         this.watched.set(key(top), w);
+        this.anew.add(key(top));
         for (const folder of [top, ...new Set(gitDirs.filter((d) => !inside(top, d)))]) {
             const watcher = vscode.workspace.createFileSystemWatcher(
                 new vscode.RelativePattern(vscode.Uri.file(folder), '**'));

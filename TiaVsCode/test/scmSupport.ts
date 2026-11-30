@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ChangesTree } from '../src/changesView';
 import { processEnv } from '../src/python';
+import type { RepoGit } from '../src/repos';
 import { SaidOnce } from '../src/saidOnce';
 import { registerScmViews, type ScmDelays } from '../src/scm';
 import type { Commit, CommitPage, DiffResult, Manifest, ManifestObject } from '../src/workerClient';
@@ -172,8 +173,9 @@ export function vscodeGit(t: T, tops: string[], initialized = true) {
     };
 }
 
-// The views registered over folders, with the worker given; shown: what the shell was given, in order
-export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, failing?: string) {
+// The views registered over folders, with the worker given and what Repos asks git (repos.GIT); shown: what the
+// shell was given, in order
+export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, failing?: string, repoGit?: RepoGit) {
     stub.reset();
     stub.folders = folders.map((fsPath) => ({ uri: { fsPath } }));
     const w = fakeWorker(answer);
@@ -190,7 +192,7 @@ export function views(t: T, folders: string[], answer?: (a: Asked) => unknown, f
     const l = logs();
     const v = registerScmViews({
         worker: w.worker, shells: shells as never, said: new SaidOnce(async (e) => { said.push(e); }), log: l.log,
-    }, DELAYS);
+    }, DELAYS, repoGit);
     t.after(() => v.disposables.forEach((d) => d.dispose()));
     return { ...v, ...w, shown, said, lines: l.lines, ...checks(v.changes) };
 }

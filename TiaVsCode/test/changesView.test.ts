@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { STAGED_AFTER_FIRST_COMMIT } from '../src/changesView';
-import { Repos, type RepoEvent, type RepoGit } from '../src/repos';
+import { GIT, Repos, type RepoEvent, type RepoGit } from '../src/repos';
 import { CHANGES_VIEW, HISTORY_VIEW, NO_REPO } from '../src/scm';
 import { changeUri, decoration, type Comparison } from '../src/tiaTree';
 import { WorkerError } from '../src/workerClient';
@@ -157,7 +157,7 @@ test("VS Code's Git opens a repo after its first look, and closes one: listed an
     await draw(tree(HISTORY_VIEW));
     const listed = (tops: string[]) => until(`${tops.length} listed`, () => found.at(-1)?.length === tops.length);
     const found: string[][] = [];
-    v.repos.onDidFind((tops) => found.push(tops));
+    v.repos.onDidFind(({ tops }) => found.push(tops));
     assert.equal(await asks(v, async () => { git.open(line); await listed([line, plant]); }), 'Changes History',
         'opened: listed, closed, so not read; the other not read again');
     assert.deepEqual(drawn.Changes, [`Line (${line})`, `Plant (${plant})`]);
@@ -166,6 +166,54 @@ test("VS Code's Git opens a repo after its first look, and closes one: listed an
         'Changes History diffManifest diffManifest commits', 'closed: the repo left is shown at the root, so read');
     assert.deepEqual(drawn.Changes, ['Changes (0)', '  No changes.']);
     assert.ok(!watcher(plant), 'no longer watched');
+});
+
+test("VS Code's Git closes a repo and opens it again while the look the close began waits for another's git folder: "
+    + 'that look fires nothing, the newest lists the same repos as before, and the repo is watched anew, so both views '
+    + 'read it again, as a change made in it meanwhile had no watcher', async (t) => {
+    const root = tempDir(t);
+    const plant = repo(t, true, 'Plant', root), line = repo(t, true, 'Line', root);
+    const mixer = repo(t, true, 'Mixer', root);
+    const git = vscodeGit(t, [line, plant]);
+    let release = () => {};
+    const held = new Promise<void>((end) => { release = end; });
+    t.after(release);
+    const gated: RepoGit = {                        // Mixer's git folder asked for: the answer waits for release
+        toplevel: GIT.toplevel,
+        gitDirs: async (top) => {
+            if (top.toLowerCase() === mixer.toLowerCase()) {
+                await held;
+            }
+            return GIT.gitDirs(top);
+        },
+    };
+    const v = views(t, [root], answers(manifest([]), manifest([])), undefined, gated);
+    const opened = (i: { label?: unknown }) => i.label === 'Plant';
+    await draw(tree(CHANGES_VIEW), opened);
+    await draw(tree(HISTORY_VIEW), opened);
+    const ofPlant = () => v.asked.filter((a) => a.args[0] === plant).map((a) => a.method).join(' ');
+    assert.equal(ofPlant(), 'diffManifest diffManifest commits');
+    const found: string[][] = [];
+    v.repos.onDidFind(({ tops }) => found.push(tops));
+    const before = [fired(CHANGES_VIEW), fired(HISTORY_VIEW)];
+    git.close(plant);
+    git.open(mixer);
+    await until("Plant no longer watched, the look waiting for Mixer's git folder", () => !watcher(plant));
+    git.open(plant);
+    git.close(mixer);
+    assert.deepEqual(await v.repos.list(), [line, plant]);
+    assert.deepEqual(found, [[line, plant]], 'only the newest look fired, the same repos as before');
+    assert.ok(watcher(plant), 'watched anew');
+    assert.deepEqual([fired(CHANGES_VIEW), fired(HISTORY_VIEW)].map((n, i) => n > before[i]), [true, true],
+        'both views drawn again');
+    await draw(tree(CHANGES_VIEW), opened);
+    await draw(tree(HISTORY_VIEW), opened);
+    assert.equal(ofPlant(), 'diffManifest diffManifest commits diffManifest diffManifest commits', 'Plant read again');
+    assert.equal(v.asked.filter((a) => a.args[0] === line).length, 0, 'Line, watched all the while and closed: not '
+        + 'read');
+    release();
+    await delay(50);
+    assert.ok(!watcher(mixer), "the older look's answer watches nothing");
 });
 
 test("VS Code's Git still in its first look: a folder's own repo listed at once with those it has open now, and the "
@@ -983,7 +1031,7 @@ test('two looks for the repos, the older ending last: the newer decides what is 
         const repos = new Repos(() => folders, { delay: DELAYS.refresh, git: g.look });
         t.after(() => repos.dispose());
         const found: string[][] = [];
-        repos.onDidFind((tops) => found.push(tops));
+        repos.onDidFind(({ tops }) => found.push(tops));
         const older = repos.list();
         folders = [line];
         repos.lookAgain();
@@ -1005,7 +1053,7 @@ test('a look for the repos still asking for a git folder when a newer one ends: 
     const repos = new Repos(() => folders, { delay: DELAYS.refresh, git: g.look });
     t.after(() => repos.dispose());
     const found: string[][] = [];
-    repos.onDidFind((tops) => found.push(tops));
+    repos.onDidFind(({ tops }) => found.push(tops));
     const older = repos.list();
     g.tops[0].end(plant);
     await until('the older one asks for the git folder', () => g.dirs.length === 1);

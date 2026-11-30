@@ -2,7 +2,7 @@
 // workspace, as Git's own view lists files, and Stage, Unstage and Discard on all the files of one at once.
 //
 //   ChangesTree     the tree's data: with one repo, its two sections; with several, a node per repo holding them,
-//                   open for a repo a workspace folder lies in, closed for one VS Code's Git found below a folder
+//                   open for a repo a workspace folder lies in, closed for any other, one VS Code's Git has open
 //                   (Repos.ofFolder), so that a folder of many repos reads none until a person opens one: the worker
 //                   reads one repo at a time, about 0.4 s each.
 //                   Staged Changes: diff_manifest HEAD -> STAGED, shown when it has an entry or failed; in a repo with
@@ -10,8 +10,8 @@
 //                   always, "No changes." when empty. Each section holds the groups of tiaTree.groups, their
 //                   entries below
 //   refresh(top?)   the sections of the repo (of every repo) asked for again, when VS Code next draws them
-//   relisted(tops)  other repos listed (scm.ts): what is kept of each repo no longer listed dropped; one still listed
-//                   keeps its read, as Repos went on watching it
+//   relisted(tops, anew) other repos listed, or some watched anew (scm.ts): what is kept of each repo no longer
+//                   listed or watched anew dropped; one watched all the while keeps its read
 //   refreshIfChanged(top, paths?) an event of the repo (scm.ts; paths, the files of the working tree among its
 //                   events), or a write: a refresh of the repo when the table below says so
 //   stage, unstage, discard (node) the git writes of git.ts on entryPaths(node), then refreshIfChanged of its repo,
@@ -49,7 +49,7 @@
 //   the write itself                              nothing: git ran nothing (Discard answered no or with nothing to
 //                                                 discard, no path to stage), or the view has read it already
 // Of the extension (scm.ts): a refresh button, another tiaCoop.language and a new worker (Restart the worker, another
-// clone) each refresh every repo; other repos found read only those listed anew (relisted).
+// clone) each refresh every repo; other repos found read only those listed or watched anew (relisted).
 // Not seen until a later event: a file Discard put back or deleted before its first event, the index, or HEAD, changed
 // and changed back while the manifests are read. Git's state is then the same before and after them. Also seen only
 // at a later event: an edit of a file outside the repo that says what git ignores, which no watcher of the repo sees:
@@ -122,11 +122,11 @@ export class ChangesTree implements vscode.TreeDataProvider<ChangesNode>, vscode
         this.changed.fire(undefined);
     }
 
-    // Other repos listed: what is kept of each no longer listed dropped, the root drawn again. A repo still listed
-    // keeps its read, as its watcher went on (repos.ts); one listed anew has none
-    relisted(tops: string[]): void {
+    // Other repos listed, or one watched anew: what is kept of each no longer listed or watched anew dropped, the root
+    // drawn again. A repo watched all the while keeps its read; one watched anew had no watcher for a while (repos.ts)
+    relisted(tops: string[], anew: string[]): void {
         for (const m of [this.reads, this.written]) {
-            for (const top of [...m.keys()].filter((t) => !tops.includes(t))) {
+            for (const top of [...m.keys()].filter((t) => !tops.includes(t) || anew.includes(t))) {
                 m.delete(top);
             }
         }

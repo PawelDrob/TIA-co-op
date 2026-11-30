@@ -2,7 +2,7 @@
 // first, a page at a time, and the TIA objects each changed.
 //
 //   HistoryTree     the tree's data: with one repo, its commits; with several, a node per repo holding them, open
-//                   for a repo a workspace folder lies in, closed for one VS Code's Git found below a folder, as in TIA
+//                   for a repo a workspace folder lies in, closed for any other, one VS Code's Git has open, as in TIA
 //                   Changes (changesView.ts). A page is PAGE commits of the worker's commits(); "Load more commits"
 //                   after the last, while there are more, adds the next page (more(top)). A repo with no commit yet: a
 //                   line saying so (NO_COMMITS)
@@ -14,8 +14,8 @@
 //   refresh(top?, objectsToo?) the commits asked for again from the first page (scm.ts says when: HEAD, a ref or a
 //                   change report changed, among others); the objects of each commit are kept, unless objectsToo
 //                   (another tiaCoop.language)
-//   relisted(tops)  other repos listed (scm.ts): what is kept of each repo no longer listed dropped; one still listed
-//                   keeps its commits, as Repos went on watching it
+//   relisted(tops, anew) other repos listed, or some watched anew (scm.ts): what is kept of each repo no longer
+//                   listed dropped, and the commits of one watched anew; one watched all the while keeps its commits
 //
 // A page that comes after the list changed meanwhile (a refresh, or another page added) is dropped. A request that
 // fails is a line with the error, said through SaidOnce; a commit whose objects failed is asked again when VS Code
@@ -84,10 +84,11 @@ export class HistoryTree implements vscode.TreeDataProvider<HistoryNode>, vscode
         this.changed.fire(undefined);
     }
 
-    // Other repos listed: what is kept of each no longer listed dropped, the root drawn again. A repo still listed
-    // keeps its commits, as its watcher went on (repos.ts); one listed anew has none
-    relisted(tops: string[]): void {
-        for (const top of [...this.pages.keys()].filter((t) => !tops.includes(t))) {
+    // Other repos listed, or one watched anew: what is kept of each no longer listed dropped, the root drawn again, and
+    // the commits of one watched anew, which had no watcher for a while (repos.ts); a commit's objects do not change.
+    // A repo watched all the while keeps its commits
+    relisted(tops: string[], anew: string[]): void {
+        for (const top of [...this.pages.keys()].filter((t) => !tops.includes(t) || anew.includes(t))) {
             this.pages.delete(top);
         }
         for (const k of [...this.objects.keys()].filter((k) => !tops.includes(k.split('\0')[0]))) {

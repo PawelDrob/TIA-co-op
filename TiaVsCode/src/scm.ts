@@ -1,8 +1,9 @@
 // The Source Control sidebar's TIA views, beside Git's own: TIA Changes (changesView.ts) and TIA History
 // (historyView.ts), the TIA Diff tab they open (diffView.ts), and their commands. Git's own rows get nothing of them.
 //
-//   registerScmViews(services, delays?) -> the views, the tab and the commands, to dispose with the extension; and
-//                   readAgain(), both views of every repo asked for again, which the extension calls for a new worker
+//   registerScmViews(services, delays?, repoGit?) -> the views, the tab and the commands, to dispose with the
+//                   extension; and readAgain(), both views of every repo asked for again, which the extension calls for
+//                   a new worker. repoGit: what Repos asks git (repos.GIT)
 //
 //   tiaCoop.openDiff(cmp, object)    an object's row clicked: its diff in the TIA Diff tab
 //   tiaCoop.openRawDiff(cmp, path)   a file's row clicked (one the report does not read or compare): its raw diff
@@ -38,10 +39,11 @@
 //                                                      when git ran nothing (changesView.ts). A Discard that makes
 //                                                      an object's folder again reads once more, by the folder's
 //                                                      event
-//   the folders changed, a refresh button, or VS Code's the repos are looked for again: when others are found, both
-//   Git opened or closed a repo (gitExtension.ts)      views drawn again, a repo listed anew read when shown, one
-//                                                      still listed not (Repos keeps watching it); when the same,
-//                                                      neither (but the button's)
+//   the folders changed, a refresh button, or VS Code's the repos are looked for again: when others are found, or
+//   Git opened or closed a repo (gitExtension.ts)      one is watched anew, both views drawn again, a repo listed or
+//                                                      watched anew read when shown (one watched anew had no watcher
+//                                                      for a while: Repos.onDidFind), one watched all the while not;
+//                                                      when the same, neither (but the button's)
 //   a new worker: Restart the worker, another clone    both, all repos (readAgain, from extension.ts): a read that
 //                                                      failed is tried again
 //   a job's end (jobCommands.ts)                       as an event of every kind of that repo at once, with those
@@ -61,7 +63,7 @@ import { ChangesTree, type ChangesNode } from './changesView';
 import { DIFF_DELAYS, DiffPanel, REV_SCHEME, revText, type DiffDelays, type DiffServices } from './diffView';
 import { GitRepos } from './gitExtension';
 import { HistoryTree } from './historyView';
-import { REFRESH, Repos } from './repos';
+import { GIT, REFRESH, Repos } from './repos';
 import type { SaidOnce } from './saidOnce';
 import { decoration, type Comparison } from './tiaTree';
 import type { CommitPage, Log, Manifest } from './workerClient';
@@ -94,11 +96,11 @@ export interface ScmViews {
     readAgain: () => void;
 }
 
-export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_DELAYS): ScmViews {
+export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_DELAYS, repoGit = GIT): ScmViews {
     const { worker, shells, said, log } = services;
     const gitRepos = new GitRepos();
     const repos = new Repos(() => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
-        { delay: delays.refresh, opened: (wait) => gitRepos.tops(wait) });
+        { delay: delays.refresh, git: repoGit, opened: (wait) => gitRepos.tops(wait) });
     const changes = new ChangesTree(repos, { worker, said, log });
     const history = new HistoryTree(repos, { worker, said, log });
     const diff = new DiffPanel({ worker, shells, said, log }, delays);
@@ -111,12 +113,12 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
         vscode.window.createTreeView(HISTORY_VIEW, { treeDataProvider: history, showCollapseAll: true }),
         vscode.window.registerFileDecorationProvider({ provideFileDecoration: decoration }),
         vscode.workspace.registerTextDocumentContentProvider(REV_SCHEME, { provideTextDocumentContent: revText }),
-        repos.onDidFind((tops) => {
+        repos.onDidFind(({ tops, anew }) => {
             void vscode.commands.executeCommand('setContext', NO_REPO, !tops.length);
             const now = tops.join('\0');
-            if (found !== undefined && found !== now) {
-                changes.relisted(tops);
-                history.relisted(tops);
+            if (found !== undefined && (found !== now || anew.length)) {
+                changes.relisted(tops, anew);
+                history.relisted(tops, anew);
             }
             found = now;
         }),
