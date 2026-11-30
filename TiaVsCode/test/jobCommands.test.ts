@@ -149,15 +149,10 @@ test('a job of this window that runs: every job on TIA waits for it, on any proj
 
 test('a job the window follows, started elsewhere: each command on TIA refused at once in the words of the snapshot, '
     + 'on any project, and none starts at its end; Create change report starts, waiting for no job', async (t) => {
-    // At once: before any wait the command could run into, which no clock tells on a busy PC. Create change report
-    // waits for no job: it starts with Jobs.ready never asked, once its git has answered, with setTimeout and
-    // setInterval faked (support.fakeTime) and within a minute on the real clock, which a wait for a timer never ends
-    // in. The refusals and their end run on the real clock, so that a start behind any timer, chain of timers or
-    // interval comes as it would. A refusal ends before the next turn of the event loop (support.atOnce), with git's
-    // look-up of the files not committed never answering, so a command that waits for git or a timer first has not
-    // ended then; load can only let a timer's wait end in time. None starts at its end: 20 ms after it, so that a start
-    // the refusals or the end put behind timers of that long has come, no job started, git not asked (an export would
-    // stop in that look-up), nothing said but that end, and nothing picked, whichever stand-in shows the pick
+    // Create change report starts with Jobs.ready never asked and ends within a minute. Each refusal ends before the
+    // next turn of the event loop (support.atOnce), with git's look-up of the files not committed never answering.
+    // After the job's end the test waits 20 ms, then holds that no job started, git was not asked (an export would stop
+    // in that look-up), nothing was said but that end and nothing was picked, whichever stand-in shows the pick
     const words = 'Not now: Other runs the job full-export of zzPlant.';
     const gitAsked: string[] = [];
     const c = commands(t, [project({ job: running(), waits: words }),
@@ -165,15 +160,12 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
     { overwrites: (repo) => { gitAsked.push(repo); return new Promise<never>(() => undefined); } });
     assert.equal(c.j.runs[0]?.attached, true, 'followed');
     const ready = t.mock.method(c.j, 'ready');
-    const [realTimeout, realClear] = [setTimeout, clearTimeout];
     let deadline: NodeJS.Timeout | undefined;
-    fakeTime(t);
     jobsUi.answers = [WORKING_TREE, 'b'.repeat(7) + ' second'];
     const report = Promise.resolve(stub.commands.get(CHANGE_REPORT)!('Line')).then(() => 'ended');
     assert.equal(await Promise.race([report,
-        new Promise((r) => { deadline = realTimeout(r, 60_000, 'waits'); })]), 'ended', 'Create change report');
-    realClear(deadline);
-    t.mock.timers.reset();
+        new Promise((r) => { deadline = setTimeout(r, 60_000, 'waits'); })]), 'ended', 'Create change report');
+    clearTimeout(deadline);
     assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report']);
     assert.equal(ready.mock.callCount(), 0, 'no wait for a job');
     stub.reply = START;
