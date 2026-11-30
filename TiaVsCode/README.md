@@ -55,9 +55,12 @@ A VS Code window that was open before the install takes the extension once reloa
 
 ## How to use
 
-Open the folder of a project repo, or a folder above several. TIA Changes and TIA History show each git repo in it. The
-TIA Agents view and the status bar show every project under the projects root of the clone's bridge settings, whatever
-folder is open.
+Open the folder of a project repo, or a folder that holds several, such as the projects root. TIA Changes and TIA
+History show the repo the folder lies in, and each git repo that VS Code's own Source Control finds below it: one level
+deep by default (`git.repositoryScanMaxDepth`), none with `git.autoRepositoryDetection` off. A repo found below starts
+closed: open it to read its changes or commits. With several projects to choose from, a job and **TIA: Open TIA
+Status** ask which, the project of the file you have open first. The TIA Agents view and the status bar show every
+project under the projects root of the clone's bridge settings, whatever folder is open.
 
 | Setting | What |
 |---|---|

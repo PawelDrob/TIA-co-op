@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the custom editor and its selectors, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T18:20:15-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T21:09:06-05:00 }
 ---
 
 # TiaVsCode internals
@@ -18,7 +18,7 @@ It parses no TIA format itself. TypeScript holds the views, and one Python proce
 | `src\extension.ts` | The start: the output, the worker client, the theme and the shells, then the views and editors |
 | `src\workerClient.ts`, `src\python.ts` | The worker's process and its requests; which clone, its `.venv`, the environment a process starts with |
 | `src\objectViewer.ts` | The TIA Viewer, a custom editor |
-| `src\scm.ts`, `changesView.ts`, `historyView.ts`, `diffView.ts`, `tiaTree.ts`, `git.ts`, `repos.ts` | TIA Changes, TIA History and the TIA Diff tab in the Source Control sidebar |
+| `src\scm.ts`, `changesView.ts`, `historyView.ts`, `diffView.ts`, `tiaTree.ts`, `git.ts`, `repos.ts`, `gitExtension.ts` | TIA Changes, TIA History and the TIA Diff tab in the Source Control sidebar; the repos they show, with those VS Code's Git has open |
 | `src\agents.ts`, `agentsTree.ts`, `reportsTree.ts`, `statusItem.ts`, `tiaStatus.ts`, `needsYou.ts` | The views of what agents do: TIA Agents, Change Reports, the status bar item, the TIA Status tab, the notifications |
 | `src\jobs.ts`, `jobCommands.ts` | The version-control jobs and their commands |
 | `src\theme.ts`, `themeService.ts`, `webview.ts`, `shells.ts` | The colours a drawing takes, and the page every webview shows a fragment in |
@@ -70,7 +70,11 @@ A view draws its file by `view_object`, again when the file or the `.s7res` besi
 
 ## The Source Control views
 
-VS Code has no API to make Git's own rows open another diff, so the extension adds two views beside Git's in the Source Control sidebar, and leaves Git's rows as they are. Each repo of the workspace is read on its own:
+VS Code has no API to make Git's own rows open another diff, so the extension adds two views beside Git's in the Source Control sidebar, and leaves Git's rows as they are.
+
+**Which repos.** The repo each workspace folder lies in, as `git rev-parse --show-toplevel` gives it, then every other repo VS Code's Git extension has open, from its API (`gitExtension.ts`): those it found below the folders by its own settings, so a projects root open shows its project repos as VS Code's Source Control does. The head of `gitExtension.ts` says how VS Code's Git decides, from its source, and where the two lists still differ: the repo a folder lies in is listed though VS Code's Git asks first (its top above the folder), has closed it, or is off. A look waits for VS Code's Git to end its first look, 5 s at most, only when no folder lies in a repo; a repo it opens or closes later looks again (`repos.ts`). A folder's own repo is an open node, one found below a folder a closed one, read once opened: the worker reads one repo at a time, about 0.4 s each, and ten opened at once took 4.7 s for TIA Changes.
+
+Each repo is read on its own:
 
 - **TIA Changes**: Staged Changes is `diff_manifest` of HEAD to `STAGED`, Changes of `STAGED` to `WORKTREE`. A row is a TIA object, with its `.s7res` and `.libinfo`; Stage, Unstage and Discard act on all its files at once, through git (`git.ts`).
 - **TIA History**: `commits`, a page at a time; a commit opened lists the objects of `diff_manifest` of its first parent to it, kept, as a commit does not change.
