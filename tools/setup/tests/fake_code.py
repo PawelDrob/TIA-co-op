@@ -1,5 +1,6 @@
-"""Stands in for VS Code's command line, code: logs each call and keeps the extensions it installed in FAKE_CODE_DIR, a
-folder of the test's. No test reaches the VS Code of the PC: this file is the only code on the PATH a test gives setup."""
+"""Stands in for VS Code's command line, code: logs each call and keeps the extensions it installed in FAKE_CODE_DIR,
+a folder of the test's. No test reaches the VS Code of the PC: this file is the only code on the PATH a test gives
+setup."""
 import json
 import os
 import re

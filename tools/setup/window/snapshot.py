@@ -71,8 +71,8 @@ class Snapshot:
         w.after(POLL_MS, self._next)
 
     def _press(self, page):
-        """Presses the next button of the page that changes something and was not pressed yet, by its row and its label: a
-        row can have a second one only once the first is done (Add rules after Register); False when none is left. A
+        """Presses the next button of the page that changes something and was not pressed yet, by its row and its label:
+        a row can have a second one only once the first is done (Add rules after Register); False when none is left. A
         dashboard is started, never opened: that would open a browser."""
         w = self.window
         if w.page != page:
