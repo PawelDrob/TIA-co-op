@@ -67,8 +67,9 @@ function workerProcesses(cacheDir: string): number[] {
     return out.split(/\s+/).filter(Boolean).map(Number).sort();
 }
 
-// The processes of a worker once none of old is among them, or as they are after ms
-async function without(cacheDir: string, old: number[], ms = 5_000): Promise<number[]> {
+// The processes of a worker once none of old is among them, or as they are after ms: far above the second or two
+// that their end and each look of PowerShell take on a busy PC
+async function without(cacheDir: string, old: number[], ms = 30_000): Promise<number[]> {
     const until = Date.now() + ms;
     for (;;) {
         const now = workerProcesses(cacheDir);
@@ -125,10 +126,10 @@ test("the real worker ended unasked: a new one answers, without the old one's ma
     assert.equal(old.length, 2, 'the launcher and its interpreter');
     process.kill(pid);                            // the launcher: its interpreter ends with it
     // until Node tells its end: a request before would go to the old worker's stdin, and be refused as it ends
-    for (const until = Date.now() + 5_000; c.running && Date.now() < until;) {
+    for (const until = Date.now() + 30_000; c.running && Date.now() < until;) {
         await delay(5);
     }
-    assert.equal(c.running, false, 'the end told within 5 s, the next worker not yet started');
+    assert.equal(c.running, false, 'the end told within 30 s, the next worker not yet started');
     const e = await c.diffObject(manifest.manifest, manifest.objects[0].id).catch((x) => x);
     assert.ok(e instanceof WorkerError && e.code === UNKNOWN_MANIFEST, String(e));
     assert.notEqual(c.pid, pid);

@@ -171,6 +171,12 @@ export function delay(ms: number): Promise<void> {
     return new Promise((r) => setTimeout(r, ms));
 }
 
+// Whether p ends before the next turn of the event loop: it waited for nothing but promises and process.nextTick,
+// which no load delays past that turn. With setTimeout faked (t.mock.timers), one that waits for a timer has not then
+export function atOnce(p: unknown): Promise<boolean> {
+    return Promise.race([Promise.resolve(p).then(() => true), new Promise<boolean>((r) => setImmediate(r, false))]);
+}
+
 // The promises that failed with no one to hear it while a test ran
 export function unheard(t: { after: (fn: () => void) => void }): unknown[] {
     const failed: unknown[] = [];

@@ -4,7 +4,7 @@ import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GitRepos } from '../src/gitExtension';
 import { vscodeGit } from './scmSupport';
-import { delay } from './support';
+import { atOnce, delay } from './support';
 import { jobsUi, stub } from './vscodeStub';
 
 const PLANT = 'C:\\Projects\\Plant', LINE = 'C:\\Projects\\Line';
@@ -21,13 +21,18 @@ test('no Git extension, one off, or one that fails to start: no repos, at once',
     stub.reset();
     jobsUi.reset();
     t.after(() => jobsUi.reset());
-    assert.deepEqual(await gitRepos(t).g.tops(), [], 'none');
+    // at once: before the next turn of the event loop, the wait of FIRST_LOOK faked, so that it never runs out
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const tops = async (what: string) => {
+        const asked = gitRepos(t).g.tops();
+        assert.ok(await atOnce(asked), `${what}: at once`);
+        assert.deepEqual(await asked, [], what);
+    };
+    await tops('none');
     vscodeGit(t, [PLANT]).turn(false);
-    assert.deepEqual(await gitRepos(t).g.tops(), [], 'off');
+    await tops('off');
     jobsUi.extensions.set('vscode.git', { isActive: false, activate: async () => { throw new Error('no git'); } });
-    const started = performance.now();
-    assert.deepEqual(await gitRepos(t).g.tops(), [], 'failed to start');
-    assert.ok(performance.now() - started < 1000);
+    await tops('failed to start');
 });
 
 test('its repos, with the drive letter as git gives it, once its first look ended; a repo opened during that look '
@@ -57,9 +62,13 @@ test('not waiting: the repos open now, at once, during its first look, and the e
     stub.reset();
     const git = vscodeGit(t, [PLANT], false);
     const { g, fired } = gitRepos(t);
-    const started = performance.now();
-    assert.deepEqual(await g.tops(false), [PLANT]);
-    assert.ok(performance.now() - started < 1000);
+    // at once: once a timer of 0 ms ran, the wait of FIRST_LOOK faked, so that it never runs out
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const now = g.tops(false);
+    t.mock.timers.tick(0);
+    assert.ok(await atOnce(now), 'at once');
+    t.mock.timers.reset();
+    assert.deepEqual(await now, [PLANT]);
     git.open(LINE);
     git.initialize();
     assert.equal(fired.n, 1);

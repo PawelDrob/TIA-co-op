@@ -11,7 +11,7 @@ import {
 } from '../src/jobs';
 import type { JobRecord } from '../src/workerClient';
 import { jobs, project, REPO, running, snapshot } from './jobSupport';
-import { delay } from './support';
+import { atOnce, delay } from './support';
 
 const ALLOW = 'TIA may ask to allow access: answer it in TIA.';
 
@@ -164,14 +164,19 @@ test('ready: at once when no run started here is starting, a followed run never 
     const { j, started } = jobs(t);
     j.seen(snapshot([project({ job: running(), waits: 'Not now: Other runs the job full-export of zzPlant.' })]));
     assert.equal(j.runs[0].attached, true);
-    let at = Date.now();
-    assert.deepEqual(await j.ready(5_000), []);
-    assert.ok(Date.now() - at < 50, `a followed run: at once, ${Date.now() - at} ms`);
+    // the time each wait takes by the timers faked: none runs out but by a tick, so a busy PC changes nothing
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const followed = j.ready(5_000);
+    assert.ok(await atOnce(followed), 'a followed run: at once');
+    assert.deepEqual(await followed, []);
     const run = j.start({ job: 'archive', project: 'Other', repo: 'C:\\Projects\\Other' });
     j.start({ job: 'change-report', project: 'Other', repo: 'C:\\Projects\\Other' });
-    at = Date.now();
-    assert.deepEqual(await j.ready(30), [run], 'the run on TIA, not the change report');
-    assert.ok(Date.now() - at >= 25, `${Date.now() - at} ms`);
+    const out = j.ready(30);
+    t.mock.timers.tick(29);
+    assert.equal(await atOnce(out), false, 'waits its 30 ms');
+    t.mock.timers.tick(1);
+    assert.ok(await atOnce(out), 'and no longer');
+    assert.deepEqual(await out, [run], 'the run on TIA, not the change report');
     const later = j.ready(5_000);
     started[0].say({ type: 'started', pid: 900, waits: 'Not now: VS Code runs the job archive of zzPlant.' });
     assert.deepEqual(await later, []);

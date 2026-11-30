@@ -10,6 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { STAGED_AFTER_FIRST_COMMIT } from '../src/changesView';
+import { GitRepos } from '../src/gitExtension';
 import { GIT, Repos, type RepoEvent, type RepoGit } from '../src/repos';
 import { CHANGES_VIEW, HISTORY_VIEW, NO_REPO } from '../src/scm';
 import { changeUri, decoration, type Comparison } from '../src/tiaTree';
@@ -222,9 +223,12 @@ test("VS Code's Git still in its first look: a folder's own repo listed at once 
     const plant = repo(t, true, 'Plant', root), line = repo(t, true, 'Line', root), mixer = repo(t, true, 'Mixer');
     const git = vscodeGit(t, [line], false);
     const v = views(t, [mixer]);
-    const started = performance.now();
+    // at once, not after its wait: VS Code's Git asked for the repos it has open now (that the ask waits for nothing
+    // then is gitExtension.test.ts's), which no clock tells while git runs on a busy PC
+    const asked = t.mock.method(GitRepos.prototype, 'tops');
     assert.deepEqual(await v.repos.list(), [mixer, line]);
-    assert.ok(performance.now() - started < 1000, 'at once, not after its wait');
+    assert.deepEqual(asked.mock.calls.map((c) => c.arguments), [[false]], 'at once, not after its wait');
+    asked.mock.restore();
     git.open(plant);
     git.initialize();
     await until('the end of the look listed', () => v.repos.ofFolder(mixer) && watcher(plant) !== undefined);

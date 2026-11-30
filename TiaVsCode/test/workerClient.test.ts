@@ -2,12 +2,24 @@
 import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { GIT_CONTEXT, SetupError } from '../src/python';
 import {
     INVALID_PARAMS, WorkerClient, WorkerError, WorkerGaveUp, WorkerStopped, WorkerTimeout, type WorkerClientOptions,
 } from '../src/workerClient';
 import { delay, fakeClone, fakeSpawn, logs, tempDir, type FakeWorker } from './support';
+
+// The client's times faked: time moves only by step(ms), which then lets what that moment starts run (the fake worker's
+// lines and ends come by streams and setImmediate) before it returns, so that a busy PC moves no time
+function fakeTime(t: TestContext): (ms: number) => Promise<void> {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    return async (ms) => {
+        t.mock.timers.tick(ms);
+        for (let i = 0; i < 3; i++) {
+            await new Promise(setImmediate);
+        }
+    };
+}
 
 function client(t: Parameters<typeof fakeClone>[0], more: Partial<WorkerClientOptions> = {},
     onRequest?: (w: FakeWorker, r: { id: number; method: string }) => void) {
@@ -106,13 +118,14 @@ test("a snapshot answered while a draw sent before it runs: the snapshot is had 
 
 test("a request's time is run once: a request sent after it starts no second one, so that restart() stops it",
     async (t) => {
+        const step = fakeTime(t);
         const { c, workers } = client(t, { timeouts: { slow: 200 } });
         const slow = c.request('slow');
-        await delay(20);
+        await step(20);
         const other = c.request('other');           // its send runs the oldest's time again: it is set already
-        await delay(130);
+        await step(130);
         c.restart();                                // at 150: the time stops, and runs afresh on the new worker
-        await delay(110);                           // at 260: past the first send's time, short of the second's
+        await step(110);                            // at 260: past the first send's time, short of the second's
         const w = workers[1];
         assert.deepEqual(w.received.map((r) => r.method), ['slow', 'other']);
         for (const r of w.received) {
@@ -188,6 +201,7 @@ test('a new worker starts after an end unasked though nothing waits, after the b
 });
 
 test('at the end in a row after the last step of the backoff the client gives up, until restart', async (t) => {
+    const step = fakeTime(t);
     const f = fakeSpawn();
     const workers = f.workers;
     const c = new WorkerClient({
@@ -202,7 +216,8 @@ test('at the end in a row after the last step of the backoff the client gives up
     t.after(() => c.dispose());
     const e = await c.request('x').catch((x) => x);
     assert.ok(e instanceof WorkerStopped);
-    await delay(60);
+    await step(5);
+    await step(5);
     assert.equal(workers.length, 3, 'the first and two more');
     const refused = await c.request('y').catch((x) => x);
     assert.ok(refused instanceof WorkerGaveUp);
@@ -232,6 +247,7 @@ test('an answer between two ends starts the count again', async (t) => {
 
 test('another clone, after the client gave up: it tries again, its ends counted afresh; the same clone does not',
     async (t) => {
+        const step = fakeTime(t);
         const f = fakeSpawn((w, r) => r.method === 'z' && w.reply(r.id, 'Z'));
         let clone = fakeClone(t);
         let ending = Infinity;                    // so many workers end as they start
@@ -245,7 +261,8 @@ test('another clone, after the client gave up: it tries again, its ends counted 
         });
         t.after(() => c.dispose());
         await c.request('x').catch(() => undefined);
-        await delay(60);
+        await step(5);
+        await step(5);
         assert.ok(await c.request('y').catch((x) => x) instanceof WorkerGaveUp);
         c.cloneChanged();
         assert.ok(await c.request('y').catch((x) => x) instanceof WorkerGaveUp, 'the same clone: still given up');
@@ -253,7 +270,7 @@ test('another clone, after the client gave up: it tries again, its ends counted 
         ending = 1;                               // on the new clone the first worker ends too, the next answers
         c.cloneChanged();
         assert.ok(await c.request('y').catch((x) => x) instanceof WorkerStopped, 'tried again');
-        await delay(30);                          // the backoff, 5 ms: the end counted as the first in a row
+        await step(5);                            // the backoff, 5 ms: the end counted as the first in a row
         assert.equal(await c.request('z'), 'Z');
         assert.equal(f.workers.at(-1)!.options.cwd, clone);
     });
@@ -343,6 +360,7 @@ test('a clone that is missing, no clone or has no .venv is a SetupError that say
 
 test('a worker that cannot start is logged at each try: of a request, of restart(), of a start after an end with '
     + 'nothing waiting; restart() gives its SetupError', async (t) => {
+    const step = fakeTime(t);
     let clone: string | undefined = fakeClone(t);
     const f = fakeSpawn();
     const l = logs();
@@ -352,7 +370,8 @@ test('a worker that cannot start is logged at each try: of a request, of restart
     c.start();
     clone = undefined;
     f.workers[0].end(1, null);
-    await delay(40);                        // its backoff over, the start finds no clone
+    await step(0);                          // its end heard: the backoff set
+    await step(10);                         // its backoff over, the start finds no clone
     assert.equal(f.workers.length, 1);
     assert.equal(noClone(), 1, JSON.stringify(l.lines));
     assert.ok((await c.request('a').catch((x) => x)) instanceof SetupError);

@@ -17,7 +17,7 @@ import type { Uncommitted } from '../src/git';
 import type { CommitPage, ProjectLine } from '../src/workerClient';
 import { jobs, project, REPO, running, snapshot } from './jobSupport';
 import { commit, git, put, repo } from './scmSupport';
-import { delay, tempDir } from './support';
+import { atOnce, delay, tempDir } from './support';
 import { agents, jobsUi, stub } from './vscodeStub';
 
 // A file not committed as the look-up gives it: edited and not staged, or staged and not changed since
@@ -45,7 +45,9 @@ function commands(t: { after: (fn: () => void) => void }, projects: ProjectLine[
         jobs: j.j, agents: source, worker: { commits: async () => PAGE }, wrote: (r) => wrote.push(r),
         showOutput: () => { outputs++; }, showError: async (e) => { errors.push(e); },
         openExternal: async (u) => { opens.push(u.fsPath); return true; }, log: () => undefined,
-        overwrites: async (_repo, dirs) => { lookedUp.push([...dirs]); return dirty; }, ...more,
+        overwrites: async (_repo, dirs) => { lookedUp.push([...dirs]); return dirty; },
+        readMs: 60_000,                     // git, which a busy PC may hold for seconds, far within it
+        ...more,
     });
     t.after(() => disposables.forEach((d) => d.dispose()));
     const run = async (command: string, ...args: unknown[]) => {
@@ -146,29 +148,36 @@ test('a job of this window that runs: every job on TIA waits for it, on any proj
 
 test('a job the window follows, started elsewhere: each command on TIA refused at once in the words of the snapshot, '
     + 'on any project, and none starts at its end; Create change report starts at once', async (t) => {
+    // At once: before any wait the command could run into, which no clock tells on a busy PC. Create change report
+    // waits for no job: it starts with Jobs.ready never asked. A refusal ends before the next turn of the event loop
+    // with time standing still (setTimeout faked) and git's look-up of the files not committed never answering, so a
+    // command that waits for Jobs.ready's timer, a READ_MS or git first has not ended then
     const words = 'Not now: Other runs the job full-export of zzPlant.';
+    const gitAsked: string[] = [];
     const c = commands(t, [project({ job: running(), waits: words }),
-        project({ name: 'Other', path: 'C:\\Projects\\Other', waits: words })]);
+        project({ name: 'Other', path: 'C:\\Projects\\Other', waits: words })], undefined,
+    { overwrites: (repo) => { gitAsked.push(repo); return new Promise<never>(() => undefined); } });
     assert.equal(c.j.runs[0]?.attached, true, 'followed');
+    const ready = t.mock.method(c.j, 'ready');
+    jobsUi.answers = [WORKING_TREE, 'b'.repeat(7) + ' second'];
+    await stub.commands.get(CHANGE_REPORT)!('Line');
+    assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report']);
+    assert.equal(ready.mock.callCount(), 0, 'no wait for a job');
     stub.reply = START;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     for (const name of ['Line', 'Other']) {
         for (const command of [FULL_EXPORT, FULL_EXPORT_EVERY, SNAPSHOT, SELECTIVE, ARCHIVE]) {
             const before = stub.messages.length;
-            const at = Date.now();
-            await c.run(command, name);
-            assert.ok(Date.now() - at < 100, `${command} ${name}: at once, ${Date.now() - at} ms`);
+            assert.ok(await atOnce(stub.commands.get(command)!(name)), `${command} ${name}: at once`);
             assert.deepEqual(stub.messages.slice(before).map((m) => [m.level, m.text]), [['warning', words]],
-                `${command} ${name}`);
+                `${command} ${name}: refused, nothing asked`);
         }
     }
-    jobsUi.answers = [WORKING_TREE, 'b'.repeat(7) + ' second'];
-    const at = Date.now();
-    await c.run(CHANGE_REPORT, 'Line');
-    assert.ok(Date.now() - at < 100, `${Date.now() - at} ms`);
-    assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report']);
+    assert.deepEqual(gitAsked, [], 'git not asked before the refusal');
     c.j.seen(snapshot([project({ lastJobs: [{ started: running().started, outcome: 'done', text: 'Exported.' }] }),
         project({ name: 'Other', path: 'C:\\Projects\\Other' })]));
-    await delay(20);
+    t.mock.timers.runAll();
+    await new Promise(setImmediate);
     assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report'], 'nothing started at its end');
 });
 
@@ -303,6 +312,8 @@ test('Snapshot & change report says first what it puts back when it fails, modal
 
 test('the progress: shown at once, again at each line, with the time; its end: the views read again, its text '
     + 'said', async (t) => {
+    // its time by a clock faked, so that a busy PC adds no second: one passes only by a tick
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
     const c = commands(t);
     await c.run(FULL_EXPORT);
     const [shown] = jobsUi.progress;
@@ -313,6 +324,8 @@ test('the progress: shown at once, again at each line, with the time; its end: t
     p.say({ type: 'progress', event: { event: 'object' }, progress: { part: 'blocks', n: 31, of: 115, skipped: 2 } });
     await delay(5);
     assert.deepEqual(shown.messages.slice(1), ['full export · 0:00', 'blocks 31/115 · 2 skipped · 0:00']);
+    t.mock.timers.tick(1_000);
+    assert.equal(shown.messages.at(-1), 'blocks 31/115 · 2 skipped · 0:01', 'each second');
     assert.equal(shown.done, false);
     p.say({ type: 'result', outcome: 'done',
         text: 'Exported into the working tree: 3 files differ from the last commit.' });
