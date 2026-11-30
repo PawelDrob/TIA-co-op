@@ -6,6 +6,7 @@
 // The README's links to files of the clone become links to those files on GitHub, in the repo the clone's origin names
 // (or <url>), on its default branch: vsce prepends this folder of that repo to each relative link. A clone whose
 // origin is not on GitHub keeps them relative, and says so: they then lead nowhere on the extension's page.
+// --out or --repo with no value stops, and says so.
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';

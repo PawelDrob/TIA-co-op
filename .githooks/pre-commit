@@ -41,13 +41,14 @@
 #      TiaAgentStatus/. The extension's typecheck and tests (npm run typecheck and npm test in TiaVsCode/, about 90 s,
 #      the two with 353 tests in 89 to 92 s on 2026-11-29, headless: no test starts VS Code), when it touches a file of
 #      TiaVsCode/ but a .md one; the integration tests run the worker, so a change of the worker runs them too. Of them,
-#      test/vsix.test.ts runs npm run package (about 2 s, 2026-11-30). A commit that touches TiaVsCode/README.md and no
-#      other file of TiaVsCode/ but .md ones runs that test alone (npm test -- vsix, about 2.5 s, not npm run
-#      typecheck): the .vsix holds the README, and vsce refuses some. Without npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say to run
-#      npm ci there, once per clone and per worktree. PRE_COMMIT_NPM names the npm they run, a command or an absolute
-#      path (default npm, also when it is empty). A value that names nothing skips them too, in a line that gives the
-#      value. The hook's tests name a stand-in or one that is not there, or unset it and put a stand-in first on the
-#      PATH, or leave out the folders of the PATH that hold an npm
+#      test/vsix.test.ts runs npm run package, four times (about 3.7 s of the runner, 2026-11-30). A commit that touches
+#      TiaVsCode/README.md and no other file of TiaVsCode/ but .md ones runs that test alone (npm test -- vsix, about
+#      4 s, 2026-11-30, not npm run typecheck): the .vsix holds the README, and vsce refuses some. Without npm on the
+#      PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say to run npm ci
+#      there, once per clone and per worktree. PRE_COMMIT_NPM names the npm they run, a command or an absolute path
+#      (default npm, also when it is empty). A value that names nothing skips them too, in a line that gives the value.
+#      The hook's tests name a stand-in or one that is not there, or unset it and put a stand-in first on the PATH, or
+#      leave out the folders of the PATH that hold an npm
 # The checks and tests run side by side, at most PRE_COMMIT_JOBS at once (default 2; CI may set more), the long suites
 # first. A suite runs its own tests side by side too, in PRE_COMMIT_WORKERS processes at once: a Python suite through
 # tools/hooks/run_tests.py (default 6), the TiaBridge unit tests through TiaBridge/Tests/run.ps1 (default 4), the
