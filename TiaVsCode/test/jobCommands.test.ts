@@ -153,7 +153,9 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
     // (setTimeout faked). Create change report waits for no job: it starts with Jobs.ready never asked, once its git
     // has answered, within a minute on the real clock, which a wait for a timer never ends in. A refusal ends before
     // the next turn of the event loop, with git's look-up of the files not committed never answering, so a command
-    // that waits for Jobs.ready's timer, a READ_MS or git first has not ended then
+    // that waits for Jobs.ready's timer, a READ_MS or git first has not ended then. None starts at its end: no job
+    // started, git not asked, nothing said but that end and nothing picked, as an export started then stops in that
+    // look-up
     const words = 'Not now: Other runs the job full-export of zzPlant.';
     const gitAsked: string[] = [];
     const c = commands(t, [project({ job: running(), waits: words }),
@@ -181,11 +183,16 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
         }
     }
     assert.deepEqual(gitAsked, [], 'git not asked before the refusal');
+    const [said, picked] = [stub.messages.length, jobsUi.picks.length];
     c.j.seen(snapshot([project({ lastJobs: [{ started: running().started, outcome: 'done', text: 'Exported.' }] }),
         project({ name: 'Other', path: 'C:\\Projects\\Other' })]));
     t.mock.timers.runAll();
     await new Promise(setImmediate);
     assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report'], 'nothing started at its end');
+    assert.deepEqual(gitAsked, [], 'no export at its end: git not asked');
+    assert.deepEqual(stub.messages.slice(said).map((m) => [m.level, m.text]),
+        [['information', 'Full export of Line: Exported.']], 'at its end only that end said');
+    assert.equal(jobsUi.picks.length, picked, 'nothing picked at its end');
 });
 
 test('a wait that runs out says so and starts nothing, then or later: a run started here with no started line yet, '
