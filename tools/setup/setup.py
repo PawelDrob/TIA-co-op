@@ -1209,7 +1209,7 @@ def codex_step(chosen, write=False):
 EXTENSION = 'tia-co-op.tia-vscode'
 EXTENSION_FOLDER = CLONE / 'TiaVsCode'
 VSIX = re.compile(r'tia-vscode-(\d+(?:\.\d+)*)\.vsix', re.IGNORECASE)
-CLONE_PATH = 'tiaCoop.clonePath'
+CLONE_SETTING = 'tiaCoop.clonePath'
 BUILD_VSIX = f'npm ci, then npm run package, in {EXTENSION_FOLDER} (they need Node.js)'
 
 
@@ -1312,22 +1312,22 @@ def with_clone_path(text, data):
     layout too: the member written first in the object, or its value written over where the file has one. None where
     the text read back is not the settings it held with that one value changed, which leaves the file as it is."""
     value = json.dumps(str(CLONE), ensure_ascii=False)
-    if CLONE_PATH in data:
-        member = re.compile(r'("' + re.escape(CLONE_PATH) + r'"\s*:\s*)("(?:[^"\\]|\\.)*"|null|true|false|-?[0-9][0-9.eE+-]*)')
+    if CLONE_SETTING in data:
+        member = re.compile(r'("' + re.escape(CLONE_SETTING) + r'"\s*:\s*)("(?:[^"\\]|\\.)*"|null|true|false|-?[0-9][0-9.eE+-]*)')
         after = member.sub(lambda m: m[1] + value, text, count=1) if len(member.findall(text)) == 1 else None
     else:
         start = settings_start(text)
         newline = '\r\n' if '\r\n' in text else '\n'
         indent = (re.search(r'\n([ \t]+)\S', text) or [None, '    '])[1]
         rest = text[start:] if data else newline + text[start:].lstrip()    # an empty object closes on a line of its own
-        after = None if start < 0 else text[:start] + f'{newline}{indent}"{CLONE_PATH}": {value}' + (',' if data else '') + rest
+        after = None if start < 0 else text[:start] + f'{newline}{indent}"{CLONE_SETTING}": {value}' + (',' if data else '') + rest
     if after is None:
         return None
     try:
         back = json.loads(without_comments(after))
     except ValueError:
         return None
-    return after if back == {**data, CLONE_PATH: str(CLONE)} else None
+    return after if back == {**data, CLONE_SETTING: str(CLONE)} else None
 
 
 def clone_path_step(write=False):
@@ -1344,23 +1344,23 @@ def clone_path_step(write=False):
         data = read_settings(path)[0]
     except ValueError as e:
         return [Finding('warning', f'{TOPIC_EXTENSION}: {e}', TOPIC_EXTENSION, shown=f'{short(path)} cannot be read: fix it, then press Refresh.', details=[str(e)])]
-    stored = data.get(CLONE_PATH)
+    stored = data.get(CLONE_SETTING)
     if isinstance(stored, str) and stored.strip() and same_path(stored.strip(), CLONE):
-        return [Finding('ok', f'{TOPIC_EXTENSION}: {CLONE_PATH} is this clone, in {path}', TOPIC_EXTENSION, shown=f'It runs on this clone, as {short(path)} says.')]
+        return [Finding('ok', f'{TOPIC_EXTENSION}: {CLONE_SETTING} is this clone, in {path}', TOPIC_EXTENSION, shown=f'It runs on this clone, as {short(path)} says.')]
     if isinstance(stored, str) and stored.strip():
-        return [Finding('ok', f"{TOPIC_EXTENSION}: {CLONE_PATH} is {stored}, left as it is. To make it this clone's: set it to {CLONE} in {path}", TOPIC_EXTENSION,
+        return [Finding('ok', f"{TOPIC_EXTENSION}: {CLONE_SETTING} is {stored}, left as it is. To make it this clone's: set it to {CLONE} in {path}", TOPIC_EXTENSION,
                         shown=f'It runs on the clone {stored}, as {short(path)} says. To have it run on this one, set its Clone Path to this folder in VS Code.')]
-    member = f'"{CLONE_PATH}": {json.dumps(str(CLONE), ensure_ascii=False)}'
+    member = f'"{CLONE_SETTING}": {json.dumps(str(CLONE), ensure_ascii=False)}'
     raw = path.read_bytes() if path.exists() else b''
     bom = raw.startswith(b'\xef\xbb\xbf')
     text = raw.decode('utf-8-sig') if raw.strip() else '{}\n'
     after = with_clone_path(text, data)
     if after is None:
-        return [Finding('warning', f'{TOPIC_EXTENSION}: {CLONE_PATH} cannot be written into {path} with the rest of it kept: add it yourself: {member}', TOPIC_EXTENSION,
+        return [Finding('warning', f'{TOPIC_EXTENSION}: {CLONE_SETTING} cannot be written into {path} with the rest of it kept: add it yourself: {member}', TOPIC_EXTENSION,
                         shown=f'{short(path)} cannot take the clone with the rest of it kept. Add this to it yourself, then press Refresh:', commands=[member],
                         person_step=f'Add {member} to {path}.')]
     if not write:
-        return [Finding('change', f'{TOPIC_EXTENSION}: sets {CLONE_PATH} to {CLONE} in {path}, so it runs on this clone with any folder open', TOPIC_EXTENSION,
+        return [Finding('change', f'{TOPIC_EXTENSION}: sets {CLONE_SETTING} to {CLONE} in {path}, so it runs on this clone with any folder open', TOPIC_EXTENSION,
                         lambda: clone_path_step(write=True), label='Set',
                         shown=f'It finds no clone with a project repo open. Set writes this folder as its Clone Path in {short(path)}.',
                         details=[f'{path}:', member])]
@@ -1368,7 +1368,7 @@ def clone_path_step(write=False):
         replace_file(path, (b'\xef\xbb\xbf' if bom else b'') + after.encode('utf-8'))
     except OSError as e:
         return [Finding('warning', f'{TOPIC_EXTENSION}: writing {path} failed: {e}', TOPIC_EXTENSION)]
-    return [Finding('done', f'{TOPIC_EXTENSION}: {CLONE_PATH} set to {CLONE}, in {path}', TOPIC_EXTENSION)]
+    return [Finding('done', f'{TOPIC_EXTENSION}: {CLONE_SETTING} set to {CLONE}, in {path}', TOPIC_EXTENSION)]
 
 
 def claude_starts_this_clone():

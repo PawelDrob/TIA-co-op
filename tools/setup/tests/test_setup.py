@@ -2551,7 +2551,7 @@ class VsCodeExtension(SetupCase):
         setup = load_setup()
         self.assertEqual(setup.EXTENSION, f'{package["publisher"]}.{package["name"]}')
         self.assertTrue(setup.VSIX.fullmatch(f'{package["name"]}-{package["version"]}.vsix'))
-        self.assertIn(setup.CLONE_PATH, package['contributes']['configuration']['properties'])
+        self.assertIn(setup.CLONE_SETTING, package['contributes']['configuration']['properties'])
 
 
 class TheListOfGitsNames(unittest.TestCase):
