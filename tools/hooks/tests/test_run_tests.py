@@ -87,33 +87,39 @@ class Bad(unittest.TestCase):
         self.assertIn('FAILED (failures=1, errors=1)', r.stderr)
 
     def test_a_worker_that_dies_ends_the_run_though_a_child_of_its_test_lives_on(self):
-        pid = self.dir / 'child.pid'
+        pids = self.dir / 'child.pids'
         self.put('test_dies.py', '''import os
 import subprocess
 import sys
 import unittest
 
+# A venv's python.exe is a launcher that starts the interpreter as a second process: the interpreter says its number
+SLEEPS = 'import os, sys, time; print(os.getpid(), file=sys.stderr, flush=True); time.sleep(60)'
+
 
 class Dies(unittest.TestCase):
     def test(self):
-        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])     # stdout as the worker's
+        child = subprocess.Popen([sys.executable, '-c', SLEEPS], stderr=subprocess.PIPE, text=True)  # stdout the worker's
+        interpreter = int(child.stderr.readline())
         with open(%r, 'w') as f:
-            f.write(str(child.pid))
+            f.write('%%d %%d' %% (child.pid, interpreter))
         os._exit(3)
 
 
 class Lives(unittest.TestCase):
     def test(self):
         pass
-''' % str(pid))
+''' % str(pids))
         try:
             r = run_runner(self.dir, '-j', '2')
         finally:
-            if pid.exists():
-                # the child holds the run's err.txt, the worker's stdout, until it has ended: taskkill returns before
-                child = int(pid.read_text())
-                subprocess.run(['taskkill', '/F', '/PID', str(child)], capture_output=True)
-                self.assertTrue(ended(child), 'the child of the test ran on after taskkill')
+            if pids.exists():
+                # the launcher and the interpreter hold the run's err.txt, the worker's stdout, until each has ended:
+                # taskkill returns before
+                launcher, interpreter = (int(n) for n in pids.read_text().split())
+                subprocess.run(['taskkill', '/F', '/T', '/PID', str(launcher)], capture_output=True)
+                self.assertTrue(ended(launcher), 'the launcher of the test\'s child ran on after taskkill')
+                self.assertTrue(ended(interpreter), 'the interpreter of the test\'s child ran on after taskkill')
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('worker exited early (code 3) while running test_dies.Dies.test', r.stderr)
 

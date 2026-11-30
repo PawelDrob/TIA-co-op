@@ -737,8 +737,8 @@ class T(unittest.TestCase):
 
 
 class TheExtensionsSuites(HookRepo):
-    """TiaVsCode: the worker's suite for its Python and what it draws and reads with, the extension's typecheck and tests
-    for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm they are
+    """TiaVsCode: the worker's suite for its Python and what it draws and reads with, the extension's typecheck and
+    tests for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm they are
     skipped."""
     # A stand-in for npm: logs its arguments, and answers npm test as node's runner does, failing with NPM_FAILS set
     NPM = '''#!/bin/sh
@@ -810,8 +810,16 @@ echo "# fail 0"
         result = self.commit_a_change_of('TiaVsCode/src/a.ts', with_npm=False,
                                          PATH=os.pathsep.join([str(self.fakes), CLEAN_ENV['PATH']]))
         self.assertMade(result)
-        self.assertIn('pre-commit: no npm on the PATH, so the TiaVsCode extension tests are skipped', result.stderr)
+        self.assertIn('pre-commit: PRE_COMMIT_NPM=%s names no npm, so the TiaVsCode extension tests are skipped'
+                      % CLEAN_ENV['PRE_COMMIT_NPM'], result.stderr)
         self.assertEqual(self.npm_calls(), [])
+
+    def test_a_pre_commit_npm_that_names_nothing_skips_them_in_a_line_that_gives_it(self):
+        result = self.commit_a_change_of('TiaVsCode/src/a.ts', with_npm=False, PRE_COMMIT_NPM='no-such-npm')
+        self.assertMade(result)
+        self.assertIn('pre-commit: PRE_COMMIT_NPM=no-such-npm names no npm, so the TiaVsCode extension tests are'
+                      ' skipped', result.stderr)
+        self.assertNotIn('no npm on the PATH', result.stderr)
 
     def test_without_node_modules_they_fail_and_say_to_run_npm_ci(self):
         self.put('TiaVsCode/src/a.ts', '// a change\n')

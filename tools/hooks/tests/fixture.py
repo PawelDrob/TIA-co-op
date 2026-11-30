@@ -1,4 +1,5 @@
-"""What the hook's tests share: an environment no outer git or hook run reaches, a repo to commit in, and a cleanup that cannot finish."""
+"""What the hook's tests share: an environment no outer git or hook run reaches, a repo to commit in, a cleanup that
+cannot finish, and a wait for a process to end."""
 import ctypes
 import os
 import subprocess
