@@ -1,7 +1,7 @@
 // scripts/package.mjs, which npm run package runs, into a folder of the test and with a made-up repo for the links:
 // the .vsix it packs holds the bundle, the manifest, the README and the clone's LICENSE, each relative link of its
-// README leads from this folder of the repo to a file git tracks and every other link stays as it is, and a
-// .vscodeignore that lets another file in stops it. The script builds in a folder of its own, so the out/ the other
+// README opens on GitHub the file or folder git tracks that it names, a page's at blob/ and an image's at raw/, and
+// every other link stays as it is, and a .vscodeignore that lets another file in stops it. The script builds in a folder of its own, so the out/ the other
 // tests run from stays as it is. An option of package.mjs or build.mjs that takes a value stops without one.
 import * as assert from 'node:assert/strict';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
@@ -22,29 +22,52 @@ function tracked(clone: string): Set<string> {
         .filter(Boolean));
 }
 
-// The links of a markdown text, in their order.
-function links(md: string): string[] {
-    return [...md.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]);
+// A link of a markdown text: its target, and whether an image's, which vsce bases at raw/ where a page's is at blob/.
+interface Link { target: string; image: boolean }
+
+// The links of a markdown text: inline ones ([text](target), ![alt](target), a title after the target left out),
+// then the targets of reference definitions ([name]: target), then of HTML tags (<a href>, <img src>, <video src>).
+function links(md: string): Link[] {
+    const images = new Set([...md.matchAll(/!\[[^\][]*\]\(/g)].map((m) => m.index + m[0].length - 2));
+    return [
+        ...[...md.matchAll(/\]\(([^)]+)\)/g)].map((m) => ({ target: m[1].split(/\s/)[0], image: images.has(m.index) })),
+        ...[...md.matchAll(/^ {0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)/gm)].map((m) => ({ target: m[1], image: false })),
+        ...[...md.matchAll(/<(a|img|video)\b[^>]*?\s(?:href|src)=["']([^"']*)["']/gi)]
+            .map((m) => ({ target: m[2], image: m[1].toLowerCase() !== 'a' })),
+    ];
 }
 
-// What is wrong with the links of a packed README, link by link against the README it was packed from: vsce bases
-// a relative link at FOLDER/ of the repo, and keeps a link with a scheme (https://, mailto:) or to a heading (#) as
-// it is. A relative link, ../ resolved as a browser does, leads to a file git tracks: one that is only on this disk
-// is not on GitHub.
+// A markdown text with the targets of its links taken out.
+function withoutLinks(md: string): string {
+    return md.replace(/\]\([^)]*\)/g, '').replace(/^( {0,3}\[[^\]]+\]:).*$/gm, '$1')
+        .replace(/(\s(?:href|src)=)["'][^"']*["']/gi, '$1');
+}
+
+// What is wrong with the links of a packed README, link by link against the README it was packed from. vsce keeps a
+// link with a scheme (https://, mailto:) or to a heading (#) as it is; it bases a relative inline one and an <img> or
+// <video> src at FOLDER/ of the repo, an image's at raw/HEAD/ and any other at blob/HEAD/, and leaves a reference
+// definition and an <a href> relative, which then lead nowhere. A relative link, resolved as a browser does, opens
+// the file or folder it names in the clone (from FOLDER/, or from the clone's top when it starts with /, as GitHub
+// reads it), and that is one git tracks: one that is only on this disk is not on GitHub. A folder holds a tracked file.
 function linkProblems(readme: string, packed: string, files: Set<string>): string[] {
     const before = links(readme);
     const after = links(packed);
     if (before.length !== after.length) return [`${before.length} links in the README, ${after.length} packed`];
-    const base = `${REPO}/blob/HEAD/`;
-    return before.flatMap((link, i) => {
-        const got = after[i];
-        if (/^\w+:\/\//.test(link) || /^mailto:/i.test(link) || link.startsWith('#')) {
-            return got === link ? [] : [`${link}: became ${got}, where vsce keeps it`];
+    return before.flatMap(({ target, image }, i) => {
+        const got = after[i].target;
+        if (/^\w+:\/\//.test(target) || /^mailto:/i.test(target) || target.startsWith('#')) {
+            return got === target ? [] : [`${target}: became ${got}, where vsce keeps it`];
         }
-        if (!got.startsWith(`${base}${FOLDER}/`)) return [`${link}: became ${got}, not from ${FOLDER}/ of the repo`];
+        const base = `${REPO}/${image ? 'raw' : 'blob'}/HEAD/`;
+        if (!URL.canParse(got)) return [`${target}: stays ${got}, which leads nowhere on the extension's page`];
         const url = new URL(got);
-        const file = decodeURIComponent(url.pathname.slice(new URL(base).pathname.length));
-        return url.href.startsWith(base) && files.has(file) ? [] : [`${link}: ${file} is no file git tracks`];
+        if (!url.href.startsWith(base)) return [`${target}: became ${got}, not under ${base}`];
+        const opens = decodeURIComponent(url.pathname.slice(new URL(base).pathname.length)).replace(/\/$/, '');
+        const from = target.startsWith('/') ? '.' : FOLDER;
+        const names = path.posix.join(from, decodeURIComponent(target.split(/[?#]/)[0])).replace(/\/$/, '');
+        if (opens !== names) return [`${target}: opens ${opens}, where the README names ${names}`];
+        const known = files.has(opens) || (!image && [...files].some((file) => file.startsWith(`${opens}/`)));
+        return known ? [] : [`${target}: ${opens} is no ${image ? 'file' : 'file or folder'} git tracks`];
     });
 }
 
@@ -92,9 +115,8 @@ test('npm run package packs the bundle, the manifest, the README and the LICENSE
         ['extension/LICENSE.txt', 'extension/out/extension.js', 'extension/package.json', 'extension/readme.md']);
     assert.equal(files.get('extension/LICENSE.txt')!.toString('utf8'),
         fs.readFileSync(path.join(CLONE, 'LICENSE'), 'utf8'));
-    assert.equal(files.get('extension/readme.md')!.toString('utf8').replace(/\]\([^)]*\)/g, ''),
-        fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/\]\([^)]*\)/g, ''),
-        'the README with only its links changed');
+    assert.equal(withoutLinks(files.get('extension/readme.md')!.toString('utf8')),
+        withoutLinks(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')), 'the README with only its links changed');
 
     const packed = files.get('extension/readme.md')!.toString('utf8');
     assert.ok(links(packed).length > 0);
@@ -109,9 +131,11 @@ test('a clone whose origin is not on GitHub keeps the README\'s links as they ar
         fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'));
 });
 
-// A stand-in of this folder in a clone of its own, a git repo that tracks its LICENSE and README.md: the scripts and
-// what they read copied, src, test and node_modules joined to these, with the README and .vscodeignore given.
-function standIn(t: TestContext, readme: string, vscodeignore: string): { clone: string; root: string } {
+// A stand-in of this folder in a clone of its own, a git repo that tracks its LICENSE, README.md and the other files
+// given (path from the clone's top: text): the scripts and what they read copied, src, test and node_modules joined
+// to these, with the README and .vscodeignore given.
+function standIn(t: TestContext, readme: string, vscodeignore: string, more: Record<string, string> = {}):
+    { clone: string; root: string } {
     const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'tia-vsix-clone-'));
     t.after(() => fs.rmSync(clone, { recursive: true, force: true }));
     const root = path.join(clone, FOLDER);
@@ -125,22 +149,43 @@ function standIn(t: TestContext, readme: string, vscodeignore: string): { clone:
     }
     fs.writeFileSync(path.join(root, 'README.md'), readme);
     fs.writeFileSync(path.join(root, '.vscodeignore'), vscodeignore);
-    for (const args of [['init', '-q'], ['add', 'LICENSE', `${FOLDER}/README.md`]]) {
+    for (const [name, text] of Object.entries(more)) {
+        fs.mkdirSync(path.dirname(path.join(clone, name)), { recursive: true });
+        fs.writeFileSync(path.join(clone, name), text);
+    }
+    for (const args of [['init', '-q'], ['add', 'LICENSE', `${FOLDER}/README.md`, ...Object.keys(more)]]) {
         assert.equal(spawnSync('git', args, { cwd: clone }).status, 0, `git ${args.join(' ')}`);
     }
     return { clone, root };
 }
 
-test('a relative link leads to a file git tracks, and a web, mail or heading link stays as it is', (t) => {
-    const readme = '# Stand-in\n\n## Use\n\nThe [license](../LICENSE), [notes](../notes.md), '
-        + '[a page](https://example.com/page), [mail](mailto:someone@example.com) and [use](#use).\n';
-    const { clone, root } = standIn(t, readme, fs.readFileSync(path.join(ROOT, '.vscodeignore'), 'utf8'));
+// Each form of link that vsce reads in a README, in a stand-in of it.
+const EVERY_FORM = [
+    '# Stand-in', '', '## Use', '',
+    'A file: [license](../LICENSE), with a title: [license](../LICENSE "The license"), of this folder:',
+    '[readme](./README.md), with a heading and a query: [use](../Tools/README.md#use) and',
+    '[plain](../Tools/README.md?plain=1), a folder: [tools](../Tools/), not tracked: [notes](../notes.md), from the',
+    'top: [license](/LICENSE). An image: ![shot](../docs/shot.png), in a link: [![shot](../docs/shot.png)](../Tools/).',
+    'A web page: [a page](https://example.com/page), mail: [mail](mailto:someone@example.com), a heading: [use](#use).',
+    'By reference: [the license][license].', '',
+    '<a href="../Tools/">tools</a> <img src="../docs/shot.png" alt="shot">', '',
+    '[license]: ../LICENSE', '',
+].join('\n');
+
+test('each relative link opens the file or folder it names, on GitHub, and a web, mail or heading link stays', (t) => {
+    const { clone, root } = standIn(t, EVERY_FORM, fs.readFileSync(path.join(ROOT, '.vscodeignore'), 'utf8'),
+        { 'Tools/README.md': '# Tools\n\n## Use\n', 'docs/shot.png': 'a stand-in image\n' });
     fs.writeFileSync(path.join(clone, 'notes.md'), 'on this disk, not in git\n');
 
     const { r, vsix } = pack(t, `${REPO}.git`, root);
     assert.equal(r.status, 0, r.stderr);
     const packed = unzip(vsix).get('extension/readme.md')!.toString('utf8');
-    assert.deepEqual(linkProblems(readme, packed, tracked(clone)), ['../notes.md: notes.md is no file git tracks']);
+    assert.deepEqual(linkProblems(EVERY_FORM, packed, tracked(clone)), [
+        '../notes.md: notes.md is no file or folder git tracks',
+        `/LICENSE: opens ${FOLDER}/LICENSE, where the README names LICENSE`,
+        '../LICENSE: stays ../LICENSE, which leads nowhere on the extension\'s page',
+        '../Tools/: stays ../Tools/, which leads nowhere on the extension\'s page',
+    ]);
 });
 
 test('a .vscodeignore that lets another file in stops the packing', (t) => {
