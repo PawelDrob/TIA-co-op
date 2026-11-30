@@ -664,8 +664,8 @@ class WhatAnEntryStarts(SetupCase):
 
     TOPICS = {'vscode': 'VS Code', 'cursor': 'Cursor', 'codex': 'Codex', 'claude': 'Claude Code'}
 
-    def script(self):
-        return str(self.clone / 'TiaBridge' / 'TiaBridge.ps1')
+    def script(self, clone=None):
+        return str((clone or self.clone) / 'TiaBridge' / 'TiaBridge.ps1')
 
     def form(self, script=None):
         return {'command': 'powershell.exe', 'args': [*SCRIPT_ARGS, script or self.script()]}
@@ -805,8 +805,9 @@ class WhatAnEntryStarts(SetupCase):
         other.append(self.form(str(hard)))
         # the clone by its short name, where the volume keeps one (a runner of GitHub's: its temp folder): the script's
         # own name stays, which setup reads
-        if self.short_name(str(self.clone)):
-            other.append(self.form(str(Path(self.short_name(str(self.clone))) / 'TiaBridge' / 'TiaBridge.ps1')))
+        short_clone = self.short_name(str(self.clone))
+        if short_clone:
+            other.append(self.form(self.script(Path(short_clone))))
         for entry in other:
             for client in self.TOPICS:
                 with self.subTest(entry=entry, client=client):

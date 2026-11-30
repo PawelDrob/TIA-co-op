@@ -156,9 +156,10 @@ Describe 'connect beside a report run or a version-control job' {
             $d.result.file -match '^archives\\tia-co-op-zzLine-(\d{4}-\d\d-\d\d_\d{6})[-.]' | Should Be $true
             $at = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd_HHmmss', $null)
             $archives = Join-Path $root 'zzLine\archives'
-            $d.result.file | Should Be "archives\$(ConvertTo-ArchiveName 'zzLine' 'before the release' -At $at -Dir $archives)"
+            $name = ConvertTo-ArchiveName -Project 'zzLine' -Reason 'before the release' -At $at -Dir $archives
+            $d.result.file | Should Be "archives\$name"
             $script:archived | Should Be 1
-            @(Get-ChildItem (Join-Path $root 'zzLine\archives')).Count | Should Be 1
+            @(Get-ChildItem $archives).Count | Should Be 1
         }
         finally { Remove-Item -LiteralPath (Join-Path $root 'zzLine\archives') -Recurse -Force -ErrorAction SilentlyContinue }
     }
