@@ -9,19 +9,21 @@
 //                   and once, after a tops() that gave what was there before the first look ended, when it has ended.
 //                   A repo it opens during its first look fires nothing
 //
-// Which repos VS Code's Git has open (its model.ts, read 2026-11-29, and its code in VS Code 1.148), and what TIA's
-// list (repos.ts) does with each. TIA lists the repo each workspace folder lies in, then every repo of repositories:
-// the views show what VS Code's Source Control shows, but for a workspace folder's own repo, which TIA always lists.
+// Which repos VS Code's Git has open, by VS Code 1.148's Git extension as read on 2026-11-29 (its dist\main.js and
+// package.json), and what TIA's list (repos.ts) does with each. TIA lists the repo each workspace folder lies in, then
+// every repo of repositories: the views show what VS Code's Source Control shows, but for a workspace folder's own
+// repo, which TIA always lists.
 //   Opened:
-//   - the repo a workspace folder lies in; one whose top is above the folder only as
-//     git.openRepositoryInParentFolders says (by default it asks first, and opens it once a person says yes). TIA
-//     lists it whether VS Code's Git opened it or not
+//   - the repo a workspace folder lies in; one whose top is above the folder only as git.openRepositoryInParentFolders
+//     says (by default it asks first, and opens it once a person says yes). TIA lists it whether VS Code's Git opened
+//     it or not
 //   - with git.autoRepositoryDetection true or subFolders, at its first look and when the folders change: the repo of
 //     each folder below a workspace folder, git.repositoryScanMaxDepth deep (1 by default, -1 all), none in a .git or
-//     in a folder git.repositoryScanIgnoredFolders names (node_modules); and of each folder git.scanRepositories
-//     names. Listed
-//   - with true or openEditors: the repo of the file of each text editor shown, inside a workspace folder or not (not
-//     of a custom editor, as the TIA Viewer). Listed
+//     in a folder git.repositoryScanIgnoredFolders names (node_modules); and of each folder git.scanRepositories names.
+//     Listed
+//   - with true or openEditors: the repo of the file of each text editor shown (not of a custom editor, as the TIA
+//     Viewer) whose top is a workspace folder or below one, or is a worktree of a repo it has open. Any other repo of
+//     an editor's file, as for one above the folder: only as git.openRepositoryInParentFolders says. Listed
 //   - with any but false: a repo whose .git is made later where the watcher of the workspace sees it. Listed
 //   - by Git: Open Repository, Reopen Closed Repositories, or a clone opened: any repo, wherever it lies. Listed
 //   - the submodules of each (git.detectSubmodules, at most git.detectSubmodulesLimit), and with git.detectWorktrees
@@ -30,11 +32,15 @@
 //   - a repo git.ignoredRepositories names. Not listed, but a workspace folder's own
 //   - a repo closed by Git: Close Repository or Close Other Repositories, which stays closed in that workspace until a
 //     command above opens it. Not listed, but a workspace folder's own
+//   - a repo in a location that is not trusted, when a person says no to VS Code's ask whether to trust it
+//     (workspace.requestResourceTrust, before each open). Not listed, but a workspace folder's own
 //   - a repo whose .git is gone, or whose workspace folder is removed. Not listed, a folder's own neither
-//   - a repo git calls unsafe (dubious ownership), until a person trusts it (Manage Unsafe Repositories). Not listed,
-//     a folder's own neither: git rev-parse refuses it too
+//   - a repo git calls unsafe (dubious ownership), until a person trusts it (Manage Unsafe Repositories). Not listed, a
+//     folder's own neither: git rev-parse refuses it too
 //   - every repo while the extension is off (git.enabled false), finds no git, or fails to start. The workspace
 //     folders' own are listed
+//   - every repo in a workspace that is not trusted (Restricted Mode), where neither extension runs: VS Code's Git
+//     declares no support for it, and this one declares nothing, which VS Code takes as none
 // Each repo opened or closed after its first look looks again (onDidChange, repos.ts).
 //
 // getAPI(1) makes a new object at each call (seen in VS Code's api.ts): it is asked once while the extension is on, and

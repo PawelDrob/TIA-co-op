@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the custom editor and its selectors, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T21:28:13-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T21:50:40-05:00 }
 ---
 
 # TiaVsCode internals
@@ -72,7 +72,7 @@ A view draws its file by `view_object`, again when the file or the `.s7res` besi
 
 VS Code has no API to make Git's own rows open another diff, so the extension adds two views beside Git's in the Source Control sidebar, and leaves Git's rows as they are.
 
-**Which repos.** The repo each workspace folder lies in, as `git rev-parse --show-toplevel` gives it, then every other repo VS Code's Git extension has open, from its API (`gitExtension.ts`): the views show what VS Code's Source Control shows, so a projects root open shows its project repos. The head of `gitExtension.ts` lists each setting and act by which VS Code's Git opens, closes or leaves out a repo, from its source, each with what TIA's list does. The two lists differ only in a folder's own repo, which TIA lists though VS Code's Git asks first (its top above the folder), leaves it out by `git.ignoredRepositories`, has closed it, or is off. A look waits for VS Code's Git to end its first look, 5 s at most, only when no folder lies in a repo; a repo it opens or closes later looks again (`repos.ts`). A repo still watched keeps what the views read of it; one that a look stopped watching and a newer one lists again is read again, as a change made in it meanwhile was seen by no watcher (`Repos.onDidFind`). A folder's own repo is an open node, every other a closed one, read once opened: the worker reads one repo at a time, about 0.4 s each, and ten opened at once took 4.7 s for TIA Changes.
+**Which repos.** The repo each workspace folder lies in, as `git rev-parse --show-toplevel` gives it, then every other repo VS Code's Git extension has open, from its API (`gitExtension.ts`): the views show what VS Code's Source Control shows, so a projects root open shows its project repos. The head of `gitExtension.ts` lists each setting and act by which VS Code's Git opens, closes or leaves out a repo, from its source, each with what TIA's list does. The two lists differ only in a folder's own repo, which TIA always lists; that head says where VS Code's Git leaves it out. A look waits for VS Code's Git to end its first look, 5 s at most, only when no folder lies in a repo; a repo it opens or closes later looks again (`repos.ts`). A repo still watched keeps what the views read of it; one that a look stopped watching and a newer one lists again is read again, as a change made in it meanwhile was seen by no watcher (`Repos.onDidFind`). One repo listed is shown at once, with no node; of several, a folder's own repo is an open node and every other a closed one, read once opened: the worker reads one repo at a time, about 0.4 s each, and ten opened at once took 4.7 s for TIA Changes.
 
 Each repo is read on its own:
 
