@@ -85,15 +85,15 @@ The settings of the bridge are in [TiaBridge](../../TiaBridge/README.md#settings
 
 ## The VS Code extension
 
-With VS Code installed, setup also sets up the [VS Code extension](../../TiaVsCode/README.md) of this clone, whichever AI
-client you use. It needs the extension's `.vsix` in the clone's `TiaVsCode` folder, which
+With VS Code installed, setup also sets up the [VS Code extension](../../TiaVsCode/README.md) of this clone, whichever
+AI client you use. It needs the extension's `.vsix` in the clone's `TiaVsCode` folder, which
 [CONTRIBUTING.md](../../CONTRIBUTING.md#the-vs-code-extension) says how to build. Setup then:
 
 - installs the `.vsix` with `code --install-extension`, for your Windows user, unless VS Code has that version or a
   newer one already;
 - sets `tiaCoop.clonePath` in your VS Code settings (`%APPDATA%\Code\User\settings.json`, those of the default profile)
-  to this clone, unless it names another clone. The rest of the file stays as it is, its comments too. Without the setting, the extension finds no
-  clone when a project repo is open.
+  to this clone, unless it names another clone. The rest of the file stays as it is, its comments too. Without the
+  setting, the extension finds no clone when a project repo is open.
 
 Without VS Code, or with no `.vsix` and no extension installed, setup says it skipped this. Nothing of it counts as
 missing. A VS Code window that was open before the install takes the extension once reloaded. To install it yourself,

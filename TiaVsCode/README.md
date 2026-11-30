@@ -8,13 +8,12 @@ A VS Code extension for your TIA Portal project repos: what an export holds and 
 ## What it does
 
 - **TIA Viewer:** an `.s7dcl` file, or the `.xml` of a TIA object in a folder `plc`, `hmi` or `library`, opens drawn: a
-  block, a PLC tag table, an HMI screen. It draws again when the file changes on disk. **Open Raw
-  Source** in its title bar opens the text. For any other `.xml`: right-click, **Open With...**, **TIA Viewer (any XML
-  file)**.
-- **TIA Changes** and **TIA History,** in the Source Control sidebar beside Git's own view: the TIA objects that changed,
-  each block with its `.s7res` and `.libinfo` as one, staged and not staged, and the commits with the objects each
-  changed. A click opens the object's diff, drawn as the report draws it. Stage, Unstage and Discard act on all the files
-  of an object at once. Git's own rows and diffs stay as they are.
+  block, a PLC tag table, an HMI screen. It draws again when the file changes on disk. **Open Raw Source** in its title
+  bar opens the text. For any other `.xml`: right-click, **Open With...**, **TIA Viewer (any XML file)**.
+- **TIA Changes** and **TIA History,** in the Source Control sidebar beside Git's own view: the TIA objects that
+  changed, each block with its `.s7res` and `.libinfo` as one, staged and not staged, and the commits with the objects
+  each changed. A click opens the object's diff, drawn as the report draws it. Stage, Unstage and Discard act on all the
+  files of an object at once. Git's own rows and diffs stay as they are.
 - **Jobs on your open TIA,** in the title bar of TIA Changes: a full export into the working tree, a snapshot with its
   commit and change report, a selective export, an archive of the project. They run through
   [TiaBridge](../TiaBridge/README.md) without an agent; a progress bar shows each, the **TIA Bridge** output its lines.
@@ -34,9 +33,9 @@ A VS Code extension for your TIA Portal project repos: what an export holds and 
 
 ## How to install
 
-First setup does it: [run it](../docs/user/setup.md) with VS Code installed and a `.vsix` in this folder. It installs the
-extension with `code --install-extension`, and sets `tiaCoop.clonePath` in your VS Code settings, those of its default
-profile, to this clone.
+First setup does it: [run it](../docs/user/setup.md) with VS Code installed and a `.vsix` in this folder. It installs
+the extension with `code --install-extension`, and sets `tiaCoop.clonePath` in your VS Code settings, those of its
+default profile, to this clone.
 
 The `.vsix`, `tia-vscode-<version>.vsix` in this folder, is built with Node.js:
 [CONTRIBUTING.md](../CONTRIBUTING.md#the-vs-code-extension) has the commands. Run first setup again then, or install it
@@ -45,8 +44,8 @@ yourself in one of two ways:
 - From a terminal: `code --install-extension <clone>\TiaVsCode\tia-vscode-<version>.vsix`
 - In VS Code: the Extensions view, its **...** menu, **Install from VSIX...**, and pick the file.
 
-Do not double-click the `.vsix`. On a PC with Visual Studio, Windows hands it to Visual Studio's installer, which refuses
-it ("One or more extensions are for Visual Studio Code").
+Do not double-click the `.vsix`. On a PC with Visual Studio, Windows hands it to Visual Studio's installer, which
+refuses it ("One or more extensions are for Visual Studio Code").
 
 **Set the clone path** when you install it yourself. The extension lies in VS Code's extensions folder, in no clone, so
 with a project repo open it finds no clone and says so. Set `tiaCoop.clonePath` to the full path of your clone: File,
@@ -72,4 +71,5 @@ folder is open.
 Python again, for one that stopped answering, or after a pull or `uv sync` of the clone. The drawings of diffs are kept
 in `%LOCALAPPDATA%\tia-co-op\diff-cache.sqlite`, which may be deleted at any time.
 
-How it is built: [TiaVsCode internals](../docs/dev/tools/tia-vscode.md). Its build and tests: [CONTRIBUTING.md](../CONTRIBUTING.md#the-vs-code-extension).
+How it is built: [TiaVsCode internals](../docs/dev/tools/tia-vscode.md). Its build and tests:
+[CONTRIBUTING.md](../CONTRIBUTING.md#the-vs-code-extension).

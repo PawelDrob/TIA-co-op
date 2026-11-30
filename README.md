@@ -17,7 +17,7 @@ Every tool is experimental: it works, and it may still change.
 | [TiaHmiGenerator](TiaHmiGenerator/README.md) | Writes WinCC Comfort screens from reference exports, checks them and previews them in a browser before the import. |
 | [TiaArchiveCompare](TiaArchiveCompare/README.md) | A window that compares two archives, projects or commits of a git repo and opens the report. |
 | [TiaAgentStatus](TiaAgentStatus/README.md) | Shows what agents do to your TIA projects: dashboard, status line, and a watcher for [herdr](https://herdr.dev), a terminal workspace for agents. |
-| [TiaVsCode](TiaVsCode/README.md) | A VS Code extension: exports and what changed in them drawn as the change report draws them, beside Git's own view; jobs on your open TIA; what agents do in TIA. First setup installs it where VS Code is. |
+| [TiaVsCode](TiaVsCode/README.md) | A VS Code extension: exports and what changed in them drawn as the change report draws them, beside Git's own view; jobs on your open TIA; what agents do in TIA. First setup installs it where VS Code is and a `.vsix` of it was built in this clone. |
 
 One clone holds them all, as they call each other. The rules and the standard workflow for agents come with it: the guides
 in `docs\agent\`, which any agent reads.

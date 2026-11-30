@@ -38,7 +38,11 @@ jobs:
           if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -eq 3 })) {
               Install-Module Pester -RequiredVersion 3.4.0 -Scope CurrentUser -Force -SkipPublisherCheck
           }
-      # The extension's suite runs on the runner's Node.js, with the packages of its lock file
+      # The extension's suite runs on Node.js 22, which builds it (CONTRIBUTING.md), with the packages of its lock file
+      - uses: actions/setup-node@v7
+        if: contains(matrix.suites, 'tiavscode_npm')
+        with:
+          node-version: 22
       - name: The packages of the VS Code extension
         if: contains(matrix.suites, 'tiavscode_npm')
         working-directory: TiaVsCode
