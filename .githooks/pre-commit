@@ -1,9 +1,9 @@
 #!/bin/sh
 # Pre-commit checks of this repo. First setup (tools/setup/) turns them on: git config core.hooksPath .githooks
 # Times are of a full run (--all) on the maintainer's PC with nothing else running, two suites at once and the default
-# workers, 2026-11-23: about 2.5 min in all, where the suites' own times add up to about 4.5. The same run on main,
-# each suite in one process, took about 10 min that day. Step 13 and the first setup tests of the VS Code extension
-# have since added about 4.5 min of the suites' own (2026-11-29); the run in all has not been measured again.
+# workers, 2026-11-23: about 2.5 min in all, where the suites' own times add up to about 4.5. The same run on main, each
+# suite in one process, took about 10 min that day. The suites' own times have grown since; the run in all has not been
+# measured again.
 #   1. parse check of every TiaBridge script (always)
 #   2. TiaBridge unit tests (about 1.8 min), when the commit touches TiaBridge/
 #   3. TiaChangeReports unit tests (about 45 s), when the commit touches TiaChangeReports/. A commit that touches
@@ -43,8 +43,9 @@
 #      TiaVsCode/ but a .md one; the integration tests run the worker, so a change of the worker runs them too. Without
 #      npm on the PATH (Node.js) they are skipped, and say so; without TiaVsCode/node_modules they fail and say to run
 #      npm ci there, once per clone and per worktree. PRE_COMMIT_NPM names the npm they run, a command or an absolute
-#      path (default npm): the hook's tests name a stand-in, or one that is not there. A value that names nothing skips
-#      them too, in a line that gives the value
+#      path (default npm, also when it is empty). A value that names nothing skips them too, in a line that gives the
+#      value. The hook's tests name a stand-in or one that is not there, or unset it and put a stand-in first on the
+#      PATH, or leave out the folders of the PATH that hold an npm
 # The checks and tests run side by side, at most PRE_COMMIT_JOBS at once (default 2; CI may set more), the long suites
 # first. A suite runs its own tests side by side too, in PRE_COMMIT_WORKERS processes at once: a Python suite through
 # tools/hooks/run_tests.py (default 6), the TiaBridge unit tests through TiaBridge/Tests/run.ps1 (default 4), the

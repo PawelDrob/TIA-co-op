@@ -746,9 +746,14 @@ class TheExtensionsSuites(HookRepo):
     tests for any change in the folder but a .md file, through a stand-in npm that logs its calls; without npm they are
     skipped."""
     # A stand-in for npm: logs its arguments and answers as the extension's scripts do, npm run typecheck as tsc, npm
-    # test as esbuild's build of the tests, then node's runner. NPM_FAILS=typecheck, build or test fails that one.
+    # test as esbuild's build of the tests, then node's runner. NPM_FAILS=typecheck, build or test fails that one. Run
+    # in a folder but TiaVsCode/, it fails, as npm does there without the extension's package.json.
     NPM = '''#!/bin/sh
 echo "$*" >> "%s"
+if [ "${PWD##*/}" != TiaVsCode ]; then
+    echo "npm error: no package.json in $PWD"
+    exit 1
+fi
 if [ "$1" = run ]; then
     [ "$NPM_FAILS" = typecheck ] || exit 0
     echo "src/a.ts(1,7): error TS2322: Type 'number' is not assignable to type 'string'."
@@ -842,6 +847,32 @@ echo "# skipped 0"
         result = self.commit_a_change_of('TiaVsCode/src/a.ts', NPM_FAILS='build')
         self.assertNotMade(result, 'X [ERROR] Could not resolve ./missing', 'TiaVsCode extension tests failed')
 
+    def as_a_contributor(self, path, **env):
+        """The hook tests' environment with PRE_COMMIT_NPM unset, or as env has it, and the PATH path."""
+        contributors = {key: value for key, value in CLEAN_ENV.items() if key != 'PRE_COMMIT_NPM'}
+        return {**contributors, 'PATH': path, **env}
+
+    def commit_as_a_contributor(self, path, **env):
+        """Commits a change of TiaVsCode/src/a.ts in as_a_contributor(path, **env)."""
+        (self.repo / 'TiaVsCode' / 'node_modules').mkdir(exist_ok=True)
+        self.put('TiaVsCode/src/a.ts', '// a change\n')
+        self.git('add', 'TiaVsCode/src/a.ts')
+        return subprocess.run(['git', 'commit', '-m', 'a change'], cwd=self.repo,
+                              env=self.as_a_contributor(path, **env), capture_output=True, encoding='utf-8')
+
+    def test_with_pre_commit_npm_unset_they_run_the_npm_on_the_path(self):
+        # A contributor with Node.js: PRE_COMMIT_NPM unset, the stand-in first on the PATH. The hook's default runs it.
+        result = self.commit_as_a_contributor(os.pathsep.join([str(self.fakes), CLEAN_ENV['PATH']]))
+        self.assertMade(result)
+        self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
+        self.assertIn('pre-commit: TiaVsCode extension tests\n# tests 1\n# pass 1\n# skipped 0\n', result.stderr)
+
+    def test_an_empty_pre_commit_npm_runs_the_npm_on_the_path_too(self):
+        result = self.commit_as_a_contributor(os.pathsep.join([str(self.fakes), CLEAN_ENV['PATH']]), PRE_COMMIT_NPM='')
+        self.assertMade(result)
+        self.assertEqual(self.npm_calls(), ['run typecheck', 'test'])
+        self.assertNotIn('names no npm', result.stderr)
+
     def test_without_npm_on_the_path_they_are_skipped_and_say_so(self):
         # The line a person without Node.js sees: PRE_COMMIT_NPM unset, on a PATH of this test's own, the hook tests'
         # PATH without the folders that hold an npm. The hook cannot run where one of them holds git, sh or Python too.
@@ -850,15 +881,11 @@ echo "# skipped 0"
         shared = [folder for folder in with_npm if any((Path(folder) / name).is_file() for name in HOOK_NEEDS)]
         if shared:
             self.skipTest('npm shares %s with git, sh or Python on this PC' % ', '.join(shared))
-        env = {key: value for key, value in CLEAN_ENV.items() if key != 'PRE_COMMIT_NPM'}
-        env['PATH'] = os.pathsep.join(folder for folder in folders if folder not in with_npm)
-        found = subprocess.run(['sh', '-c', 'command -v npm'], env=env, capture_output=True, encoding='utf-8')
+        path = os.pathsep.join(folder for folder in folders if folder not in with_npm)
+        found = subprocess.run(['sh', '-c', 'command -v npm'], env=self.as_a_contributor(path), capture_output=True,
+                               encoding='utf-8')
         self.assertNotEqual(found.returncode, 0, 'an npm on the PATH of the test: ' + found.stdout)
-        (self.repo / 'TiaVsCode' / 'node_modules').mkdir()
-        self.put('TiaVsCode/src/a.ts', '// a change\n')
-        self.git('add', 'TiaVsCode/src/a.ts')
-        result = subprocess.run(['git', 'commit', '-m', 'a change'], cwd=self.repo, env=env, capture_output=True,
-                                encoding='utf-8')
+        result = self.commit_as_a_contributor(path)
         self.assertMade(result)
         self.assertIn('pre-commit: no npm on the PATH, so the TiaVsCode extension tests are skipped: they run on'
                       ' Node.js', result.stderr)
@@ -883,7 +910,8 @@ echo "# skipped 0"
         self.put('TiaVsCode/src/a.ts', '// a change\n')
         self.git('add', 'TiaVsCode')
         result = self.commit(PRE_COMMIT_NPM=self.npm.as_posix())
-        self.assertNotMade(result, 'run npm ci in TiaVsCode')
+        self.assertNotMade(result, 'pre-commit: no TiaVsCode/node_modules: run npm ci in TiaVsCode, once per clone and'
+                                   ' per worktree')
         self.assertEqual(self.npm_calls(), [])
 
     def test_a_change_of_the_worker_runs_its_suite_and_the_extensions(self):

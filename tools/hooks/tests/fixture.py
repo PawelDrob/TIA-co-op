@@ -7,8 +7,10 @@ import unittest
 from pathlib import Path
 
 # The hook runs these tests; its PRE_COMMIT_ variables (an audit's PRE_COMMIT_NO_SKIP, a CI's PRE_COMMIT_JOBS) would
-# reach every hook a test starts. No hook a test starts runs this PC's npm: PRE_COMMIT_NPM names one that is not there,
-# and a test that wants one names a stand-in. The PATH stays whole, with the git, sh or Python that share npm's folder.
+# reach every hook a test starts. No hook a test starts runs this PC's npm. In CLEAN_ENV PRE_COMMIT_NPM names one that
+# is not there, and the PATH stays whole, with the git, sh or Python that share npm's folder. A test that wants an npm
+# names a stand-in, or unsets PRE_COMMIT_NPM and puts the stand-in first on the PATH; the test of the line without npm
+# unsets it on a PATH without the folders that hold one.
 NO_NPM = (Path(__file__).resolve().parent / 'no-npm' / 'npm').as_posix()
 CLEAN_ENV = {key: value for key, value in os.environ.items() if not key.startswith(('GIT_', 'PRE_COMMIT_'))}
 CLEAN_ENV['PRE_COMMIT_NPM'] = NO_NPM
