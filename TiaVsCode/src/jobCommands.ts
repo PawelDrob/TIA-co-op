@@ -166,8 +166,8 @@ export interface JobCommandServices {
     openExternal: (uri: vscode.Uri) => Thenable<boolean>;
     log: Log;
     overwrites?: typeof overwrites;     // what looks up the files an export may write over (tests: a stand-in)
-    readMs?: number;                    // READ_MS (tests: shorter)
-    readyMs?: number;                   // READY_MS (the same)
+    readMs?: number;                    // READ_MS (tests: their own, shorter or longer)
+    readyMs?: number;                   // READY_MS (tests: their own)
 }
 
 type Item = vscode.QuickPickItem & { rev?: string; tree?: boolean };

@@ -9,8 +9,9 @@ import {
 } from '../src/workerClient';
 import { delay, fakeClone, fakeSpawn, logs, tempDir, type FakeWorker } from './support';
 
-// The client's times faked: time moves only by step(ms), which then lets what that moment starts run (the fake worker's
-// lines and ends come by streams and setImmediate) before it returns, so that a busy PC moves no time
+// The client's times faked: time moves only by step(ms), which then lets what that moment starts run before it returns,
+// so that a busy PC moves no time. Three turns of the event loop: a worker that ends as it starts ends in one
+// (setImmediate of the test's spawn), its close comes in the next (FakeWorker.end), and one to spare
 function fakeTime(t: TestContext): (ms: number) => Promise<void> {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     return async (ms) => {
@@ -216,7 +217,7 @@ test('at the end in a row after the last step of the backoff the client gives up
     t.after(() => c.dispose());
     const e = await c.request('x').catch((x) => x);
     assert.ok(e instanceof WorkerStopped);
-    await step(5);
+    await step(5);                          // each step of the backoff, 5 ms: a worker that ends
     await step(5);
     assert.equal(workers.length, 3, 'the first and two more');
     const refused = await c.request('y').catch((x) => x);
@@ -261,7 +262,7 @@ test('another clone, after the client gave up: it tries again, its ends counted 
         });
         t.after(() => c.dispose());
         await c.request('x').catch(() => undefined);
-        await step(5);
+        await step(5);                        // each step of the backoff, 5 ms: a worker that ends
         await step(5);
         assert.ok(await c.request('y').catch((x) => x) instanceof WorkerGaveUp);
         c.cloneChanged();

@@ -148,10 +148,11 @@ test('a job of this window that runs: every job on TIA waits for it, on any proj
 
 test('a job the window follows, started elsewhere: each command on TIA refused at once in the words of the snapshot, '
     + 'on any project, and none starts at its end; Create change report starts at once', async (t) => {
-    // At once: before any wait the command could run into, which no clock tells on a busy PC. Create change report
-    // waits for no job: it starts with Jobs.ready never asked. A refusal ends before the next turn of the event loop
-    // with time standing still (setTimeout faked) and git's look-up of the files not committed never answering, so a
-    // command that waits for Jobs.ready's timer, a READ_MS or git first has not ended then
+    // At once: before any wait the command could run into, which no clock tells on a busy PC; time stands still
+    // (setTimeout faked). Create change report waits for no job: it starts with Jobs.ready never asked, once its git
+    // has answered, within a minute on the real clock, which a wait for a timer never ends in. A refusal ends before
+    // the next turn of the event loop, with git's look-up of the files not committed never answering, so a command
+    // that waits for Jobs.ready's timer, a READ_MS or git first has not ended then
     const words = 'Not now: Other runs the job full-export of zzPlant.';
     const gitAsked: string[] = [];
     const c = commands(t, [project({ job: running(), waits: words }),
@@ -159,12 +160,17 @@ test('a job the window follows, started elsewhere: each command on TIA refused a
     { overwrites: (repo) => { gitAsked.push(repo); return new Promise<never>(() => undefined); } });
     assert.equal(c.j.runs[0]?.attached, true, 'followed');
     const ready = t.mock.method(c.j, 'ready');
+    const [realTimeout, realClear] = [setTimeout, clearTimeout];
+    let deadline: NodeJS.Timeout | undefined;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     jobsUi.answers = [WORKING_TREE, 'b'.repeat(7) + ' second'];
-    await stub.commands.get(CHANGE_REPORT)!('Line');
+    const report = Promise.resolve(stub.commands.get(CHANGE_REPORT)!('Line')).then(() => 'ended');
+    assert.equal(await Promise.race([report,
+        new Promise((r) => { deadline = realTimeout(r, 60_000, 'waits'); })]), 'ended', 'Create change report');
+    realClear(deadline);
     assert.deepEqual(c.started.map((p) => p.args[5]), ['change-report']);
     assert.equal(ready.mock.callCount(), 0, 'no wait for a job');
     stub.reply = START;
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     for (const name of ['Line', 'Other']) {
         for (const command of [FULL_EXPORT, FULL_EXPORT_EVERY, SNAPSHOT, SELECTIVE, ARCHIVE]) {
             const before = stub.messages.length;

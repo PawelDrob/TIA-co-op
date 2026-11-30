@@ -62,7 +62,7 @@ test('not waiting: the repos open now, at once, during its first look, and the e
     stub.reset();
     const git = vscodeGit(t, [PLANT], false);
     const { g, fired } = gitRepos(t);
-    // at once: once a timer of 0 ms ran, the wait of FIRST_LOOK faked, so that it never runs out
+    // at once: once its timer of 0 ms ran, the timers faked, so that a wait of FIRST_LOOK would not run out
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const now = g.tops(false);
     t.mock.timers.tick(0);
