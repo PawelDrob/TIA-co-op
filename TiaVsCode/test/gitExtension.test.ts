@@ -31,7 +31,8 @@ test('no Git extension, one off, or one that fails to start: no repos, at once',
 });
 
 test('its repos, with the drive letter as git gives it, once its first look ended; a repo opened during that look '
-    + 'fires nothing, its end fires once; a repo opened or closed after it fires', async (t) => {
+    + 'fires nothing, nor its end, which the look waited for; a repo opened or closed after it fires; its API asked '
+    + 'once', async (t) => {
     stub.reset();
     const git = vscodeGit(t, [PLANT], false);
     const { g, fired } = gitRepos(t);
@@ -43,11 +44,27 @@ test('its repos, with the drive letter as git gives it, once its first look ende
     await delay(20);
     assert.deepEqual([tops, fired.n], [undefined, 0], 'waits for the first look');
     git.initialize();
-    assert.deepEqual([await asked, fired.n], [[PLANT, LINE], 1]);
+    assert.deepEqual([await asked, fired.n], [[PLANT, LINE], 0]);
     git.close(PLANT);
-    assert.deepEqual([await g.tops(), fired.n], [[LINE], 2]);
+    assert.deepEqual([await g.tops(), fired.n], [[LINE], 1]);
     git.open(PLANT);
-    assert.deepEqual([await g.tops(), fired.n], [[LINE, PLANT], 3]);
+    assert.deepEqual([await g.tops(), fired.n], [[LINE, PLANT], 2]);
+    assert.equal(git.apis(), 1, 'getAPI makes a new object at each call: asked once');
+});
+
+test('not waiting: the repos open now, at once, during its first look, and the end of that look fires once',
+    async (t) => {
+    stub.reset();
+    const git = vscodeGit(t, [PLANT], false);
+    const { g, fired } = gitRepos(t);
+    const started = performance.now();
+    assert.deepEqual(await g.tops(false), [PLANT]);
+    assert.ok(performance.now() - started < 1000);
+    git.open(LINE);
+    git.initialize();
+    assert.equal(fired.n, 1);
+    git.open(LINE + '2');
+    assert.equal(fired.n, 2, 'a repo opened after it');
 });
 
 test('a first look longer than its wait: the repos open by then, and its end fires', async (t) => {

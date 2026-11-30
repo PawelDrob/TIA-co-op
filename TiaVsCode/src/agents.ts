@@ -131,9 +131,9 @@ export class Agents implements vscode.Disposable {
 
 // The views of the agents and their commands, to dispose with the extension:
 //   tiaCoop.openTiaStatus          the TIA Status tab of the project named, else of the project the window has open,
-//                                  else of one chosen from those it has open, else from the projects
-//   tiaCoop.chooseReportsProject   the project Change Reports shows, chosen from the projects
-// Each choice puts first the project whose repo holds the active editor's file (jobCommands.ts, activeFirst).
+//                                  else of one chosen from those it has open, else from the projects; the one whose
+//                                  repo holds the active editor's file first (jobCommands.ts, activeFirst)
+//   tiaCoop.chooseReportsProject   the project Change Reports shows, chosen from the projects, the same one first
 //   tiaCoop.openReport             a report Change Reports lists, in the browser
 // and, given jobs, the commands of the version-control jobs (jobCommands.ts) and their buttons on each TIA Status tab,
 // each snapshot passed to the jobs (Jobs.seen) and a job's end asking for one at once;

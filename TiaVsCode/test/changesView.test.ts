@@ -168,6 +168,42 @@ test("VS Code's Git opens a repo after its first look, and closes one: listed an
     assert.ok(!watcher(plant), 'no longer watched');
 });
 
+test("VS Code's Git still in its first look: a folder's own repo listed at once with those it has open now, and the "
+    + 'rest once that look ends; a folder of none waits for it', async (t) => {
+    const root = tempDir(t);
+    const plant = repo(t, true, 'Plant', root), line = repo(t, true, 'Line', root), mixer = repo(t, true, 'Mixer');
+    const git = vscodeGit(t, [line], false);
+    const v = views(t, [mixer]);
+    const started = performance.now();
+    assert.deepEqual(await v.repos.list(), [mixer, line]);
+    assert.ok(performance.now() - started < 1000, 'at once, not after its wait');
+    git.open(plant);
+    git.initialize();
+    await until('the end of the look listed', () => v.repos.ofFolder(mixer) && watcher(plant) !== undefined);
+    assert.deepEqual(await v.repos.list(), [mixer, line, plant]);
+
+    const late = vscodeGit(t, [line], false);
+    const w = views(t, [root]);
+    let tops: string[] | undefined;
+    void w.repos.list().then((x) => { tops = x; });
+    await delay(50);
+    assert.equal(tops, undefined, 'waits');
+    late.open(plant);
+    late.initialize();
+    await until('listed', () => tops !== undefined);
+    assert.deepEqual(tops, [line, plant]);
+});
+
+test("a repo VS Code's Git has open through a junction, which a folder lies in by its real path: listed once",
+    async (t) => {
+    const plant = repo(t);
+    const junction = path.join(tempDir(t), 'Linked');
+    fs.symlinkSync(plant, junction, 'junction');
+    vscodeGit(t, [junction]);
+    const v = views(t, [plant]);
+    assert.deepEqual(await v.repos.list(), [plant]);
+});
+
 test('a manifest that fails: its line says why, and the error is said once for the errors in a row', async (t) => {
     const top = repo(t);
     let fail = true;
@@ -944,13 +980,13 @@ test('two looks for the repos, the older ending last: the newer decides what is 
         const plant = repo(t), line = repo(t, true, 'Line');
         let folders = [plant];
         const g = slowGit();
-        const repos = new Repos(() => folders, DELAYS.refresh, g.look);
+        const repos = new Repos(() => folders, { delay: DELAYS.refresh, git: g.look });
         t.after(() => repos.dispose());
         const found: string[][] = [];
         repos.onDidFind((tops) => found.push(tops));
         const older = repos.list();
         folders = [line];
-        repos.foldersChanged();
+        repos.lookAgain();
         const newer = repos.list();
         g.tops[1].end(line);
         await until('the newer one watches', () => g.dirs.length === 1);
@@ -966,7 +1002,7 @@ test('a look for the repos still asking for a git folder when a newer one ends: 
     const plant = repo(t);
     let folders = [plant];
     const g = slowGit();
-    const repos = new Repos(() => folders, DELAYS.refresh, g.look);
+    const repos = new Repos(() => folders, { delay: DELAYS.refresh, git: g.look });
     t.after(() => repos.dispose());
     const found: string[][] = [];
     repos.onDidFind((tops) => found.push(tops));
@@ -974,7 +1010,7 @@ test('a look for the repos still asking for a git folder when a newer one ends: 
     g.tops[0].end(plant);
     await until('the older one asks for the git folder', () => g.dirs.length === 1);
     folders = [];
-    repos.foldersChanged();
+    repos.lookAgain();
     assert.deepEqual(await repos.list(), []);
     g.dirs[0].end();
     await older;

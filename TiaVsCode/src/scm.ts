@@ -97,8 +97,8 @@ export interface ScmViews {
 export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_DELAYS): ScmViews {
     const { worker, shells, said, log } = services;
     const gitRepos = new GitRepos();
-    const repos = new Repos(() => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath), delays.refresh,
-        undefined, () => gitRepos.tops());
+    const repos = new Repos(() => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
+        { delay: delays.refresh, opened: (wait) => gitRepos.tops(wait) });
     const changes = new ChangesTree(repos, { worker, said, log });
     const history = new HistoryTree(repos, { worker, said, log });
     const diff = new DiffPanel({ worker, shells, said, log }, delays);
@@ -128,8 +128,8 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
                 history.refresh(e.top);
             }
         }),
-        vscode.workspace.onDidChangeWorkspaceFolders(() => repos.foldersChanged()),
-        gitRepos.onDidChange(() => repos.foldersChanged()),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => repos.lookAgain()),
+        gitRepos.onDidChange(() => repos.lookAgain()),
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('tiaCoop.language')) {
                 changes.refresh();
@@ -143,11 +143,11 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
         vscode.commands.registerCommand('tiaCoop.unstageObject', (n: ChangesNode) => changes.unstage(n)),
         vscode.commands.registerCommand('tiaCoop.discardObject', (n: ChangesNode) => changes.discard(n)),
         vscode.commands.registerCommand('tiaCoop.refreshChanges', () => {
-            repos.foldersChanged();
+            repos.lookAgain();
             changes.refresh();
         }),
         vscode.commands.registerCommand('tiaCoop.refreshHistory', () => {
-            repos.foldersChanged();
+            repos.lookAgain();
             history.refresh();
         }),
         vscode.commands.registerCommand('tiaCoop.moreHistory', (top: string) => history.more(top)),

@@ -41,7 +41,7 @@ import * as vscode from 'vscode';
 import { git, uncommitted, type Uncommitted } from './git';
 import { GIT_EXTENSION, type GitExtension } from './gitExtension';
 import { done, JOBS, type JobName, type JobRun, type Jobs, type JobSpec, progressText } from './jobs';
-import { REPORTS } from './repos';
+import { inside, REPORTS } from './repos';
 import type { CommitPage, JobRecord, Log, ProjectLine, StatusSnapshot } from './workerClient';
 
 export const FULL_EXPORT = 'tiaCoop.fullExport';
@@ -455,11 +455,7 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
 // first when it asks which repo a command takes
 export function activeFirst(names: string[], projects: readonly ProjectLine[]): string[] {
     const file = vscode.window.activeTextEditor?.document.uri.fsPath;
-    const holds = (top: string) => {
-        const rel = file ? path.relative(top, file) : '';
-        return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
-    };
-    const first = projects.find((p) => names.includes(p.name) && holds(p.path))?.name;
+    const first = file && projects.find((p) => names.includes(p.name) && inside(p.path, file))?.name;
     return first ? [first, ...names.filter((n) => n !== first)] : names;
 }
 

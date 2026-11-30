@@ -123,7 +123,8 @@ type GitState = 'uninitialized' | 'initialized';
 
 // VS Code's Git extension on the stand-in (gitExtension.ts), on, with the repos of tops open, and its first look ended
 // unless initialized is false; until the test ends. Each repo's fsPath has the drive letter in lower case, as VS Code
-// gives it. open(top), close(top) and initialize() as the extension does them, and turn(on) turns it off or on
+// gives it. open(top), close(top) and initialize() as the extension does them, turn(on) turns it off or on, and
+// apis() is how often getAPI was called
 export function vscodeGit(t: T, tops: string[], initialized = true) {
     t.after(() => jobsUi.reset());
     const state = new EventEmitter<GitState>(), opened = new EventEmitter<unknown>();
@@ -136,12 +137,14 @@ export function vscodeGit(t: T, tops: string[], initialized = true) {
         repositories: tops.map(repository), onDidOpenRepository: opened.event, onDidCloseRepository: closed.event,
         getRepository: () => null,
     };
+    let apis = 0;
     const git = {
         enabled: true, onDidChangeEnablement: enablement.event,
         getAPI: () => {
             if (!git.enabled) {
                 throw new Error('Git model not found');
             }
+            apis++;
             return api;
         },
     };
@@ -165,6 +168,7 @@ export function vscodeGit(t: T, tops: string[], initialized = true) {
             git.enabled = on;
             enablement.fire(on);
         },
+        apis: () => apis,
     };
 }
 

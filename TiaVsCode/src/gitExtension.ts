@@ -1,12 +1,13 @@
 // VS Code's own Git extension (vscode.git), through its API (its git.d.ts, the part used): the repos it has open, which
 // TIA Changes and TIA History list beside the repo of each workspace folder (repos.ts).
 //
-//   GitRepos        tops() -> the top folders of the repos VS Code's Git has open, once its first look for them has
-//                   ended: FIRST_LOOK ms at most, then those it has open by then. None when the extension is not there,
-//                   is off (git.enabled false, or no git found), fails to start, or has not started in FIRST_LOOK ms.
-//                   onDidChange: its first look ended, a repo opened or closed after it, the extension turned on or
-//                   off, or started after a tops() gave up on it. A repo it opens during its first look fires
-//                   nothing: the end of the look does, once
+//   GitRepos        tops(wait) -> the top folders of the repos VS Code's Git has open. With wait, once its first look
+//                   for them has ended, FIRST_LOOK ms at most; else at once, those it has open now. None when the
+//                   extension is not there, is off (git.enabled false, or no git found), fails to start, or has not
+//                   started (in FIRST_LOOK ms with wait).
+//                   onDidChange: a repo opened or closed after its first look, or the extension turned on or off;
+//                   and once, after a tops() that gave what was there before the first look ended, when it has ended.
+//                   A repo it opens during its first look fires nothing
 //
 // Which repos VS Code's Git opens (its model.ts, read 2026-11-29), by its settings, for each workspace folder:
 //   - the repo the folder lies in; one whose top is above every folder only as git.openRepositoryInParentFolders says
@@ -20,6 +21,9 @@
 // None that git.ignoredRepositories names, nor one closed by Git: Close Repository, nor one git calls unsafe (dubious
 // ownership). TIA's list (repos.ts) differs only in the repo a workspace folder lies in, which it lists though VS
 // Code's Git asks first (its top above the folder), has closed it, or is off.
+//
+// getAPI(1) makes a new object at each call (seen in VS Code's api.ts): it is asked once while the extension is on, and
+// again after it is turned on.
 import * as vscode from 'vscode';
 
 export const GIT_EXTENSION = 'vscode.git';
@@ -47,8 +51,6 @@ export interface GitExtension {
     getAPI(version: 1): GitApi;          // throws while it is off
 }
 
-const LATE = Symbol('late');
-
 // A path as git gives it: VS Code's fsPath has the drive letter in lower case, git in upper case
 const asGit = (p: string) => p.replace(/^[a-z]:/, (d) => d.toUpperCase());
 
@@ -56,36 +58,35 @@ export class GitRepos implements vscode.Disposable {
     private readonly changed = new vscode.EventEmitter<void>();
     readonly onDidChange = this.changed.event;
     private extension?: Promise<GitExtension | undefined>;
-    private api?: GitApi;                   // while the extension is on
+    private git?: GitExtension;             // once started
+    private api?: GitApi;                   // while it is on
     private apiListening: vscode.Disposable[] = [];
     private readonly listening: vscode.Disposable[] = [];
-    private late = false;                   // a tops() gave up waiting for the extension to start
+    // A tops() gave what was there before the first look ended: the end of that look fires, once
+    private owed = false;
     private disposed = false;
 
     constructor(private readonly firstLook = FIRST_LOOK) {}
 
-    async tops(): Promise<string[]> {
+    async tops(wait = true): Promise<string[]> {
         let timer: NodeJS.Timeout | undefined;
         let waiting: vscode.Disposable | undefined;
-        const deadline = new Promise<typeof LATE>((end) => {
-            timer = setTimeout(() => end(LATE), this.firstLook);
+        // the wait runs out: owed at once, so that a start or an end of the first look after it fires
+        const deadline = new Promise<void>((end) => {
+            timer = setTimeout(() => {
+                this.owed = true;
+                end();
+            }, wait ? this.firstLook : 0);
         });
         try {
-            const ext = await Promise.race([this.extension ??= this.start(), deadline]);
-            if (ext === LATE) {
-                this.late = true;       // its start fires, once it has started
-                return [];
-            }
-            const api = ext && this.on(ext);
-            if (!api) {
-                return [];
-            }
-            if (api.state !== 'initialized') {
+            await Promise.race([this.extension ??= this.start(), deadline]);
+            const api = this.git && this.apiOf(this.git);
+            if (api && api.state !== 'initialized') {
                 await Promise.race([new Promise<void>((end) => {
                     waiting = api.onDidChangeState((s) => s === 'initialized' && end());
                 }), deadline]);
             }
-            return api.repositories.map((r) => asGit(r.rootUri.fsPath));
+            return (api?.repositories ?? []).map((r) => asGit(r.rootUri.fsPath));
         } finally {
             clearTimeout(timer);
             waiting?.dispose();
@@ -103,13 +104,14 @@ export class GitRepos implements vscode.Disposable {
         try {
             const git = ext && (ext.isActive ? ext.exports : await ext.activate());
             if (git && !this.disposed) {
+                this.git = git;
                 this.listening.push(git.onDidChangeEnablement(() => {
-                    this.on(git);
+                    this.drop();
+                    this.apiOf(git);
                     this.changed.fire();
                 }));
-                if (this.late) {
-                    this.on(git);
-                    this.changed.fire();
+                if (this.apiOf(git)?.state === 'initialized') {
+                    this.payOwed();
                 }
             }
             return git;
@@ -118,28 +120,36 @@ export class GitRepos implements vscode.Disposable {
         }
     }
 
-    // Its API while it is on, listened to; undefined while it is off
-    private on(git: GitExtension): GitApi | undefined {
-        let api: GitApi | undefined;
-        try {
-            api = git.enabled ? git.getAPI(1) : undefined;
-        } catch {
-            api = undefined;
-        }
-        if (api !== this.api) {
-            this.apiListening.forEach((d) => d.dispose());
-            this.apiListening = [];
-            this.api = api;
-            if (api && !this.disposed) {
-                const opened = () => {
-                    if (api.state === 'initialized') {
-                        this.changed.fire();
-                    }
-                };
-                this.apiListening.push(api.onDidChangeState((s) => s === 'initialized' && this.changed.fire()),
-                    api.onDidOpenRepository(opened), api.onDidCloseRepository(opened));
+    // Its API while it is on, asked once and listened to; undefined while it is off
+    private apiOf(git: GitExtension): GitApi | undefined {
+        if (!this.api && git.enabled && !this.disposed) {
+            try {
+                this.api = git.getAPI(1);
+            } catch {
+                return undefined;
             }
+            const api = this.api;
+            const openedOrClosed = () => {
+                if (api.state === 'initialized') {
+                    this.changed.fire();
+                }
+            };
+            this.apiListening.push(api.onDidChangeState((s) => s === 'initialized' && this.payOwed()),
+                api.onDidOpenRepository(openedOrClosed), api.onDidCloseRepository(openedOrClosed));
         }
-        return api;
+        return git.enabled ? this.api : undefined;
+    }
+
+    private drop(): void {
+        this.apiListening.forEach((d) => d.dispose());
+        this.apiListening = [];
+        this.api = undefined;
+    }
+
+    private payOwed(): void {
+        if (this.owed) {
+            this.owed = false;
+            this.changed.fire();
+        }
     }
 }

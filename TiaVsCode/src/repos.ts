@@ -3,11 +3,13 @@
 //   list()          -> the repos' top folders, each once: the repo each workspace folder lies in, in the order of the
 //                      folders (a folder in no repo has none), then the others VS Code's Git has open (opened, from
 //                      gitExtension.ts), by their paths: those it found below the folders, as its own views list
-//                      them. Asked once, and again after foldersChanged(). Always the newest look's: a list() asked
-//                      while an older look ran waits for the newer one
+//                      them; each once, by its real path too. With no folder in a repo, a look waits for VS Code's
+//                      Git to end its first look (FIRST_LOOK ms at most); else it takes those it has open now, and
+//                      the end of that look looks again. Asked once, and again after lookAgain(). Always the newest
+//                      look's: a list() asked while an older look ran waits for the newer one
 //   ofFolder(top)   -> whether the repo is one a workspace folder lies in, by the newest look; else one of opened
-//   foldersChanged() the workspace's folders changed, or the repos VS Code's Git has open (scm.ts): the next list()
-//                   asks again, and the repos no longer listed are no longer watched
+//   lookAgain()     the workspace's folders changed, or the repos VS Code's Git has open, or a refresh button (scm.ts):
+//                   the next list() asks again, and the repos no longer listed are no longer watched
 //   wrote(repo)     -> the repo's top folder as watched: a program wrote the repo and is done (a job ended),
 //                   onDidChange of every kind at once, with the events that wait. The repo is found by its real path,
 //                   so one the window opened through a junction or a mapped drive is the same; undefined for one not
@@ -116,9 +118,17 @@ const shared = (parts: string[]) => parts[parts.length - 1].startsWith('sharedin
 
 const key = (p: string) => path.normalize(p).toLowerCase();
 
-function inside(folder: string, p: string): string | undefined {
+// The path of p from folder, when p lies inside it (the folder itself does not); else undefined
+export function inside(folder: string, p: string): string | undefined {
     const rel = path.relative(folder, p);
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : undefined;
+}
+
+export interface ReposOptions {
+    delay?: number;                         // ms after the last event of a repo before onDidChange (REFRESH)
+    git?: RepoGit;                          // what is asked of git (GIT)
+    opened?: (wait: boolean) => Promise<string[]>;  // the repos VS Code's Git has open, wait: once its first look ended
+                                                    // (none)
 }
 
 export class Repos implements vscode.Disposable {
@@ -132,8 +142,15 @@ export class Repos implements vscode.Disposable {
     private own = new Set<string>();    // of the newest look, the repos a workspace folder lies in, by key
     private disposed = false;
 
-    constructor(private readonly folders: () => string[], private readonly delay = REFRESH,
-        private readonly repoGit: RepoGit = GIT, private readonly opened: () => Promise<string[]> = async () => []) {}
+    private readonly delay: number;
+    private readonly repoGit: RepoGit;
+    private readonly opened: (wait: boolean) => Promise<string[]>;
+
+    constructor(private readonly folders: () => string[], options: ReposOptions = {}) {
+        this.delay = options.delay ?? REFRESH;
+        this.repoGit = options.git ?? GIT;
+        this.opened = options.opened ?? (async () => []);
+    }
 
     async list(): Promise<string[]> {
         let asked: Promise<string[]>;
@@ -150,7 +167,7 @@ export class Repos implements vscode.Disposable {
         return this.own.has(key(top));
     }
 
-    foldersChanged(): void {
+    lookAgain(): void {
         this.tops = undefined;
         void this.list();
     }
@@ -170,16 +187,23 @@ export class Repos implements vscode.Disposable {
 
     private async find(): Promise<string[]> {
         const look = ++this.looks;
-        const [own, opened] = await Promise.all([Promise.all(this.folders().map((f) => this.repoGit.toplevel(f))),
-            this.opened()]);
-        const found = [...own.filter((t): t is string => !!t),
-            ...opened.map((t) => path.normalize(t)).sort((x, y) => key(x).localeCompare(key(y)))];
-        const seen = new Set<string>();
-        const tops = found.filter((t) => !seen.has(key(t)) && !!seen.add(key(t)));
+        const own = (await Promise.all(this.folders().map((f) => this.repoGit.toplevel(f))))
+            .filter((t): t is string => !!t);
+        // waits for VS Code's Git's first look only with no repo of a folder, so that a folder's own repo shows at
+        // once, and the views do not say that none was found while that look runs
+        const opened = await this.opened(!own.length);
+        const found = [...own, ...opened.map((t) => path.normalize(t)).sort((x, y) => key(x).localeCompare(key(y)))];
+        const seen = new Set<string>();             // each repo once, by its real path too (a junction, a mapped drive)
+        const tops = found.filter((t) => {
+            const ks = [key(t), key(real(t))];
+            const again = ks.some((k) => seen.has(k));
+            ks.forEach((k) => seen.add(k));
+            return !again;
+        });
         if (!this.newest(look)) {
             return tops;
         }
-        this.own = new Set(own.filter((t): t is string => !!t).map(key));
+        this.own = new Set(own.map(key));
         const listed = new Set(tops.map(key));
         for (const k of [...this.watched.keys()].filter((k) => !listed.has(k))) {
             this.unwatch(k);
