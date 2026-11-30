@@ -88,17 +88,22 @@ test('a project named (a TIA Status tab): that one; several open: picked; one no
     assert.equal(stub.messages.at(-1)!.text, 'There is no project Gone now.');
 });
 
-test("several to pick from: the project whose repo holds the active editor's file first, of any case; none, or a file "
-    + 'of none, in their order', async (t) => {
+test("several to pick from: the project whose repo holds the active tab's file first, of any case, in a text editor, "
+    + 'the TIA Viewer or a diff; none, or a file of none, in their order', async (t) => {
     const other = project({ name: 'Other', path: 'C:\\Projects\\Other' });
     const c = commands(t, [project(), other]);
-    const picked = async (active: string | undefined) => {
+    const picked = async (active: string | undefined, activeIn: typeof jobsUi.activeIn = 'text') => {
         jobsUi.active = active;
+        jobsUi.activeIn = activeIn;
         agents.picks = [];
         await c.run(ARCHIVE);
         return agents.picks[0];
     };
     assert.deepEqual(await picked('c:\\projects\\other\\plc\\blocks\\A.s7dcl'), ['Other', 'Line']);
+    assert.deepEqual(await picked('C:\\Projects\\Other\\plc\\blocks\\A.s7dcl', 'custom'), ['Other', 'Line'],
+        'the TIA Viewer, which gives no activeTextEditor');
+    assert.deepEqual(await picked('C:\\Projects\\Other\\plc\\blocks\\A.s7dcl', 'diff'), ['Other', 'Line'],
+        "a diff's changed side");
     assert.deepEqual(await picked(undefined), ['Line', 'Other']);
     assert.deepEqual(await picked('C:\\Projects\\OtherOne\\A.s7dcl'), ['Line', 'Other'], 'a folder beside it');
     assert.deepEqual(await picked('C:\\Projects\\Other'), ['Line', 'Other'], 'the folder itself is no file in it');

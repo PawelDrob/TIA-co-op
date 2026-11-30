@@ -12,7 +12,10 @@
 //   showInputBox        its options kept; the promise gives the next of jobsUi.inputs, or undefined (closed)
 //   extensions.getExtension  the extension jobsUi.extensions holds under the id, else undefined
 //   env.appName         jobsUi.appName
-//   window.activeTextEditor  an editor of the file jobsUi.active names, else none
+//   window.tabGroups    its active group's active tab: of the file jobsUi.active names, in the editor jobsUi.activeIn
+//                       names (a TabInputText, a TabInputCustom of the TIA Viewer, or a TabInputTextDiff whose changed
+//                       side it is), else none. window.activeTextEditor: the file's, in a text editor or a diff's
+//                       changed side, else none, as VS Code gives none for a custom editor
 import { agentsWindow } from './agentsStub';
 
 export enum ProgressLocation { SourceControl = 1, Window = 10, Notification = 15 }
@@ -35,6 +38,7 @@ export const jobsUi = {
     extensions: new Map<string, unknown>(),
     appName: 'Visual Studio Code',
     active: undefined as string | undefined,
+    activeIn: 'text' as 'text' | 'custom' | 'diff',
     reset(): void {
         this.progress = [];
         this.picks = [];
@@ -44,6 +48,7 @@ export const jobsUi = {
         this.extensions = new Map();
         this.appName = 'Visual Studio Code';
         this.active = undefined;
+        this.activeIn = 'text';
     },
 };
 
@@ -61,9 +66,31 @@ function chosen(list: readonly (string | Item)[], answer: string | string[] | un
     return list.find((i) => label(i) === answer);
 }
 
+// The tabs' inputs, as vscode.d.ts has them (the part used)
+interface FileUri { scheme: string; fsPath: string }
+const fileUri = (fsPath: string): FileUri => ({ scheme: 'file', fsPath });
+export class TabInputText {
+    constructor(readonly uri: FileUri) {}
+}
+export class TabInputCustom {
+    constructor(readonly uri: FileUri, readonly viewType: string) {}
+}
+export class TabInputTextDiff {
+    constructor(readonly original: FileUri, readonly modified: FileUri) {}
+}
+
 export const jobsWindow = {
     get activeTextEditor() {
-        return jobsUi.active === undefined ? undefined : { document: { uri: { fsPath: jobsUi.active } } };
+        return jobsUi.active === undefined || jobsUi.activeIn === 'custom' ? undefined
+            : { document: { uri: fileUri(jobsUi.active) } };
+    },
+    get tabGroups() {
+        const file = jobsUi.active;
+        const input = file === undefined ? undefined
+            : jobsUi.activeIn === 'text' ? new TabInputText(fileUri(file))
+            : jobsUi.activeIn === 'custom' ? new TabInputCustom(fileUri(file), 'tiaCoop.objectViewer')
+            : new TabInputTextDiff({ scheme: 'git', fsPath: file }, fileUri(file));
+        return { activeTabGroup: { activeTab: input && { input } } };
     },
     withProgress: <R>(options: Shown['options'],
         task: (p: { report(v: { message?: string }): void }, token: unknown) => Thenable<R>): Thenable<R> => {

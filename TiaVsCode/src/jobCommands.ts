@@ -9,7 +9,7 @@
 //   tiaCoop.archiveProject         an archive of the project (.zap20) in archives\
 //
 // Each takes the name of a project (the TIA Status tab's buttons give theirs), else the project the window has open,
-// else one picked from those it has open, else from the projects, the one whose repo holds the active editor's file
+// else one picked from those it has open, else from the projects, the one whose repo holds the active tab's file
 // first (activeFirst). A job that attaches to TIA and cannot start now says why at once, in a warning, and starts
 // nothing: the words of Jobs.waits, which are the job's own; while a run started here has not said them yet, it waits
 // for them READY_MS at most (Jobs.ready), then says it is still starting. Create change report waits for no job.
@@ -451,12 +451,23 @@ export function registerJobCommands(s: JobCommandServices): vscode.Disposable[] 
     ];
 }
 
-// The names, the project whose repo holds the file of the active editor first, as VS Code's Git puts that file's repo
+// The names, the project whose repo holds the file of the active tab first, as VS Code's Git puts that file's repo
 // first when it asks which repo a command takes
 export function activeFirst(names: string[], projects: readonly ProjectLine[]): string[] {
-    const file = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const file = activeFile();
     const first = file && projects.find((p) => names.includes(p.name) && inside(p.path, file))?.name;
     return first ? [first, ...names.filter((n) => n !== first)] : names;
+}
+
+// The file of the active tab: of a text editor, of a custom one (the TIA Viewer, which opens TIA's files by default and
+// is no activeTextEditor), or the changed side of a diff; undefined for another tab (a webview, a terminal) and for
+// none
+function activeFile(): string | undefined {
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    if (input instanceof vscode.TabInputText || input instanceof vscode.TabInputCustom) {
+        return input.uri.fsPath;
+    }
+    return input instanceof vscode.TabInputTextDiff ? input.modified.fsPath : undefined;
 }
 
 // VS Code's Git view of the repo, read again: its status asked of the Git extension's API, once that has started;

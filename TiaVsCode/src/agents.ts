@@ -132,7 +132,7 @@ export class Agents implements vscode.Disposable {
 // The views of the agents and their commands, to dispose with the extension:
 //   tiaCoop.openTiaStatus          the TIA Status tab of the project named, else of the project the window has open,
 //                                  else of one chosen from those it has open, else from the projects; the one whose
-//                                  repo holds the active editor's file first (jobCommands.ts, activeFirst)
+//                                  repo holds the active tab's file first (jobCommands.ts, activeFirst)
 //   tiaCoop.chooseReportsProject   the project Change Reports shows, chosen from the projects, the same one first
 //   tiaCoop.openReport             a report Change Reports lists, in the browser
 // and, given jobs, the commands of the version-control jobs (jobCommands.ts) and their buttons on each TIA Status tab,
@@ -190,7 +190,7 @@ export function registerAgents(s: AgentsServices): vscode.Disposable[] {
     const tabs = new TiaStatusTabs({ agents, worker: s.worker, shells: s.shells, log: s.log, openExternal, showAgents,
         jobs: tabJobs });
     const reports = new ReportsTree({ agents, worker: s.worker });
-    // A project picked of names (by default all), the one whose repo holds the active editor's file first
+    // A project picked of names (by default all), the one whose repo holds the active tab's file first
     const pick = async (placeHolder: string, names = reports.projects()) => {
         if (!names.length) {
             void vscode.window.showInformationMessage(agents.error ? notRead(agents.error)
