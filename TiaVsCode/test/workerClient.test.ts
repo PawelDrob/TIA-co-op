@@ -223,6 +223,7 @@ test('at the end in a row after the last step of the backoff the client gives up
     const refused = await c.request('y').catch((x) => x);
     assert.ok(refused instanceof WorkerGaveUp);
     assert.match(refused.message, /ended 3 times in a row.*Restart the worker/s);
+    await step(5);                          // past the backoff's longest step, the only timer that starts a worker
     assert.equal(workers.length, 3, 'no worker for a request after it gave up');
     c.restart();
     assert.equal(workers.length, 4, 'restart tries again');
