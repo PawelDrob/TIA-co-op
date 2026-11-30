@@ -216,7 +216,7 @@ test('Change Reports: none yet says so', async (t) => {
 
 test('the folders passed with the real path of one opened through a junction, each once; one not there as given',
     (t) => {
-    const real = fs.realpathSync.native(tempDir(t));
+    const real = tempDir(t);
     const link = path.join(path.dirname(real), `${path.basename(real)}-link`);
     fs.symlinkSync(real, link, 'junction');
     t.after(() => fs.rmSync(link, { force: true }));
