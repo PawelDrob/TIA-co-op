@@ -120,11 +120,13 @@ def resolve(repo, revs, short=None):
     rev-parse: the top, the folder of its index, the folder of its objects, its state (as top_and_state gives it), the
     commit each of revs names, and the short name of the commit of short, one of revs (None: none asked). None where
     this one call does not tell them as the calls it stands for do (top_and_state, commit_of, label), and the caller
-    asks those, for their answers and their words: a line more or less than asked, as of a repo with replacements
-    (their names take --symbolic-full-name, after which rev-parse prints no short name) or of a revision it reads as
-    a range; a commit that is no full id, as of a revision it reads as an option ('^...' too); a short name that is
-    none of that commit; any error of git."""
-    if not os.path.isdir(repo):
+    asks those, for their answers and their words: a revision that starts with '-', which rev-parse reads as an option
+    that may print no line, so that a replacement's line takes its place; a line more or less than asked, as of a repo
+    with replacements (their names take --symbolic-full-name, after which rev-parse prints no short name) or of a
+    revision it reads as a range; a commit that is no full id, as of '^...'; a short name that is none of that commit;
+    any error of git. Each other revision prints a line at least, so the count of lines tells the replacements apart.
+    The state is the git folder alone, as REPO_STATE prints it with no replacements."""
+    if not os.path.isdir(repo) or any(r.startswith('-') for r in revs):
         return None
     args = ['rev-parse', '--show-toplevel', '--path-format=absolute', '--git-dir', '--git-common-dir',
             '--glob=refs/replace/*'] + [r + '^{commit}' for r in revs] + (['--short', short + '^{commit}'] if short else [])

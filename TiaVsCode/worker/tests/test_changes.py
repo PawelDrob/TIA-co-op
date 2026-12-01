@@ -836,6 +836,30 @@ class FewerProcesses(Repo):
                 self.assertEqual(before, words(revs), revs)
         self.assertEqual('no commit -n in %s' % os.path.realpath(self.repo), before)
 
+    def test_an_option_that_prints_nothing_beside_a_replacement_has_the_words_it_had(self):
+        """The replacement's line in the place of the option's: rev1 names the replacing commit, so its short name
+        fits too."""
+        tree = self.git('write-tree').strip()
+        other = self.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', tree, '-m', 'other').strip()
+        _git(self.repo, 'replace', self.git('rev-parse', 'HEAD').strip(), other)
+        _git(self.repo, 'branch', 'other', other)
+        def words(revs):
+            return ask(self.w, 'diff_manifest', {'repo': self.repo, 'rev1': revs[0], 'rev2': revs[1]})['error']['message']
+        for rev in ('--glob=x', '--branches=x', '--exclude=x', '--tags=x'):
+            for revs in (('other', rev), (rev, 'other'), (rev, changes.STAGED)):
+                with mock.patch.object(changes, 'resolve', return_value=None):
+                    before = words(revs)
+                self.assertEqual(before, words(revs), revs)
+                self.assertEqual('no commit %s in %s' % (rev, os.path.realpath(self.repo)), before)
+
+    def test_the_state_is_the_one_top_and_state_gives(self):
+        """Of the top, a folder in it and a linked worktree: what is kept of a repo is read under it."""
+        other = os.path.join(self.tmp, 'Other')
+        _git(self.repo, 'worktree', 'add', '-q', other)
+        for folder in (self.repo, os.path.join(self.repo, 'plc'), other):
+            got = changes.resolve(folder, ['HEAD'])
+            self.assertEqual(changes.top_and_state(folder), (got[0], got[3]), folder)
+
     def test_labels_as_the_report_names_the_revisions(self):
         """By name, by full id, by a short id, by an id in capitals."""
         commit(self.repo, {A: CHANGED_A})
