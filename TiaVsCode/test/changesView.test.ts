@@ -257,16 +257,30 @@ test("a repo VS Code's Git has open through a junction, which a folder lies in b
 });
 
 // git gives the git folder by its real path, as for a short name (C:\Users\RUNNER~1, GitHub's runner): it lies in the
-// repo all the same, and the repo's own watcher sees it
-test("a repo VS Code's Git alone has open through a junction: listed by that path, and its git folder in its watcher",
-    async (t) => {
+// repo all the same, and the repo's own watcher sees it. Its events come by the path as opened, which is not the git
+// folder's as git gives it. A job's end that names the repo by its real path finds it all the same
+test("a repo VS Code's Git alone has open through a junction: listed by that path, its git folder in its watcher, a "
+    + "stage, a commit and a save there read, and a job's end by the real path found", async (t) => {
     const plant = repo(t);
     const junction = path.join(tempDir(t), 'Linked');
     fs.symlinkSync(plant, junction, 'junction');
     vscodeGit(t, [junction]);
-    const v = views(t, []);
+    const v = views(t, [], answers());
     assert.deepEqual(await v.repos.list(), [junction]);
     assert.deepEqual(stub.watchers.filter((w) => !w.disposed).map((w) => w.pattern.base.fsPath), [junction]);
+    await draw(tree(CHANGES_VIEW));
+    await draw(tree(HISTORY_VIEW));
+    const dir = path.join(junction, '.git');
+    put(junction, { [OTHER]: 'b2\n' });
+    git(junction, 'add', '--', OTHER);
+    assert.equal(await gives(v, GIVES.index(dir)), READ, 'a stage');
+    git(junction, 'commit', '-q', '-m', 'B');
+    assert.equal(await gives(v, GIVES.commit(dir, dir, git(junction, 'symbolic-ref', 'HEAD').trim())), BOTH,
+        'a commit');
+    put(junction, { [OTHER]: 'b3\n' });
+    assert.equal(await gives(v, GIVES.save(junction, OTHER)), READ, 'a save');
+    put(junction, { [OTHER]: 'b4\n' });
+    assert.equal(await jobEnds(v, plant), `${BOTH}; 1 check`, "a job's end");
 });
 
 test('a manifest that fails: its line says why, and the error is said once for the errors in a row', async (t) => {
