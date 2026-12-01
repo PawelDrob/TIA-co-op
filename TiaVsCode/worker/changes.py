@@ -9,6 +9,12 @@ A revision is a commit (any name git takes), STAGED (the index) or WORKTREE (the
 reads it: tracked and untracked files, not the ignored ones); WORKTREE only as rev2. STAGED is read as a commit of the
 index: git write-tree and git commit-tree write its tree and a commit that no ref names, as git stash does, with a fixed
 author and time, so the same index is the same commit; nothing else of the repo changes, and git gc takes them away.
+While the index holds the bytes it held, on the same HEAD, that commit is not made again (Changes._staged).
+
+A manifest asks git in few processes, each a start of 10 to 20 ms: one git rev-parse for the repo's top and state and
+the commits (resolve), the working tree listed once with its untracked files marked, and one git cat-file --batch for
+every file the report and the HMI part read (source.batch); the HMI part takes its listing of a commit from the
+report's (hmipreview.sides.listed).
 
 The manifest reads what the report reads (TiaChangeReports.__main__ for --git), without drawing: the blocks with a changed
 file (source.git_snapshots), paired as the report pairs them (source.pair_blocks), the PLC tag tables (plctags.compare)
@@ -50,6 +56,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import subprocess
 import uuid
 
@@ -57,7 +64,7 @@ from TiaChangeReports import hmi, plctags, s7dcl
 from TiaChangeReports.compare import compare_snapshots
 from TiaChangeReports.otherfiles import other_files
 from TiaChangeReports.page import _folders, across_names, render
-from TiaChangeReports.source import (GIT_CONTEXT, LOADED, REPO_STATE, _in_layout, commit_tree, git_snapshots,
+from TiaChangeReports.source import (GIT_CONTEXT, LOADED, REPO_STATE, _in_layout, batch, commit_tree, git_snapshots,
                                      not_compared, pair_blocks, skipped, stem)
 
 from . import cache as cache_code
@@ -70,6 +77,9 @@ KEPT = 16                   # manifests kept in memory, the newest
 STAGED_AUTHOR = {'GIT_AUTHOR_NAME': 'TiaVsCode', 'GIT_AUTHOR_EMAIL': 'staged@tiavscode.invalid',
                  'GIT_AUTHOR_DATE': '2000-01-01T00:00:00Z', 'GIT_COMMITTER_NAME': 'TiaVsCode',
                  'GIT_COMMITTER_EMAIL': 'staged@tiavscode.invalid', 'GIT_COMMITTER_DATE': '2000-01-01T00:00:00Z'}
+STAGED_TIME = 946684800     # that time in seconds
+ASK = object()              # staged_commit's head: ask git
+_FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 HMI_ROOTS = tuple(r + '/' for r in ('hmi', 'project/graphics'))
 
 
@@ -106,6 +116,34 @@ def top_and_state(repo):
     return os.path.normpath(top), state
 
 
+def resolve(repo, revs, short=None):
+    """(top, git folder, common git folder, state, commits, short name) of the repo holding the folder repo, in one git
+    rev-parse: the top, the folder of its index, the folder of its objects, its state (as top_and_state gives it), the
+    commit each of revs names, and the short name of the commit of short, one of revs (None: none asked). None where
+    this one call does not tell them as the calls it stands for do (top_and_state, commit_of, label), and the caller
+    asks those, for their answers and their words: a line more or less than asked, as of a repo with replacements
+    (their names take --symbolic-full-name, after which rev-parse prints no short name) or of a revision it reads as
+    a range; a commit that is no full id, as of a revision it reads as an option ('^...' too); a short name that is
+    none of that commit; any error of git."""
+    if not os.path.isdir(repo):
+        return None
+    args = ['rev-parse', '--show-toplevel', '--path-format=absolute', '--git-dir', '--git-common-dir',
+            '--glob=refs/replace/*'] + [r + '^{commit}' for r in revs] + (['--short', short + '^{commit}'] if short else [])
+    try:
+        lines = git(repo, *args).decode('utf-8').split('\n')[:-1]
+    except ValueError:
+        return None
+    if len(lines) != 3 + len(revs) + bool(short):          # replacements' ids among them, or a revision read otherwise
+        return None
+    top, git_dir, common = lines[:3]
+    commits = lines[3:3 + len(revs)]
+    name = lines[-1] if short else None
+    if not all(_FULL_ID.fullmatch(c) for c in commits) or (
+            short and not (len(name) >= 4 and commits[revs.index(short)].startswith(name))):
+        return None
+    return os.path.normpath(top), git_dir, common, common + '\n', commits, name
+
+
 def commit_of(top, rev):
     """The commit a revision names (STAGED: the index as a commit)."""
     if rev == STAGED:
@@ -116,17 +154,45 @@ def commit_of(top, rev):
         raise ValueError('no commit %s in %s' % (rev, top))
 
 
-def staged_commit(top):
-    """The index as a commit no ref names, on HEAD when there is one."""
+def staged_commit(top, head=ASK, objects=None):
+    """The index as a commit no ref names, on HEAD when there is one. head: HEAD's commit, of a caller that resolved it
+    (None: a repo with no commit yet). objects: the repo's objects folder, of a caller that read it: git commit-tree
+    runs only when the commit it would make is not a file there already (staged_id)."""
     try:
         tree = git(top, 'write-tree').decode().strip()
     except ValueError as ex:
         raise ValueError('STAGED: the index cannot be read as a tree (unmerged files?): %s' % ex)
+    if head is ASK:
+        try:
+            head = git(top, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}').decode().strip()
+        except ValueError:                               # a repo with no commit yet
+            head = None
+    if objects is not None and head is not None and _stored(objects, staged_id(tree, head)):
+        return staged_id(tree, head)
+    return git(top, 'commit-tree', tree, *(['-p', head] if head else []), '-m', 'staged',
+               env=STAGED_AUTHOR).decode().strip()
+
+
+def staged_id(tree, parent):
+    """The id of the commit git commit-tree makes of tree on parent with STAGED_AUTHOR and the message 'staged', of
+    sha1 or sha256 by the length of the ids. A config that makes it another (commit.gpgSign, i18n.commitEncoding)
+    makes one that is no file yet, and git commit-tree runs."""
+    who = '%s <%s> %d +0000' % (STAGED_AUTHOR['GIT_AUTHOR_NAME'], STAGED_AUTHOR['GIT_AUTHOR_EMAIL'], STAGED_TIME)
+    body = ('tree %s\nparent %s\nauthor %s\ncommitter %s\n\nstaged\n' % (tree, parent, who, who)).encode()
+    return hashlib.new('sha1' if len(tree) == 40 else 'sha256', b'commit %d\0' % len(body) + body).hexdigest()
+
+
+def _stored(objects, oid):
+    """Is the object oid a file of its own in the objects folder (git writes a new one so; git gc packs it)."""
+    return os.path.isfile(os.path.join(objects, oid[:2], oid[2:]))
+
+
+def _bytes(path):
     try:
-        head = ['-p', git(top, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}').decode().strip()]
-    except ValueError:                                   # a repo with no commit yet
-        head = []
-    return git(top, 'commit-tree', tree, *head, '-m', 'staged', env=STAGED_AUTHOR).decode().strip()
+        with open(path, 'rb') as f:
+            return f.read()
+    except OSError:
+        return None
 
 
 def drawn(path):
@@ -141,17 +207,20 @@ def rev_ids(top, commit, state=None):
 
 
 def worktree(top):
-    """({path: blob id}, laid_out, files) of the working tree: the ids of the files a drawing reads, as git would
-    store them (its filters applied), whether its files are a project repo's (source._in_layout), and its files as the
-    report lists them (source._working_files): tracked and untracked, not the ignored ones, a file gone left out. A
-    manifest gives files and ids to the report and the HMI part, which then neither list nor hash it again."""
-    listed = _names(git(top, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'))
+    """({path: blob id}, laid_out, files, others) of the working tree: the ids of the files a drawing reads, as git
+    would store them (its filters applied), whether its files are a project repo's (source._in_layout), its files as
+    the report lists them (source._working_files): tracked and untracked, not the ignored ones, a file gone left out,
+    and the untracked ones as git ls-files --others --exclude-standard lists them. A manifest gives them to the report
+    and the HMI part, which then neither list nor hash it again. -t marks each file listed (untracked: '? '), and
+    lists them as without it."""
+    tagged = _names(git(top, 'ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard'))
+    listed, others = [p[2:] for p in tagged], [p[2:] for p in tagged if p.startswith('? ')]
     files = [p for p in listed if os.path.isfile(os.path.join(top, p))]
     paths = [p for p in dict.fromkeys(files) if drawn(p)]
     ids = b''
     if paths:
         ids = git(top, 'hash-object', '--stdin-paths', input=''.join(p + '\n' for p in paths).encode('utf-8'))
-    return dict(zip(paths, ids.decode().split())), _in_layout(files), files
+    return dict(zip(paths, ids.decode().split())), _in_layout(files), files, others
 
 
 def drawn_with_hash(ids, drawn_with):
@@ -227,6 +296,7 @@ class Changes:
         self.cache = cache
         self._manifests = collections.OrderedDict()
         self._rev_ids = collections.OrderedDict()   # (state, top, commit) -> rev_ids, of the newest 2 * KEPT used
+        self._staged_commits = collections.OrderedDict()   # (index, its bytes' hash, HEAD) -> commit (_staged)
 
     def _ids(self, state, top, commit):
         k = (state, top, commit)
@@ -240,17 +310,14 @@ class Changes:
     def manifest(self, repo: str, rev1: str, rev2: str = WORKTREE, lang: str = 'en-US'):
         if rev1 == WORKTREE:
             raise ValueError('rev1 is a commit or STAGED: the working tree is only ever the after side (rev2)')
-        top, state = top_and_state(repo)
-        c1, c2 = commit_of(top, rev1), None if rev2 == WORKTREE else commit_of(top, rev2)
-        ids_b, work = self._ids(state, top, c1), None    # before reading: a write after it is STALE_MANIFEST
+        top, state, c1, c2, labels = self._revisions(repo, rev1, rev2)
+        ids_b, work, untracked = self._ids(state, top, c1), None, None  # before reading: a write after it is STALE_MANIFEST
         if c2 is None:
-            ids_a, _, files = worktree(top)
+            ids_a, _, files, untracked = worktree(top)
             work = (files, ids_a)
         else:
             ids_a = self._ids(state, top, c2)
         s7dcl.LANG = lang
-        labels = [None if c is None else '%s (staged)' % os.path.basename(top) if rev == STAGED else label(top, rev, c)
-                  for rev, c in ((rev1, c1), (rev2, c2))]       # the working tree keeps its own
         reading = (top, state, c1, c2, lang, tuple(labels))
         if c2 is not None:                               # two commits read before: that answer, as a manifest of its own
             kept = next((k for k in reversed(self._manifests.values()) if k.reading == reading), None)
@@ -259,10 +326,63 @@ class Changes:
                 m.id = uuid.uuid4().hex
                 self._keep(m)
                 return {'manifest': m.id, **m.answer}
-        # by commit: a name may name another one when a block is drawn
-        before, after = git_snapshots(top, c1, c2, work, labels, state=state)
-        pair = (hmi.sides_of(top, c1, c2, work=work, labels=labels, state=state)
-                if hmi.has_files(before.found(), after.found()) else None)
+        with batch(top) as blobs, hmi.sides.through(top, blobs.output):   # one git cat-file for all it reads
+            m = self._read(top, rev2, lang, (c1, c2), labels, state, (ids_b, ids_a), work, untracked)
+        m.reading = reading
+        self._keep(m)
+        return {'manifest': m.id, **m.answer}
+
+    def _revisions(self, repo, rev1, rev2):
+        """(top, state, c1, c2, labels) of a manifest: the repo's top and state, the commit of each revision (c2 None:
+        the working tree) and what the page calls each (None: the working tree, which keeps its own). One git rev-parse
+        (resolve) where it tells them, STAGED's commit by _staged; else the calls it stands for."""
+        named = [r for r in (rev1, rev2) if r not in (STAGED, WORKTREE)]
+        asked = named + (['HEAD'] if STAGED in (rev1, rev2) else [])    # STAGED's parent
+        short = next((r for r in named if not _FULL_ID.fullmatch(r)), None)   # a commit's own id needs none
+        got = resolve(repo, asked, short)
+        if got is None:
+            top, state = top_and_state(repo)
+            commits = [commit_of(top, rev1), None if rev2 == WORKTREE else commit_of(top, rev2)]
+            name = None
+        else:
+            top, git_dir, common, state, ids, name = got
+            of = dict(zip(asked, ids))
+            commits = [None if rev == WORKTREE else self._staged(top, git_dir, common, of['HEAD']) if rev == STAGED
+                       else of[rev] for rev in (rev1, rev2)]
+        labels = [None if c is None else '%s (staged)' % os.path.basename(top) if rev == STAGED
+                  else label(top, rev, c, name if rev == short else None) for rev, c in zip((rev1, rev2), commits)]
+        return top, state, commits[0], commits[1], labels
+
+    def _staged(self, top, git_dir, common, head):
+        """The index as a commit on head (staged_commit), with no git while the index holds the bytes it held when that
+        commit was made of it, on the same head, and the commit is a file of the repo: the same index is the same tree.
+        Kept only when the index read after git write-tree holds the bytes it held before: no other wrote it between,
+        and write-tree wrote nothing of its own in it (it adds the index's tree the first time)."""
+        index, objects = os.path.join(git_dir, 'index'), os.path.join(common, 'objects')
+        before = _bytes(index)
+        k = None if before is None else (index, hashlib.sha256(before).digest(), head)
+        c = self._staged_commits.get(k)
+        if c is not None and _stored(objects, c):
+            self._staged_commits.move_to_end(k)
+            return c
+        c = staged_commit(top, head, objects)
+        if k is not None and _bytes(index) == before:
+            self._staged_commits[k] = c
+            while len(self._staged_commits) > KEPT:
+                self._staged_commits.popitem(last=False)
+        return c
+
+    def _read(self, top, rev2, lang, commits, labels, state, ids, work, untracked):
+        """The Manifest of the two commits (c2 None: the working tree) as the report reads them, by commit: a name
+        may name another one when a block is drawn."""
+        (c1, c2), (ids_b, ids_a) = commits, ids
+        before, after = git_snapshots(top, c1, c2, work, labels, state=state, others=untracked)
+        pair = None
+        if hmi.has_files(before.found(), after.found()):
+            for c in (c1, c2):                           # the HMI part's listing is in the report's
+                if c is not None:
+                    hmi.sides.listed(top, c, state, commit_tree(top, c, state))
+            pair = hmi.sides_of(top, c1, c2, work=work, labels=labels, state=state)
         blocks = pair_blocks(before, after)
         tables = plctags.compare(before, after)
         hmi_changes = hmi.compare([pair])[0] if pair else None
@@ -287,12 +407,11 @@ class Changes:
                 continue
             self._add(m, 'hmi', o['name'], o['state'], hmi.Item(o, '', False).folders,
                       [pb] if pb else None, [pa] if pa else None, o, hmiKind=o['kind'])
-        m.reading, m.answer = reading, {
+        m.answer = {
             'before': before.label, 'after': after.label, 'objects': [shown for shown, _ in m.objects.values()],
             'otherFiles': [p for p in others if p not in named],
             'notCompared': [{'path': path, 'reason': why} for path, why in m.not_compared]}
-        self._keep(m)
-        return {'manifest': m.id, **m.answer}
+        return m
 
     def _keep(self, m):
         self._manifests[m.id] = m
@@ -377,9 +496,14 @@ class Changes:
                             not_compared=[x for x in m.not_compared if x[0] in set(o['path'].values())])
 
 
-def label(top, rev, commit):
-    """What the page calls a commit named rev, as source.GitSnapshot and the HMI part's GitSide do."""
-    short = git(top, 'rev-parse', '--short', commit).decode().strip()
+def label(top, rev, commit, short=None):
+    """What the page calls a commit named rev, as source.GitSnapshot and the HMI part's GitSide do: rev, and the
+    commit's short name after it unless rev starts with it. short: that name, of a caller that read it. git is asked
+    it when neither gives it, as a rev that is its commit's own id starts with it."""
+    if short is None:
+        if rev == commit:
+            return '%s @ %s' % (os.path.basename(top), rev)
+        short = git(top, 'rev-parse', '--short', commit).decode().strip()
     return '%s @ %s' % (os.path.basename(top), rev if rev.startswith(short) else '%s (%s)' % (rev, short))
 
 
@@ -388,7 +512,7 @@ def _same_working_tree(m, kind):
     is no longer read as it was (a project repo or a folder of exports)."""
     if m.rev2 != WORKTREE:
         return
-    ids, laid_out, _ = worktree(m.top)
+    ids, laid_out, _, _ = worktree(m.top)
     if (drawn_with_hash(ids, lambda p: m.drawn_with(kind, p)) != m.drawn_with_hashes(kind)[1]
             or (m.before_laid_out and laid_out) != m.laid_out):
         raise RequestError(STALE_MANIFEST, 'the working tree changed since manifest %s: ask diff_manifest again' % m.id)

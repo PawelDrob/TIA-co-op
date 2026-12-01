@@ -264,6 +264,43 @@ class KeptTest(RepoCase):
         del missing['hmi/screens/Kept.xml']
         self.assertEqual(given, sides.WorktreeSide(top, (listed, missing)).files())     # hashed here
 
+    def test_a_commit_a_caller_listed_whole_is_what_its_own_listing_takes(self):
+        """sides.listed against the pathspecs of git ls-tree: by case, by whole folder names, at the top only."""
+        self.two_commits()
+        blob = self.repo.git('rev-parse', 'HEAD:hmi/screens/Kept.xml').strip()
+        for path in ('hmix/a.xml', 'HMI/screens/b.xml', 'project/graphics2/c.xml', 'project/graphicsx',
+                     'project/Graphics/d.xml', 'project/graphics/Logo files/e.png', 'sub/hmi/f.xml', 'hmi.xml'):
+            self.repo.git('update-index', '--add', '--cacheinfo', '100644,%s,%s' % (blob, path))
+        self.repo.git('commit', '-q', '-m', 'paths a working tree here cannot hold')     # by case
+        root, head = sides.toplevel(self.repo.path), self.head()
+        own = sides._files_of(root, head)                               # no state: git's own listing
+        whole = {}
+        for rec in sides._names(sides._git(root, 'ls-tree', '-r', '-z', head)):
+            meta, path = rec.split('\t', 1)
+            whole[path] = meta.split(' ')[2]
+        sides.listed(root, head, 'whole', whole)
+        with mock.patch.object(sides, '_git', wraps=sides._git) as git:
+            given = sides._files_of(root, head, 'whole')
+        self.assertEqual([], git.call_args_list)
+        self.assertEqual(list(own.items()), list(given.items()))
+        self.assertIn('project/graphics/Logo files/e.png', given)
+
+    def test_reads_through_what_the_caller_holds_for_the_repo(self):
+        self.two_commits()
+        root, head = sides.toplevel(self.repo.path), self.head()
+        asked = []
+
+        def output(oids):
+            asked.append(oids)
+            return sides._git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in oids).encode())
+        alone = sides.GitSide(root, head).read('hmi/screens/Kept.xml')
+        with sides.through(root, output):
+            self.assertEqual(alone, sides.GitSide(root, head).read('hmi/screens/Kept.xml'))
+        self.assertEqual(1, len(asked))
+        with sides.through(root, lambda oids: None), mock.patch.object(sides, '_git', wraps=sides._git) as git:
+            self.assertEqual(alone, sides.GitSide(root, head).read('hmi/screens/Kept.xml'))   # it cannot: git's own
+        self.assertIn('cat-file', [c.args[1] for c in git.call_args_list])
+
     def test_the_newest_are_kept_up_to_their_size(self):
         kept = Kept(10, lambda k, v: len(v))
         kept.put('a', 'xxxx')

@@ -47,6 +47,8 @@ The worker answers on three threads, each one request at a time in the order the
 
 A manifest lives in the worker that made it: a new worker answers `diff_object` of an old one with `-32001`, and a working tree changed since the manifest with `-32002`. The view then asks for the manifest again.
 
+Most of a manifest's time is git starting, 10 to 20 ms a process, so it starts few: one `git rev-parse` for the repo and its commits, the index made a commit again only when the index changed, the working tree listed and hashed once, and one `git cat-file --batch` for all the files it reads. A read of TIA Changes asked again with nothing changed is then five processes, the working tree's hash the longest; the head of `worker\changes.py` has the rest.
+
 ## The diff cache
 
 `diff_object` keeps each fragment it drew in SQLite, `%LOCALAPPDATA%\tia-co-op\diff-cache.sqlite`, which every window's worker shares, at most 2000 fragments, the least recently used going first. The key holds everything the fragment is drawn from: the commit of each side, the blob ids of the object's files and a hash of those of every file its kind is drawn with, the language, and `RENDERER`, a hash of the drawing code and of the Python and packages that run it. An edit of the report, the HMI preview or the worker so makes every key new. A fragment of the working tree is drawn only when the tree still is as its manifest read it, before and after the draw. A file SQLite cannot read is set aside, and the worker draws without a cache when it cannot have one. The head of `worker\cache.py` has the rest, `worker\changes.py` the key.

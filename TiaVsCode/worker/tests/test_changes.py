@@ -80,6 +80,32 @@ def cli_fragment(repo, tmp, *revs):
         return f.read()
 
 
+def asked(call):
+    """The git processes call starts, each [command, its arguments], with git's own options left out: those of
+    subprocess.run and the one git cat-file --batch of a manifest's reads (source.Batch) alike."""
+    seen = []
+
+    class Counted(subprocess.Popen):
+        def __init__(self, args, *a, **k):
+            if args[0] == 'git':
+                seen.append(args[args.index('core.quotepath=off') + 1:] if 'core.quotepath=off' in args else args[1:])
+            super().__init__(args, *a, **k)
+    with mock.patch('subprocess.Popen', Counted):
+        call()
+    return seen
+
+
+@contextlib.contextmanager
+def kept_nothing():
+    """The stores of the report and the HMI part emptied for a block: what a process that kept nothing reads."""
+    with mock.patch.multiple(source, _of_commits=source._Kept(source.KEPT_BYTES),
+                             _blob_bytes=source._Kept(source.KEPT_BYTES),
+                             _blob_greps=source._Kept(source.KEPT_GREPS)), \
+            mock.patch.multiple(hmi.sides, _commit_files=hmi.sides.Kept(hmi.sides.KEPT),
+                                _blob_bytes=hmi.sides.Kept(hmi.sides.KEPT_BYTES)):
+        yield
+
+
 class Repo(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix='tiavscode-changes-')
@@ -683,15 +709,7 @@ class Manifests(Repo):
 
     def asked(self, call):
         """The git commands call starts, each [command, its arguments], with git's own options left out."""
-        run, seen = subprocess.run, []
-
-        def counted(args, *a, **k):
-            if args[0] == 'git':
-                seen.append(args[args.index('core.quotepath=off') + 1:] if 'core.quotepath=off' in args else args[1:])
-            return run(args, *a, **k)
-        with mock.patch('subprocess.run', counted):
-            call()
-        return seen
+        return asked(call)
 
     def test_a_manifest_of_the_working_tree_lists_and_hashes_it_once(self):
         """For the worker's check, the report's blocks and the HMI part alike."""
@@ -742,7 +760,7 @@ class Manifests(Repo):
         """The worker's top, its two commits and their labels; the report and the HMI part ask nothing of them."""
         commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
         seen = self.asked(lambda: self.manifest('HEAD~1', 'HEAD'))
-        self.assertEqual(5, sum(c[0] == 'rev-parse' for c in seen), seen)                 # each asking: 9
+        self.assertEqual(2, sum(c[0] == 'rev-parse' for c in seen), seen)        # each asking: 9; one call each: 5
 
     def test_another_reading_of_the_same_commits_lists_and_reads_nothing_of_them(self):
         commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
@@ -758,11 +776,7 @@ class Manifests(Repo):
     def alone(self, *ids, repo=None):
         """The manifest of ids and the html of A, as a worker in a process that kept nothing gives them."""
         w = worker(self)
-        with mock.patch.multiple(source, _of_commits=source._Kept(source.KEPT_BYTES),
-                                 _blob_bytes=source._Kept(source.KEPT_BYTES),
-                                 _blob_greps=source._Kept(source.KEPT_GREPS)), \
-                mock.patch.multiple(hmi.sides, _commit_files=hmi.sides.Kept(hmi.sides.KEPT),
-                                    _blob_bytes=hmi.sides.Kept(hmi.sides.KEPT_BYTES)):
+        with kept_nothing():
             m = self.manifest(*ids, repo=repo or self.repo, w=w)
             return m, self.diff(m, A, w=w)['html']
 
@@ -804,6 +818,152 @@ class Manifests(Repo):
         then = cli_fragment(self.repo, self.tmp, 'HEAD~1', 'HEAD')
         commit(self.repo, {MAIN: None}, 'Main deleted')
         self.assertEqual(then, self.diff(m, MAIN)['html'])
+
+
+class FewerProcesses(Repo):
+    """What a manifest reads in fewer git processes is what the calls they stand for read: the one git rev-parse
+    (changes.resolve), the index kept as a commit (Changes._staged), the untracked files marked in the listing of the
+    working tree (changes.worktree)."""
+
+    def git(self, *args, repo=None):
+        return subprocess.run(['git', '-C', repo or self.repo, *args], capture_output=True, text=True,
+                               check=True).stdout
+
+    def test_a_revision_it_cannot_take_has_the_words_it_had(self):
+        """Asked by the calls the one rev-parse stands for: options, ranges, a parent's shorthand, a name of none."""
+        def words(revs):
+            return ask(self.w, 'diff_manifest', {'repo': self.repo, 'rev1': revs[0], 'rev2': revs[1]})['error']['message']
+        for rev in ('nothing-here', 'HEAD~1..HEAD', '^HEAD', '--all', 'HEAD^@', '-n'):
+            for revs in ((rev, 'HEAD'), ('HEAD', rev)):            # the first is asked its short name too
+                with mock.patch.object(changes, 'resolve', return_value=None):
+                    before = words(revs)
+                self.assertEqual(before, words(revs), revs)
+        self.assertEqual('no commit -n in %s' % os.path.realpath(self.repo), before)
+
+    def test_labels_as_the_report_names_the_revisions(self):
+        """By name, by full id, by a short id, by an id in capitals."""
+        commit(self.repo, {A: CHANGED_A})
+        ids = self.git('rev-parse', 'HEAD~1', 'HEAD').split()
+        for revs in (('HEAD~1', 'HEAD'), ids, (ids[0].upper(), ids[1]), (ids[0][:7], ids[1][:12]), ('HEAD~1', ids[1]),
+                     (ids[0], 'HEAD')):
+            m = self.manifest(*revs)
+            self.assertEqual([source.GitSnapshot(self.repo, r).label for r in revs], [m['before'], m['after']])
+
+    def test_the_index_as_a_commit_is_the_one_git_commit_tree_makes(self):
+        tree, head = self.git('write-tree').strip(), self.git('rev-parse', 'HEAD').strip()
+        made = subprocess.run(['git', '-C', self.repo, 'commit-tree', tree, '-p', head, '-m', 'staged'],
+                              capture_output=True, text=True, check=True,
+                              env={**os.environ, **changes.STAGED_AUTHOR}).stdout.strip()
+        self.assertEqual(made, changes.staged_id(tree, head))
+
+    def test_an_index_changed_since_is_read_again(self):
+        _put(self.repo, {A: CHANGED_A})
+        _git(self.repo, 'add', A)
+        for _ in range(3):
+            self.manifest('HEAD', changes.STAGED)
+        _put(self.repo, {B: SRC.replace('"T"', '"B"').replace('#a', '#b')})
+        _git(self.repo, 'add', B)
+        m = self.manifest('HEAD', changes.STAGED)
+        self.assertEqual([('block', B, B, 'changed'), ('block', A, A, 'changed')], self.paths(m))
+        with kept_nothing():
+            self.assertEqual({**m, 'manifest': ''}, {**self.manifest('HEAD', changes.STAGED, w=worker(self)),
+                                                     'manifest': ''})
+
+    def staged(self):
+        """The commit of the index the worker's newest manifest read."""
+        return next(reversed(self.w.changes._manifests.values())).commits[1]
+
+    def test_the_index_on_a_new_head_is_a_commit_on_it(self):
+        """HEAD moved back, the index as it was."""
+        commit(self.repo, {B: SRC.replace('"T"', '"B"').replace('#a', '#b')})
+        for _ in range(3):
+            self.manifest('HEAD', changes.STAGED)
+        _git(self.repo, 'reset', '-q', '--soft', 'HEAD~1')
+        self.manifest('HEAD', changes.STAGED)
+        self.assertEqual(self.git('rev-parse', 'HEAD').strip(), self.git('rev-parse', self.staged() + '^').strip())
+
+    def test_an_index_written_while_git_write_tree_reads_it_is_not_kept(self):
+        """Its bytes may come back after: then they are read as a tree again."""
+        index = os.path.join(self.repo, '.git', 'index')                # with its tree, as git commit wrote it
+        with open(index, 'rb') as f:
+            before = f.read()
+        made = changes.staged_commit
+
+        def add_first(*args, **kwargs):
+            _put(self.repo, {A: CHANGED_A})
+            _git(self.repo, 'add', A)
+            return made(*args, **kwargs)
+        with mock.patch.object(changes, 'staged_commit', add_first):
+            self.assertEqual([('block', A, A, 'changed')], self.paths(self.manifest('HEAD', changes.STAGED)))
+        with open(index, 'wb') as f:
+            f.write(before)
+        self.assertEqual([], self.paths(self.manifest('HEAD', changes.STAGED)))
+
+    def test_a_linked_worktree_reads_its_own_index(self):
+        other = os.path.join(self.tmp, 'Other')
+        _git(self.repo, 'worktree', 'add', '-q', other)
+        _put(other, {A: CHANGED_A})
+        _git(other, 'add', A)
+        for _ in range(3):
+            theirs = self.manifest('HEAD', changes.STAGED, repo=other)
+            mine = self.manifest('HEAD', changes.STAGED)
+        self.assertEqual(([('block', A, A, 'changed')], []), (self.paths(theirs), self.paths(mine)))
+
+    def test_the_untracked_files_are_those_git_ls_files_lists(self):
+        _put(self.repo, {'.gitignore': 'logs/\n', 'logs/Old.s7dcl': SRC, 'plc/blocks/New One.s7dcl': SRC,
+                         'hmi/screens/Neu ü.xml': screen('Neu', 12, rect('x')), 'a/b/c.txt': 'c\n'})
+        top = os.path.realpath(self.repo)
+        listed = [p for p in self.git('ls-files', '-z', '--others', '--exclude-standard').split('\0') if p]
+        self.assertEqual(4, len(listed))
+        self.assertEqual(listed, changes.worktree(top)[3])
+
+
+class Processes(Repo):
+    """The git processes of each manifest of a read of TIA Changes and of a commit opened in TIA History: three times
+    of one worker, the first in a process that kept nothing. main's counts in each docstring."""
+    GREPS = ['grep'] * 4             # a side's two greps of SimaticML (paths()), on both sides
+
+    def setUp(self):
+        super().setUp()
+        commit(self.repo, {A: CHANGED_A, TAGS: table('Plant', tag('run', '%M1.1')), MAIN: MAIN_XML,
+                           FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
+        _put(self.repo, {B: SRC.replace('"T"', '"B"').replace('#a', '#b'), DOOR: screen('Door', 11, rect('door', left=9))})
+        _git(self.repo, 'add', B, DOOR)
+        _put(self.repo, {A: SRC, 'plc/blocks/Untracked.s7dcl': SRC.replace('"T"', '"U"')})
+
+    def processes(self, rev1, rev2):
+        """The commands of each of three manifests of rev1 and rev2 by one worker in a process that kept nothing."""
+        with kept_nothing():
+            w = worker(self)
+            return [[c[0] for c in asked(lambda: self.manifest(rev1, rev2, w=w))] for _ in range(3)]
+
+    def test_head_to_staged(self):
+        """The index made a commit, the two commits listed, their diff, the greps and one git cat-file for all their
+        files; the second time the index as git write-tree wrote it, with its tree added; from the third its bytes as
+        they were, the same commit: the manifest kept. main: 15, 6, 6."""
+        self.assertEqual([['rev-parse', 'write-tree', 'commit-tree', 'ls-tree', 'ls-tree', 'diff', 'grep', 'grep',
+                           'cat-file'], ['rev-parse', 'write-tree'], ['rev-parse']],
+                         self.processes('HEAD', changes.STAGED))
+
+    def test_staged_to_the_working_tree(self):
+        """The working tree listed, its untracked files marked in the listing, and hashed each time, as it may have
+        changed. main: 11, 8, 8."""
+        work = ['ls-files', 'hash-object', 'diff']
+        self.assertEqual([['rev-parse', 'write-tree', 'commit-tree', 'ls-tree', *work, 'cat-file'],
+                          ['rev-parse', 'write-tree', *work], ['rev-parse', *work]],
+                         self.processes(changes.STAGED, changes.WORKTREE))
+
+    def test_two_commits_by_name(self):
+        """The second's short name asked apart: rev-parse prints one per call. main: 18, 5, 5."""
+        self.assertEqual([['rev-parse', 'rev-parse', 'ls-tree', 'ls-tree', 'diff', *self.GREPS, 'cat-file'],
+                          ['rev-parse', 'rev-parse'], ['rev-parse', 'rev-parse']], self.processes('HEAD~1', 'HEAD'))
+
+    def test_a_commit_opened_in_tia_history(self):
+        """By the full ids of its parent and itself, which its labels are: no short name asked. main: 18, 5, 5."""
+        ids = subprocess.run(['git', '-C', self.repo, 'rev-parse', 'HEAD~1', 'HEAD'], capture_output=True, text=True,
+                             check=True).stdout.split()
+        self.assertEqual([['rev-parse', 'ls-tree', 'ls-tree', 'diff', *self.GREPS, 'cat-file'], ['rev-parse'],
+                          ['rev-parse']], self.processes(*ids))
 
 
 if __name__ == '__main__':

@@ -1,10 +1,11 @@
 """What the change report keeps of git in a process that reads the same commits again and again (the VS Code worker),
 under the repo's state its caller gives (source.repo_state): a commit's tree by its full id, a blob's bytes and what
 the greps find in it by its id; a name such as HEAD asked each time, and nothing kept without a state. Counted by the
-git commands run."""
+git commands run. And a thread's reads of blobs in one git cat-file --batch (source.batch)."""
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -153,6 +154,69 @@ class KeptCommits(unittest.TestCase):
         self.assertEqual((kept.get('a'), kept.get('b'), kept.get('c')), ('xxxx', None, 'xxxx'))
         kept.put('d', 'x' * 20)                                      # alone over: kept, the others go
         self.assertEqual((kept.get('a'), kept.get('d'), kept.held), (None, 'x' * 20, 20))
+
+
+class OneBatch(unittest.TestCase):
+    """source.batch: a thread's reads of blobs of one repo in one git cat-file --batch, each what a git of its own
+    prints."""
+
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.repo = os.path.join(self.tmp, 'r')
+        git(self.tmp, 'init', '-q', self.repo)
+        # text, bytes with NUL and line ends, nothing, and more than a pipe holds (64 KB on Windows)
+        self.ids = [git(self.repo, 'hash-object', '-w', '--stdin', input=body).strip()
+                    for body in (b'one\n', b'\0\r\n\r two', b'', bytes(range(256)) * 12000)]
+        self.ids.append('0' * 40)                                   # none such: "<id> missing"
+
+    def alone(self, oids):
+        return source._git(self.repo, 'cat-file', '--batch', input=''.join(o + '\n' for o in oids).encode())
+
+    def started(self, call):
+        """The git processes call starts, by their command."""
+        seen, popen = [], subprocess.Popen
+
+        class Counted(popen):
+            def __init__(self, args, *a, **k):
+                seen.append(args[args.index('core.quotepath=off') + 1])
+                super().__init__(args, *a, **k)
+        with mock.patch('subprocess.Popen', Counted):
+            call()
+        return seen
+
+    def test_one_process_prints_what_a_process_each_prints(self):
+        got = []
+
+        def read():
+            with source.batch(self.repo):
+                got.extend([source.cat_batch(self.repo, self.ids[:2]), source.cat_batch(self.repo, self.ids[2:]),
+                            source.cat_batch(self.repo, self.ids[::-1])])
+        self.assertEqual(['cat-file'], self.started(read))
+        self.assertEqual([self.alone(self.ids[:2]), self.alone(self.ids[2:]), self.alone(self.ids[::-1])], got)
+
+    def test_another_repo_another_thread_and_after_the_block_read_on_their_own(self):
+        other = os.path.join(self.tmp, 'o')
+        git(self.tmp, 'clone', '-q', self.repo, other)
+        out = []
+
+        def read():
+            with source.batch(self.repo) as b:
+                out.append(source.cat_batch(other, self.ids[:1]))
+                beside = threading.Thread(target=lambda: out.append(source.cat_batch(self.repo, self.ids[:1])))
+                beside.start()
+                beside.join()
+                self.assertIsNone(b._p)
+            out.append(source.cat_batch(self.repo, self.ids[:1]))
+        self.assertEqual(['cat-file'] * 3, self.started(read))      # none through the batch: it never started
+        self.assertEqual([self.alone(self.ids[:1])] * 3, out)
+
+    def test_a_process_that_ended_is_asked_of_a_git_of_its_own(self):
+        with source.batch(self.repo) as b:
+            source.cat_batch(self.repo, self.ids[:1])
+            b._p.kill()
+            b._p.wait()
+            self.assertEqual(self.alone(self.ids), source.cat_batch(self.repo, self.ids))
+            self.assertEqual(self.alone(self.ids), source.cat_batch(self.repo, self.ids))   # through a new one
 
 
 if __name__ == '__main__':

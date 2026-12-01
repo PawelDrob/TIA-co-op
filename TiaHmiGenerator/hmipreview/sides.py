@@ -4,7 +4,8 @@ A side lists the files under hmi/ and project/graphics/ (GRAPHICS: the project g
 '<name> files/' beside its .xml) as {path: id} (repo-relative, '/'-separated; equal ids = equal contents) and reads
 one as bytes. GitSide reads a revision through one git ls-tree and one git cat-file --batch per prefetch; in one
 process, under the repo's state its caller gives, a commit named by its full id is listed once, and a blob read once
-by its id (KEPT, KEPT_BYTES).
+by its id (KEPT, KEPT_BYTES). A caller that listed the whole commit gives its listing (listed), and one that holds a
+git cat-file --batch of its own has the thread's reads go through it (through).
 WorktreeSide gives the git blob id of each file (git hash-object of its bytes), so a document equal to the other
 side's is never parsed; it takes the listing and the ids of a caller that read the working tree already
 (work). FolderSide hashes every file. FolderStamps breaks the rule on ids: they are size and time, for
@@ -18,10 +19,12 @@ name is the file stem, which TiaBridge and hmixml derive from the Name. hmi/refe
 data_files(side) -> {(device, file): path} of hmi/[<device>/]handbuilt.json and panel.json.
 graphics(side) -> {name: path} of the project graphics' .xml files (name: the file stem).
 """
+import contextlib
 import hashlib
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass
 
 from .gitenv import NO_WINDOW, git_env
@@ -91,13 +94,47 @@ def _files_of(root, rev, state=None):
     return out
 
 
+def listed(root, rev, state, files):
+    """What a caller listed of every file of commit rev (git ls-tree -r of it in root, its blobs as {path: blob id}):
+    the files under ROOTS of it, as the pathspecs of _files_of take them, kept as _files_of keeps its own listing, which
+    then asks git nothing."""
+    if state is not None and _FULL_ID.fullmatch(rev):
+        _commit_files.put((state, root, rev), {p: oid for p, oid in files.items() if _under(p, ROOTS)})
+
+
+_through = threading.local()    # held: (root, output) of the thread's reads of blobs (through), when it holds one
+
+
+@contextlib.contextmanager
+def through(root, output):
+    """Every read of blobs in root by this thread through output(oids), until the block ends: what git cat-file --batch
+    prints of oids, as one process of the caller's prints it (TiaChangeReports.source.Batch), None when it cannot."""
+    held = getattr(_through, 'held', None)
+    _through.held = (root, output)
+    try:
+        yield
+    finally:
+        _through.held = held
+
+
+def _cat_batch(root, oids):
+    """What git cat-file --batch prints of oids in root: through what the thread holds for root, else from a git of
+    its own."""
+    held = getattr(_through, 'held', None)
+    if held is not None and held[0] == root:
+        out = held[1](oids)
+        if out is not None:
+            return out
+    return _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in oids).encode())
+
+
 def _blobs(root, oids, state=None):
     """{blob id: bytes} of those of oids root's repo holds: those kept under the repo's state from memory, the
     others in one git cat-file --batch."""
     out = {} if state is None else {o: b for o in oids for b in (_blob_bytes.get((state, o)),) if b is not None}
     missing = [o for o in oids if o not in out]
     if missing:
-        data, at = _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in missing).encode()), 0
+        data, at = _cat_batch(root, missing), 0
         for o in missing:                                   # <id> blob <size>\n<bytes>\n
             eol = data.index(b'\n', at)
             head, at = data[at:eol].split(b' '), eol + 1

@@ -34,10 +34,12 @@ similar content.
 Not built yet, the seam for it: a patch on its own = PatchedSnapshot(base snapshot, unified diff).
 """
 import collections
+import contextlib
 import filecmp
 import os
 import re
 import subprocess
+import threading
 from dataclasses import dataclass
 from typing import Optional
 
@@ -424,7 +426,7 @@ def _blob_contents(root, oids, state=None):
     out = {} if state is None else {o: b for o in oids for b in (_blob_bytes.get((state, o)),) if b is not None}
     missing = [o for o in oids if o not in out]
     if missing:
-        data, at = _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in missing).encode()), 0
+        data, at = cat_batch(root, missing), 0
         for o in missing:                                       # <id> blob <size>\n<bytes>\n, or <id> missing\n
             eol = data.index(b'\n', at)
             head, at = data[at:eol].split(b' '), eol + 1
@@ -432,6 +434,89 @@ def _blob_contents(root, oids, state=None):
                 got, at = data[at:at + int(head[2])], at + int(head[2]) + 1
                 out[o] = got if state is None else _blob_bytes.put((state, o), got)
     return out
+
+
+def cat_batch(root, oids):
+    """What git cat-file --batch prints of oids in root: through the Batch the thread holds for root (batch), else
+    from a git of its own."""
+    held = getattr(_batch, 'held', None)
+    if held is not None and held.root == root:
+        out = held.output(oids)
+        if out is not None:
+            return out
+    return _git(root, 'cat-file', '--batch', input=''.join(o + '\n' for o in oids).encode())
+
+
+class Batch:
+    """One git cat-file --batch in root, started at the first read and asked every read after: one process for all
+    the reads of blobs of a caller (a manifest of the VS Code worker reads them in up to some twenty parts). It prints
+    of each object what a git of its own prints. close() ends it."""
+
+    def __init__(self, root):
+        self.root = root
+        self._p = None
+
+    def output(self, oids):
+        """What git cat-file --batch prints of oids, None when the process failed: the caller asks a git of its own,
+        which gives the answer or git's words."""
+        try:
+            if self._p is None:
+                env = {k: v for k, v in os.environ.items() if k not in GIT_CONTEXT}
+                self._p = subprocess.Popen(['git', '-C', self.root, '-c', 'core.quotepath=off', 'cat-file', '--batch'],
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                           env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            # written beside the reading: git answers as it reads, and a pipe holds only so much of its answers
+            asked = threading.Thread(target=self._ask, args=(''.join(o + '\n' for o in oids).encode(),), daemon=True)
+            asked.start()
+            out = []
+            for _ in oids:                                      # <id> <type> <size>\n<bytes>\n, or <id> missing\n
+                head = self._p.stdout.readline()
+                if not head.endswith(b'\n'):
+                    raise OSError('git cat-file ended')
+                out.append(head)
+                parts = head.split(b' ')
+                if len(parts) == 3:
+                    body = self._p.stdout.read(int(parts[2]) + 1)
+                    if len(body) != int(parts[2]) + 1:
+                        raise OSError('git cat-file ended')
+                    out.append(body)
+            asked.join()
+            return b''.join(out)
+        except (OSError, ValueError):
+            self.close()
+            return None
+
+    def _ask(self, ids):
+        try:
+            self._p.stdin.write(ids)
+            self._p.stdin.flush()
+        except OSError:                                         # it ended: the reading says so
+            pass
+
+    def close(self):
+        p, self._p = self._p, None
+        if p is not None:
+            for f in (p.stdin, p.stdout):
+                try:
+                    f.close()
+                except OSError:
+                    pass
+            p.wait()
+
+
+_batch = threading.local()      # held: the Batch of the thread's reads (batch), when it holds one
+
+
+@contextlib.contextmanager
+def batch(root):
+    """Every read of blobs in root by this thread in one git cat-file --batch (Batch), until the block ends."""
+    held = getattr(_batch, 'held', None)
+    _batch.held = b = Batch(root)
+    try:
+        yield b
+    finally:
+        _batch.held = held
+        b.close()
 
 
 class _Blobs:
@@ -717,14 +802,15 @@ def _changed_in_working_tree(snap, work_files, known=None):
     return (set(tree) | set(files)) - {p for p, oid in zip(files, ids) if tree.get(p) == oid}
 
 
-def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, state=None):
+def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, state=None, others=None):
     """Two revisions of a repo (rev2 None: its working tree), each restricted to the blocks with a changed file, read
     alike: a file one side leaves out and the other reads would be a block deleted or new that nobody touched.
     work: (files, ids) of a caller that read the working tree already, repo being the top of its repo: its files as
     _working_files lists them and the blob ids it hashed of them, so that it is listed and hashed once. labels:
     (before, after) of a caller that resolved rev1 and rev2 to commits, repo being the top of its repo: what the page
     calls them (after's None for the working tree), so that git is asked nothing more of them. state: the repo's
-    state (repo_state) of a caller that read it for this pair, to keep what is read of the commits under."""
+    state (repo_state) of a caller that read it for this pair, to keep what is read of the commits under. others: with
+    work, the untracked files as git ls-files --others --exclude-standard lists them, which the caller listed too."""
     before = GitSnapshot(repo, rev1, _repo_info=(os.path.abspath(repo), '') if labels else None,
                          label=labels and labels[0], state=state)
     after = GitSnapshot(repo, rev2, _repo_info=(before._top, before.prefix), label=labels and labels[1], state=state)
@@ -734,8 +820,10 @@ def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, state=None):
     diff = ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--relative', '-z', rev1]
     if rev2 is None:
         changed = _changed_in_working_tree(before, after._work_files(), work and work[1])
-        others = _names(_git(before.root, *diff)) + _names(_git(before.root, 'ls-files', '-z', '--others',
-                                                                '--exclude-standard'))
+        tracked = _names(_git(before.root, *diff))
+        if others is None or work is None:
+            others = _names(_git(before.root, 'ls-files', '-z', '--others', '--exclude-standard'))
+        others = tracked + list(others)
         changed |= {p for p in others if not p.endswith(LOADED)}    # by git's word: what no block reads
     else:
         changed = _names(_git(before.root, *(diff + [rev2])))
