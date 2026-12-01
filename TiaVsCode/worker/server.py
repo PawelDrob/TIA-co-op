@@ -1,7 +1,8 @@
 """The worker's JSON-RPC 2.0 over lines: Worker.handle answers one request, serve() reads requests from a stream and
-writes the answers to another. status_snapshot is answered on a thread of its own, so the views do not wait for a draw;
-every other request on one thread, one at a time in the order they came. An answer is one whole line, so a snapshot's
-may come before the answer of an older request.
+writes the answers to another. Three threads answer, each its requests one at a time in the order they came:
+status_snapshot's, status_project's, and the draws' (every other request). So the views do not wait for a draw, and a
+draw or a snapshot does not wait for the git a status_project asks for its subjects (status.Status.project). An answer
+is one whole line, so one may come before the answer of an older request.
 
 A request is one line of JSON in UTF-8 (a byte of none is read as U+FFFD), an answer one line of JSON in ASCII (every
 other character escaped, a lone surrogate too). A request with no id is a notification and gets no answer. A batch (a
@@ -27,7 +28,7 @@ import typing
 
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, INTERNAL = -32700, -32600, -32601, -32602, -32603
 FAILED, UNKNOWN_MANIFEST, STALE_MANIFEST = -32000, -32001, -32002
-SNAPSHOT = 'status_snapshot'                         # the method answered beside the others
+SNAPSHOT, PROJECT = 'status_snapshot', 'status_project'    # each answered on a thread of its own
 JSON_TYPES = {str: 'a string', int: 'an integer', bool: 'true or false', list: 'a list', type(None): 'null'}
 
 
@@ -49,25 +50,22 @@ class Worker:
         self.cache = cache.Cache(cache_dir)
         self.changes = changes.Changes(self.cache)
         self.status = status.Status(procs, clock)
-        self.status_lock = threading.Lock()             # serve runs the two methods of self.status on two threads
         self.methods = {
             'view_object': objects.view_object,
             'diff_manifest': self.changes.manifest,
             'diff_object': self.changes.diff_object,
             'commits': history.commits,
             SNAPSHOT: self._status_snapshot,
-            'status_project': self._status_project,
+            PROJECT: self._status_project,
         }
 
     def _status_snapshot(self, projectsRoot: str | None = None, workspace: list | None = None):
         if workspace is not None and not all(isinstance(f, str) for f in workspace):
             raise ValueError('status_snapshot: workspace is a list of folders')
-        with self.status_lock:
-            return self.status.snapshot(projectsRoot, workspace)
+        return self.status.snapshot(projectsRoot, workspace)
 
     def _status_project(self, name: str, projectsRoot: str | None = None):
-        with self.status_lock:
-            return self.status.project(name, projectsRoot)
+        return self.status.project(name, projectsRoot)
 
     def close(self):
         self.cache.close()
@@ -140,9 +138,9 @@ def _error(rid, code, message):
 
 def serve(worker, lines, out):
     """Answers each line of lines (str) on out (a binary stream), a whole line at a time, flushed after each; ends with
-    lines, once every request read is answered. A status_snapshot goes to a thread of its own, every other line to one
-    thread in the order they came. A fault in writing an answer ends the reading at the next line, or when lines end,
-    and is raised."""
+    lines, once every request read is answered. A status_snapshot goes to a thread of its own, a status_project to
+    another, every other line to a third, each in the order they came. A fault in writing an answer ends the reading at
+    the next line, or when lines end, and is raised."""
     lock, failed = threading.Lock(), []
 
     def answer(q):
@@ -157,8 +155,8 @@ def serve(worker, lines, out):
                         out.flush()
             except BaseException as ex:                  # noqa: BLE001 - out is gone (handle answers its own faults)
                 failed.append(ex)
-    snapshots, others = queue.SimpleQueue(), queue.SimpleQueue()
-    threads = [threading.Thread(target=answer, args=(q,), daemon=True) for q in (snapshots, others)]
+    lanes = {SNAPSHOT: queue.SimpleQueue(), PROJECT: queue.SimpleQueue(), None: queue.SimpleQueue()}
+    threads = [threading.Thread(target=answer, args=(q,), daemon=True) for q in lanes.values()]
     for t in threads:
         t.start()
     try:
@@ -166,10 +164,11 @@ def serve(worker, lines, out):
             if failed:
                 break
             if line.strip():
-                (snapshots if _method(line) == SNAPSHOT else others).put(line)
+                method = _method(line)
+                lanes[method if method in lanes else None].put(line)
     finally:
-        snapshots.put(None)
-        others.put(None)
+        for q in lanes.values():
+            q.put(None)
         for t in threads:
             t.join()
     if failed:

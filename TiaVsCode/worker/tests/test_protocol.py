@@ -11,7 +11,9 @@ import time
 import unittest
 from unittest import mock
 
+from TiaAgentStatus import dashboard
 from TiaVsCode.worker import __main__ as process
+from TiaVsCode.worker import status
 from TiaVsCode.worker.server import Worker, serve
 
 CLONE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -149,7 +151,7 @@ class Gone(io.RawIOBase):
 
 
 class Beside(unittest.TestCase):
-    """status_snapshot on a thread of its own beside the one that answers the other requests in turn."""
+    """status_snapshot and status_project each on a thread of its own beside the one that answers the draws in turn."""
 
     def test_a_snapshot_asked_while_a_draw_runs_is_answered_before_it_ends(self):
         """The snapshot of the worker's own Status, on a projects root with no bridge."""
@@ -184,27 +186,51 @@ class Beside(unittest.TestCase):
         w = worker(self, slow=lambda: time.sleep(0.3), echo=lambda **p: p, status_snapshot=lambda: next(snapshots))
         out = InPieces()
         lines = [request(1, 'slow'), request(2, 'status_snapshot'), request(3, 'echo'), '{nope', request(4, 'nothing'),
-                 request(5, 'status_snapshot'), json.dumps({'jsonrpc': '2.0', 'method': 'echo'}), request(6, 'echo'),
-                 request(7, 'status_project', name='zzPlant')]
-        with mock.patch.object(w.status, 'project', return_value={'found': False}):
-            serve(w, lines, out)
+                 request(5, 'status_snapshot'), json.dumps({'jsonrpc': '2.0', 'method': 'echo'}), request(6, 'echo')]
+        serve(w, lines, out)
         self.assertEqual([2, 5], out.ids()[:2])
-        self.assertEqual([1, 3, None, 4, 6, 7], [i for i in out.ids() if i not in (2, 5)])
+        self.assertEqual([1, 3, None, 4, 6], out.ids()[2:])
 
-    def test_a_snapshot_and_status_project_never_run_at_once(self):
-        """status_project is answered in turn with the others, on the other thread: the two share the Status."""
-        w = worker(self)
-        running, seen = [0], []
+    def project_root(self):
+        """A projects root of one project, zzPlant, with a change report."""
+        root = tempfile.TemporaryDirectory(prefix='tiavscode-test-')
+        self.addCleanup(root.cleanup)
+        reports = os.path.join(root.name, 'zzPlant', 'changes', 'reports')
+        os.makedirs(reports)
+        with open(os.path.join(reports, '2026-10-30_abc1234.html'), 'w', encoding='utf-8') as f:
+            f.write('<html>a report</html>')
+        return root.name
 
-        def reads(*args):
-            running[0] += 1
-            seen.append(running[0])
-            time.sleep(0.2)
-            running[0] -= 1
-            return {}
+    def test_a_draw_and_a_snapshot_sent_while_status_project_waits_for_git_are_answered_before_it(self):
+        root, both = self.project_root(), threading.Event()
+        out = InPieces(lambda x: {2, 3} <= set(out.ids()) and both.set())
+
+        def git(repo, names):
+            return {'abc1234': 'Pump interlock'} if both.wait(10) else {}
+        w = worker(self, diff_object=lambda manifest, object: 'drawn')
+        with mock.patch.object(dashboard, 'commit_subjects', git):
+            serve(w, [request(1, 'status_project', name='zzPlant', projectsRoot=root),
+                      request(2, 'diff_object', manifest='m', object='o'),
+                      request(3, 'status_snapshot', projectsRoot=root)], out)
+        self.assertEqual(1, out.ids()[-1])
+        self.assertEqual('Pump interlock', out.got[-1]['result']['reports'][0]['title'])
+
+    def test_status_project_and_a_snapshot_never_read_at_once(self):
+        """The two share the worker's TIA dashboard: each reads it under the Status's lock."""
+        root, running, seen = self.project_root(), [0], []
+
+        def counted(real):
+            def reads(*args):
+                running[0] += 1
+                seen.append(running[0])
+                time.sleep(0.2)
+                running[0] -= 1
+                return real(*args)
+            return reads
         out = InPieces()
-        with mock.patch.object(w.status, 'project', reads), mock.patch.object(w.status, 'snapshot', reads):
-            serve(w, [request(1, 'status_project', name='zzPlant'), request(2, 'status_snapshot')], out)
+        with mock.patch.object(status.Status, '_snapshot', counted(status.Status._snapshot)),                 mock.patch.object(status.Status, '_project', counted(status.Status._project)):
+            serve(worker(self), [request(1, 'status_project', name='zzPlant', projectsRoot=root),
+                                 request(2, 'status_snapshot', projectsRoot=root)], out)
         self.assertEqual(([1, 1], [1, 2]), (seen, sorted(out.ids())))
 
     def test_answers_that_cannot_be_written_end_it_and_are_raised(self):

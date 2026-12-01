@@ -68,6 +68,7 @@ QUIET_TOOLS = {'list', 'tia_status', 'probe', 'background_steps'}     # the agen
 # changes\reports\<commit date>_<commit>.html, or <commit date>_<rev1>-<rev2>.html (TiaBridge\Tools\Report.ps1)
 REPORT_NAME = re.compile(r'^(\d{4}-\d{2}-\d{2})_(?:(\w+)-)?(\w+)\.html$')
 SUBJECT_RETRY_SECONDS = 60
+HEX = re.compile(r'[0-9a-fA-F]{4,64}')        # a name git may read as an abbreviated hash
 # The records of the HMI previews that run: <folder>\<pid>.json {repo, url, pid, started}, the folder and the record as
 # TiaHmiGenerator\hmipreview\running.py has them. A record counts while its process runs and its server answers
 # GET <url>api/about with its repo and pid.
@@ -358,25 +359,73 @@ def made_of(f, m):
         return m.group(1), day.timestamp(), None
 
 
+def commit_subjects(repo, names):
+    """{name: subject} of the commits names name in repo (read only), from one git process whatever their number:
+    log, given the names on stdin, tells each commit once with the name it came by (%S). Another name of a commit
+    already told is found by its hash when it is an abbreviation of it; a name of another kind (HEAD, a tag, a branch)
+    is asked again in a process of its own, as rarely as two such names share a commit. A name git does not know as a
+    commit is left out (a tree, a hash git has not, one that is ambiguous), and all are when git cannot be asked. The
+    process reads what it is given on stdin and never the caller's: a git that inherited the worker's stdin, a pipe
+    the worker waits on, waited for its next line."""
+    left = [n for n in dict.fromkeys(names) if n]      # an empty line would end what git reads
+    got, told = {}, {}                                  # name -> subject; commit -> subject
+    while left:
+        try:
+            r = subprocess.run(['git', '-C', str(repo), 'log', '--no-walk=unsorted', '--ignore-missing',
+                                '--format=%H%x09%S%x09%s', '--stdin'], input=''.join(f'{n}\n' for n in left),
+                               capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=10,
+                               env=reportrun.git_env(), creationflags=watch.NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            break
+        lines = [line.split('\t', 2) for line in r.stdout.splitlines()] if r.returncode == 0 else []
+        asked = set(left)
+        lines = [x for x in lines if len(x) == 3 and x[1] in asked]
+        if not lines:
+            break
+        for commit, name, subject in lines:
+            got[name], told[commit] = subject, subject
+        again = []
+        for n in left:
+            if n in got:
+                continue
+            if HEX.fullmatch(n):
+                commit = next((c for c in told if c.startswith(n.lower())), None)
+                if commit:
+                    got[n] = told[commit]
+            else:
+                again.append(n)
+        left = again
+    return got
+
+
 class Subjects:
-    """Commit subjects from git (read only). One git could not name is asked again after a minute."""
+    """Commit subjects from git (read only), each repo's asked together (commit_subjects). One git could not name is
+    asked again after a minute."""
 
     def __init__(self):
         self.known = {}     # (repo, commit) -> (time asked, subject or '')
 
+    def due(self, repo, commits):
+        """The commits of repo to ask git for: not asked yet, or not named by git over SUBJECT_RETRY_SECONDS ago."""
+        now = time.monotonic()
+        return [c for c in dict.fromkeys(commits) for got in [self.known.get((repo, c))]
+                if not got or not got[1] and now - got[0] >= SUBJECT_RETRY_SECONDS]
+
+    def put(self, repo, asked, got):
+        """What git gave of the commits asked (commit_subjects): '' for one it did not name."""
+        now = time.monotonic()
+        for c in asked:
+            self.known[(repo, c)] = (now, got.get(c, ''))
+
+    def many(self, repo, commits):
+        """{commit: subject or ''} of commits of repo, git asked once for those due."""
+        asked = self.due(repo, commits)
+        if asked:
+            self.put(repo, asked, commit_subjects(repo, asked))
+        return {c: self.known[(repo, c)][1] for c in commits}
+
     def of(self, repo, commit):
-        got = self.known.get((repo, commit))
-        if got and (got[1] or time.monotonic() - got[0] < SUBJECT_RETRY_SECONDS):
-            return got[1]
-        env = reportrun.git_env()
-        try:
-            r = subprocess.run(['git', '-C', str(repo), 'log', '-1', '--format=%s', commit, '--'], capture_output=True, text=True,
-                               encoding='utf-8', errors='replace', timeout=10, env=env, creationflags=watch.NO_WINDOW)
-            subject = r.stdout.strip() if r.returncode == 0 else ''
-        except (OSError, subprocess.SubprocessError):
-            subject = ''
-        self.known[(repo, commit)] = (time.monotonic(), subject)
-        return subject
+        return self.many(repo, [commit])[commit]
 
 
 def previews_folder():
@@ -507,14 +556,16 @@ class Dashboard:
         """The change reports of a project, newest made first: what a link says of each."""
         files = self.report_lists.of(path)
         told = self.logs.compared(path) if files else {}
+        named = {file: REPORT_NAME.match(file) for file in files}
+        subjects = self.subjects.many(path, [m.group(3) for m in named.values() if m])
         out = []
         for file, f in files.items():
-            m = REPORT_NAME.match(file)
+            m = named[file]
             made, at, size = made_of(f, m)
             rev1, rev2 = m.group(2, 3) if m else (None, None)
             from_name = '' if not m else f'{rev1} to {rev2}' if rev1 else f'parent of {rev2} to {rev2}'
             out.append({'href': f'/report/{urllib.parse.quote(name)}/{urllib.parse.quote(file)}',
-                        'title': (self.subjects.of(path, rev2) or rev2) if m else file,
+                        'title': (subjects[rev2] or rev2) if m else file,
                         'made': made, 'at': at, 'compared': told.get(file) or from_name, 'bytes': size})
         return sorted(out, key=lambda r: (r['at'], r['href']), reverse=True)
 

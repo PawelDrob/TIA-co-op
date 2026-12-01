@@ -98,8 +98,9 @@ changes.
 
 So a round with nothing changed opens no file, asks no address, starts no process, and lists the projects root, the
 sessions folder and the folders of the records, each once, and no other. status_project takes the model and the
-previews of the last round and opens no file either; it asks git for the commit subject of each change report once,
-and for one git did not give again after a minute (the dashboard's Subjects), the only process the worker starts.
+previews of the last round and opens no file either; it asks git for the commit subjects of a project's change
+reports once, and for one git did not give again after a minute (the dashboard's Subjects): one git process for them
+all (dashboard.commit_subjects), run with the lock of the Status let go, the only process the worker starts.
 
 What is kept, and when it is let go. Windows gives a process's number again, to another process: what is kept of a
 process is let go once the process with its number is another.
@@ -302,6 +303,7 @@ class TiaDashboard(dashboard.Dashboard):
 
     def __init__(self, procs, root, now=None, clock=time.monotonic):
         super().__init__(procs, dashboard.NoHerdr(), root, now=now, start_run=_no_run)
+        self.subjects = KnownSubjects()
         self.files = Files()
         self.logs = Logs()
         self.report_lists = ReportLists()
@@ -419,11 +421,24 @@ class TiaDashboard(dashboard.Dashboard):
 
     def full_reports(self, name, path):
         """The dashboard's change reports of a project with the file of each: [(report, its path)]. The folder is
-        listed again only when it changed (ReportLists), the tool logs as in a round (Logs), and git asked for a
-        commit's subject once, one it did not give again after a minute (Subjects)."""
+        listed again only when it changed (ReportLists), the tool logs as in a round (Logs); a commit's subject as
+        git gave it (KnownSubjects), git not asked."""
         files = self.report_lists.of(path)
         return [(r, str(files[file])) for r in dashboard.Dashboard.reports(self, name, path)
                 for file in [urllib.parse.unquote(r['href'].rsplit('/', 1)[-1])] if file in files]
+
+    def subjects_due(self, path):
+        """The commits of the change reports of the repo at path whose subject git is to be asked for (Subjects.due)."""
+        return self.subjects.due(path, [m.group(3) for f in self.report_lists.of(path)
+                                        for m in [dashboard.REPORT_NAME.match(f)] if m])
+
+
+class KnownSubjects(dashboard.Subjects):
+    """The dashboard's subjects as git gave them, git never asked: Status.project asks it outside the Status's lock,
+    and puts what it gave. A commit not asked yet has no subject, as one git did not name."""
+
+    def many(self, repo, commits):
+        return {c: (self.known.get((repo, c)) or (0, ''))[1] for c in commits}
 
 
 # a preview's server that gave no answer is asked again this many seconds later, then twice as long each time, at most;
@@ -458,11 +473,13 @@ def _no_run(repo):
 
 class Status:
     """The TIA dashboard of the worker, of the projects root last asked for (dashboards). procs: the process table
-    (None: this machine's); now: the clock of the rounds (tests)."""
+    (None: this machine's); now: the clock of the rounds (tests). snapshot and project may be called on two threads:
+    each reads and keeps under lock, and project asks git with the lock let go."""
 
     def __init__(self, procs=None, now=None):
         self._procs, self.now, self.dashboards = procs, now, {}
         self.settings = None        # (its stamp or None, read at, projectsRoot, why it does not read)
+        self.lock = threading.Lock()
 
     def procs(self):
         if self._procs is None:
@@ -497,6 +514,10 @@ class Status:
         return self.dashboards[root]
 
     def snapshot(self, projects_root=None, workspace=None):
+        with self.lock:
+            return self._snapshot(projects_root, workspace)
+
+    def _snapshot(self, projects_root, workspace):
         try:
             tia_dashboard = self.dashboard_of(projects_root)
         except state.SettingsUnreadable as ex:
@@ -528,9 +549,28 @@ class Status:
                 'opened': opened, 'words': dict(WORDS, noneHow=dashboard.no_project_how(tia_dashboard.root))}
 
     def project(self, name, projects_root=None):
-        tia_dashboard = self.dashboard_of(projects_root)
+        """The project's parts. The subjects of its change reports that git is to be asked for are asked in one go
+        (dashboard.commit_subjects) with the lock let go, so that a snapshot is answered meanwhile."""
+        with self.lock:
+            tia_dashboard = self.dashboard_of(projects_root)
+            p = self._found(tia_dashboard, name)
+            due = tia_dashboard.subjects_due(p['path']) if p else []
+        if due:
+            got = dashboard.commit_subjects(p['path'], due)
+        with self.lock:
+            if due:
+                tia_dashboard.subjects.put(p['path'], due, got)
+            return self._project(tia_dashboard, name)
+
+    @staticmethod
+    def _found(tia_dashboard, name):
+        """The project of that name in the last round (one made first if none was), None for a name no project has."""
         m = tia_dashboard.model or tia_dashboard.read()
-        p = next((p for p in m['found'] if p['name'] == name), None)
+        return next((p for p in m['found'] if p['name'] == name), None)
+
+    def _project(self, tia_dashboard, name):
+        p = self._found(tia_dashboard, name)
+        m = tia_dashboard.model
         if p is None:
             return {'name': name, 'found': False}
         now = m['now']

@@ -3,8 +3,8 @@
 (from the clone's folder, on its .venv's python)
 
 The worker of the VS Code extension: JSON-RPC 2.0 requests, one line of JSON each, on stdin, and the answers on stdout,
-one line each, in the order the requests came but for status_snapshot, answered beside the others (server.py). What
-else is said goes to stderr. It ends when stdin ends.
+one line each, in the order the requests came but for status_snapshot and status_project, each answered on a thread
+of its own (server.py). What else is said goes to stderr. It ends when stdin ends.
 --cache-dir: the folder of the diff cache, diff-cache.sqlite (default %LOCALAPPDATA%\\tia-co-op). The methods and what
 they answer are in the head of __init__.py.
 """

@@ -18,14 +18,17 @@
 // Started as <clone>\.venv\Scripts\python.exe -X utf8 -m TiaVsCode.worker [--cache-dir FOLDER] in the clone's folder,
 // with no name git reads a repo from in its environment (python.processEnv). The clone is asked for at each start
 // and by cloneChanged(), which the extension calls when tiaCoop.clonePath or the workspace's folders change. Each
-// request has an id of its own and its answer is matched by it. The worker answers status_snapshot beside the
-// others, and the others one at a time in the order they came (server.py). A request's time runs only while it is
-// the oldest one waiting, not while an older one waits (TIMEOUTS). A request out of time is refused with
-// WorkerTimeout, and the worker, busy with it, is ended and replaced at once by a new one that gets the others;
-// every method only reads, so asking again is safe. The worker's stderr goes to the log a line each. A worker that
+// request has an id of its own and its answer is matched by it. The worker answers in three lanes, each one request
+// at a time in the order they came: status_snapshot, status_project, and the draws, every other method (server.py).
+// A request's time runs only while it is the oldest one waiting in its lane, not while an older one waits
+// (TIMEOUTS). A request out of time is refused with WorkerTimeout. A draw's: the worker, busy with it, is ended and
+// replaced at once by a new one that gets the others; every method only reads, so asking again is safe. A
+// status_snapshot's or status_project's: the worker goes on, its manifests and the draws it runs with it, and the
+// answer that comes after is dropped; the next request of that lane out of time too, with no answer of the lane
+// between, ends and replaces it as a draw's does. The worker's stderr goes to the log a line each. A worker that
 // cannot start (SetupError) is logged at each try, of a request, of restart() or after a backoff, and refuses every
 // request waiting with it; it counts as no end, and the next request or restart() tries again. When the worker ends
-// unasked, the request it was answering (the oldest sent, a snapshot only when no other was sent) is refused with
+// unasked, the request it was answering (the oldest draw sent, else the oldest sent) is refused with
 // WorkerStopped and what it said last on stderr, and a new worker starts after BACKOFF[n] for the nth end in a row,
 // the others sent to it; at the end after the last of BACKOFF, with no answer between, the client gives up: every
 // request is refused with WorkerGaveUp, saying so, until restart() or another clone. A new worker has none of the
@@ -58,7 +61,10 @@ export const DEFAULT_TIMEOUT = 30_000;
 export const BACKOFF: readonly number[] = [500, 1_000, 2_000, 4_000, 8_000];
 const STOP_GRACE = 3_000;       // ms a worker has to end once its stdin is closed
 const STDERR_KEPT = 20;         // the last lines of stderr an end unasked is told with
-const BESIDE = 'status_snapshot';   // the method the worker answers beside the others (server.py)
+// The lanes the worker answers in, each on a thread of its own (server.py): a method's, else the draws'
+const LANES: Readonly<Record<string, string>> = { status_snapshot: 'snapshot', status_project: 'project' };
+const DRAWS = 'draws';
+const laneOf = (method: string): string => LANES[method] ?? DRAWS;
 
 export type Log = (level: 'info' | 'warn' | 'error', text: string) => void;
 
@@ -82,8 +88,8 @@ export class WorkerError extends Error {
 }
 
 export class WorkerTimeout extends Error {
-    constructor(readonly method: string, readonly ms: number) {
-        super(`The worker took more than ${ms / 1000} s over ${method}, and was started again.`);
+    constructor(readonly method: string, readonly ms: number, readonly restarted = true) {
+        super(`The worker took more than ${ms / 1000} s over ${method}${restarted ? ', and was started again' : ''}.`);
         this.name = 'WorkerTimeout';
     }
 }
@@ -127,6 +133,10 @@ export class WorkerClient {
     private lastClone?: string;       // the clone the last worker was started on, or tried
     private disposed = false;
     private stderrTail: string[] = [];
+    // of the worker that runs: the ids of the status requests refused for their time, whose answer may still come,
+    // by their lane; the lanes whose last request ran out of time with no answer of the lane since
+    private late = new Map<number, string>();
+    private stuck = new Set<string>();
     private readonly spawn: Spawn;
     private readonly timeouts: Readonly<Record<string, number>>;
     private readonly backoff: readonly number[];
@@ -182,7 +192,7 @@ export class WorkerClient {
     }
 
     statusSnapshot(projectsRoot?: string, workspace?: string[]): Promise<StatusSnapshot> {
-        return this.request(BESIDE, { ...projectsRoot ? { projectsRoot } : {}, ...workspace ? { workspace } : {} });
+        return this.request('status_snapshot', { ...projectsRoot ? { projectsRoot } : {}, ...workspace ? { workspace } : {} });
     }
 
     statusProject(name: string, projectsRoot?: string): Promise<ProjectStatus> {
@@ -280,6 +290,8 @@ export class WorkerClient {
         }
         this.proc = proc;
         this.stderrTail = [];
+        this.late = new Map();
+        this.stuck = new Set();
         let ended = false;
         const end = (how: string) => {
             if (!ended) {
@@ -318,12 +330,20 @@ export class WorkerClient {
             return;
         }
         const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
+        const late = typeof msg.id === 'number' ? this.late.get(msg.id) : undefined;
+        if (late) {
+            this.late.delete(msg.id as number);
+            this.stuck.delete(late);
+            this.opts.log('info', `worker: the answer of a request refused for its time, dropped: ${line.slice(0, 200)}`);
+            return;
+        }
         if (!p) {
             this.opts.log('warn', `worker: an answer to no request waiting: ${line.slice(0, 200)}`);
             return;
         }
         clearTimeout(p.timer);
         this.pending.delete(p.id);
+        this.stuck.delete(laneOf(p.method));
         this.endsInARow = 0;
         if (msg.error) {
             p.reject(new WorkerError(msg.error.code, msg.error.message, p.method));
@@ -333,22 +353,38 @@ export class WorkerClient {
         this.armOldest();
     }
 
+    // Run the time of the oldest request sent in each lane
     private armOldest(): void {
-        const oldest = this.pending.values().next().value;
-        if (oldest && oldest.sent && !oldest.timer) {
-            oldest.timer = setTimeout(() => this.onTimeout(oldest), oldest.ms);
+        const seen = new Set<string>();
+        for (const p of this.pending.values()) {
+            const lane = laneOf(p.method);
+            if (!seen.has(lane)) {
+                seen.add(lane);
+                if (p.sent && !p.timer) {
+                    p.timer = setTimeout(() => this.onTimeout(p), p.ms);
+                }
+            }
         }
     }
 
+    // A draw's, or a status request's while its lane is stuck: the worker is replaced. Else the worker goes on
     private onTimeout(p: Pending): void {
         if (this.pending.get(p.id) !== p) {
             return;
         }
         this.pending.delete(p.id);
-        const e = new WorkerTimeout(p.method, p.ms);
+        const lane = laneOf(p.method);
+        const goesOn = lane !== DRAWS && !this.stuck.has(lane);
+        const e = new WorkerTimeout(p.method, p.ms, !goesOn);
         this.opts.log('warn', e.message);
         p.reject(e);
-        this.replace(true);
+        if (goesOn) {
+            this.stuck.add(lane);
+            this.late.set(p.id, lane);
+            this.armOldest();
+        } else {
+            this.replace(true);
+        }
     }
 
     // A new worker in place of the one that runs, asked for: the requests waiting go to the new one. hung: the old
@@ -373,7 +409,7 @@ export class WorkerClient {
         const said = this.stderrTail.length ? `\n${this.stderrTail.join('\n')}` : '';
         this.opts.log('error', `worker ${how}${said}`);
         const sent = [...this.pending.values()].filter((p) => p.sent);
-        const answering = sent.find((p) => p.method !== BESIDE) ?? sent[0];
+        const answering = sent.find((p) => laneOf(p.method) === DRAWS) ?? sent[0];
         if (answering) {
             clearTimeout(answering.timer);
             this.pending.delete(answering.id);

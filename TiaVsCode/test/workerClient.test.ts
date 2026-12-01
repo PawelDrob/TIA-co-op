@@ -140,6 +140,64 @@ test('a request out of time is refused, and a new worker answers the others', as
     assert.ok(lines.some((l) => l.level === 'warn' && /hangs/.test(l.text)));
 });
 
+test('a status_project out of time is refused and the worker goes on: a manifest made before it is answerable, a draw '
+    + 'that runs ends', async (t) => {
+    const { c, workers, lines } = client(t, { timeouts: { status_project: 40 } }, (w, r) => {
+        if (r.method === 'diff_manifest') {
+            w.reply(r.id, { manifest: 'm1' });
+        }
+    });
+    const made = await c.diffManifest('C:/repo', 'HEAD~1', 'HEAD');
+    const draw = c.diffObject(made.manifest, 'block:a>b');
+    const e = await c.statusProject('Line').catch((x) => x);
+    assert.ok(e instanceof WorkerTimeout, String(e));
+    assert.equal(e.message, 'The worker took more than 0.04 s over status_project.');
+    const w = workers[0];
+    w.reply(w.received.find((r) => r.method === 'diff_object')!.id, { html: 'drawn', cached: false });
+    assert.deepEqual(await draw, { html: 'drawn', cached: false }, 'the draw that ran');
+    const again = c.diffObject(made.manifest, 'block:c>d');
+    await delay(5);
+    w.reply(w.received.at(-1)!.id, { html: 'drawn too', cached: true });
+    assert.deepEqual(await again, { html: 'drawn too', cached: true }, 'the manifest, asked of the same worker');
+    assert.equal(workers.length, 1);
+    assert.ok(!w.killed && w.exitCode === null, 'the worker runs');
+    w.reply(w.received.find((r) => r.method === 'status_project')!.id, { found: false });
+    await delay(5);
+    assert.deepEqual(lines.filter((l) => l.level === 'warn').map((l) => l.text), [e.message],
+        'its answer after its time is no answer to nothing waiting');
+});
+
+test("a status_project's time runs beside a draw's: the worker answers each on a thread of its own", async (t) => {
+    const { c, workers } = client(t, { timeouts: { status_project: 40, diff_object: 1000 } });
+    const draw = c.diffObject('m1', 'block:a>b');
+    const e = await c.statusProject('Line').catch((x) => x);
+    assert.ok(e instanceof WorkerTimeout, String(e));
+    workers[0].reply(workers[0].received[0].id, { html: 'drawn', cached: false });
+    assert.deepEqual(await draw, { html: 'drawn', cached: false });
+});
+
+test('a second status_project out of time with no answer of one between: the worker is ended and replaced', async (t) => {
+    const { c, workers } = client(t, { timeouts: { status_project: 40, status_snapshot: 40 } });
+    assert.ok(await c.statusProject('Line').catch((x) => x) instanceof WorkerTimeout);
+    assert.ok(await c.statusSnapshot().catch((x) => x) instanceof WorkerTimeout, 'a snapshot is of its own');
+    assert.equal(workers.length, 1);
+    const e = await c.statusProject('Line').catch((x) => x);
+    assert.equal(e.message, 'The worker took more than 0.04 s over status_project, and was started again.');
+    await delay(5);
+    assert.ok(workers[0].killed || workers[0].exitCode !== null, 'the worker busy with it is ended');
+    assert.equal(workers.length, 2);
+});
+
+test('an answer of status_project between two out of time: the second is refused, the worker goes on', async (t) => {
+    const { c, workers } = client(t, { timeouts: { status_project: 40 } });
+    assert.ok(await c.statusProject('Line').catch((x) => x) instanceof WorkerTimeout);
+    const w = workers[0];
+    w.reply(w.received[0].id, { found: false });       // late: the thread that answers it is not stuck
+    await delay(5);
+    assert.ok(await c.statusProject('Line').catch((x) => x) instanceof WorkerTimeout);
+    assert.equal(workers.length, 1);
+});
+
 test('a worker that ends unasked: the request it answered is refused with what it said, the others go to the next',
     async (t) => {
         const { c, workers, lines } = client(t);

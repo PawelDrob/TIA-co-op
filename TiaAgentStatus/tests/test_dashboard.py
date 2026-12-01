@@ -1589,6 +1589,114 @@ class ACommitsSubject(unittest.TestCase):
             self.assertEqual(dashboard.Subjects().of(str(repos['B']), 'HEAD'), 'in B')
 
 
+class ManySubjects(unittest.TestCase):
+    """The subjects of a repo's commits from one git process, whatever their number."""
+
+    def setUp(self):
+        self.root = tempdir(self)
+        self.first = commit(self.root, 'zz-line', 'Pump: first')
+        self.repo = os.path.join(self.root, 'zz-line')
+        git = ['git', '-C', self.repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', '-c', 'commit.gpgsign=false']
+        self.shorts = [self.first]
+        for i in range(30):
+            subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', f'Step {i}\n\nThe body {i}'], check=True)
+            self.shorts.append(subprocess.run([*git, 'rev-parse', '--short', 'HEAD'], check=True, capture_output=True,
+                                              text=True).stdout.strip())
+        subprocess.run([*git, 'tag', 'v1', self.first], check=True)
+        self.tree = subprocess.run([*git, 'rev-parse', 'HEAD^{tree}'], check=True, capture_output=True,
+                                   text=True).stdout.strip()
+
+    def counted(self):
+        """The git processes started, as a list that grows: (args, what it was given on stdin)."""
+        started, real = [], subprocess.run
+
+        def run(args, *a, **k):
+            if args[:1] == ['git']:
+                started.append((args, k.get('input')))
+            return real(args, *a, **k)
+        patch = mock.patch.object(subprocess, 'run', run)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return started
+
+    def test_known_commits_and_none_of_the_others(self):
+        full = subprocess.run(['git', '-C', self.repo, 'rev-parse', 'HEAD~2'], check=True, capture_output=True,
+                              text=True).stdout.strip()
+        started = self.counted()
+        got = dashboard.commit_subjects(self.repo, [*self.shorts, 'abc1234', self.tree, full, self.shorts[3]])
+        self.assertEqual(1, len(started))
+        want = {self.first: 'Pump: first', full: 'Step 27', **{s: f'Step {i}' for i, s in enumerate(self.shorts[1:])}}
+        self.assertEqual(want, got, 'the subject alone, not the body; a made-up name and a tree left out')
+
+    def test_more_names_of_one_commit(self):
+        """git tells a commit once: a longer hash of it is found by the hash, HEAD and a tag are asked again."""
+        longer = subprocess.run(['git', '-C', self.repo, 'rev-parse', '--short=10', 'HEAD'], check=True,
+                                capture_output=True, text=True).stdout.strip().upper()
+        started = self.counted()
+        got = dashboard.commit_subjects(self.repo, [*self.shorts, longer, 'HEAD', 'v1'])
+        self.assertEqual((2, 'HEAD\nv1\n'), (len(started), started[1][1]))
+        self.assertEqual(('Step 29', 'Step 29', 'Pump: first', 34), (got[longer], got['HEAD'], got['v1'], len(got)))
+
+    def test_none_asked_starts_no_process(self):
+        started = self.counted()
+        self.assertEqual({}, dashboard.commit_subjects(self.repo, []))
+        self.assertEqual([], started)
+
+    def test_a_folder_that_is_no_repo_gives_none(self):
+        self.assertEqual({}, dashboard.commit_subjects(tempdir(self), ['HEAD', self.first]))
+
+    def test_a_project_of_many_reports_asks_git_once_and_a_commit_git_does_not_know_after_a_minute(self):
+        for s in [*self.shorts, 'abc1234']:
+            report(self.root, 'zz-line', f'2026-10-30_{s}.html')
+        d = dashboard.Dashboard(FakeProcesses(), dashboard.NoHerdr(), self.root, now=lambda: NOW)
+        started = self.counted()
+        titles = {r['href'].rsplit('_', 1)[1][:-5]: r['title'] for r in d.reports('zz-line', self.repo)}
+        self.assertEqual(1, len(started))
+        self.assertEqual(('Pump: first', 'Step 29', 'abc1234'), (titles[self.first], titles[self.shorts[-1]],
+                                                                 titles['abc1234']))
+        d.reports('zz-line', self.repo)
+        self.assertEqual(1, len(started), 'all known, or not known a minute yet')
+        asked_at, subject = d.subjects.known[(self.repo, 'abc1234')]
+        d.subjects.known[(self.repo, 'abc1234')] = (asked_at - dashboard.SUBJECT_RETRY_SECONDS, subject)
+        d.reports('zz-line', self.repo)
+        self.assertEqual((2, 'abc1234\n'), (len(started), started[1][1]), 'only the one not known')
+
+    def test_a_subject_asked_while_the_callers_stdin_waits_for_a_line(self):
+        """The worker reads its requests from stdin on its main thread. Its stdin is a named pipe from node, whose end
+        the worker reads without overlapping: a git that took that stdin waited for the next line, up to its own time
+        limit of 10 s (ticket tia-vscode 33). A pipe of Python's own (CreatePipe) does not show it."""
+        import _winapi
+        import msvcrt
+        script = ('import os, sys, threading, time\n'
+                  'from TiaAgentStatus import dashboard\n'
+                  'def ask():\n'
+                  '    t = time.monotonic()\n'
+                  '    try:\n'
+                  '        print(repr(dashboard.Subjects().of(sys.argv[1], "HEAD")), flush=True)\n'
+                  '    finally:\n'
+                  '        print(round(time.monotonic() - t, 1), flush=True)\n'
+                  '        os._exit(0)\n'
+                  'threading.Thread(target=ask).start()\n'
+                  'sys.stdin.buffer.readline()\n')
+        name = '\\\\.\\pipe\\agent-status-test-%d-%d' % (os.getpid(), threading.get_ident())
+        server = _winapi.CreateNamedPipe(name, _winapi.PIPE_ACCESS_DUPLEX | _winapi.FILE_FLAG_OVERLAPPED, 0, 1, 65536,
+                                         65536, 0, _winapi.NULL)
+        self.addCleanup(_winapi.CloseHandle, server)
+        write_attributes = 0x100
+        end = _winapi.CreateFile(name, _winapi.GENERIC_READ | write_attributes, 0, _winapi.NULL, _winapi.OPEN_EXISTING,
+                                 0, _winapi.NULL)
+        fd = msvcrt.open_osfhandle(end, os.O_RDONLY)
+        try:
+            p = subprocess.Popen([sys.executable, '-X', 'utf8', '-c', script, self.repo], stdin=fd,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=reportrun.TOOLS)
+        finally:
+            os.close(fd)
+        out, err = p.communicate(timeout=30)
+        subject, seconds = (out.splitlines() + ['', ''])[:2]
+        self.assertEqual("'Step 29'", subject, err)
+        self.assertLess(float(seconds), 5, 'git waited for a line on the stdin of its caller')
+
+
 class Rounds(unittest.TestCase):
     """The rounds after the first, on a made-up clock: (when each started, how long the waits before it were)."""
 

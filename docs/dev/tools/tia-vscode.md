@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the custom editor and its selectors, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T02:12:26-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T16:42:49-05:00 }
 ---
 
 # TiaVsCode internals
@@ -43,7 +43,7 @@ One process per VS Code window: `<clone>\.venv\Scripts\python.exe -X utf8 -m Tia
 | `status_snapshot(projectsRoot, workspace)` | What the TIA dashboard shows, across every project under the projects root | The views of the agents, polled |
 | `status_project(name, projectsRoot)` | The dashboard's parts of one project | A TIA Status tab, Change Reports |
 
-The worker answers `status_snapshot` on a thread of its own, so the views of the agents do not wait for a draw, and every other request on one thread, one at a time in the order they came. An answer may so come before that of an older request, and the client matches each by its id. A request has a time limit by its method (`TIMEOUTS` in `workerClient.ts`), which runs only while it is the oldest one waiting. A request out of time ends the worker and starts a new one, which gets the requests still waiting: every method only reads, so asking again is safe. A worker that ends unasked is started again after a back-off that grows with each end in a row; once the back-offs (`BACKOFF`) are spent, the client gives up until **TIA: Restart the worker** or another clone.
+The worker answers on three threads, each one request at a time in the order they came: `status_snapshot`, `status_project`, and every other request, the draws. An answer may so come before that of an older request, and the client matches each by its id. `status_project` asks git for the subjects of a project's change reports in one `git log --stdin`. It reads the dashboard under a lock it shares with `status_snapshot`, and lets the lock go while git runs, so neither a draw nor a snapshot waits for it. A request has a time limit by its method (`TIMEOUTS` in `workerClient.ts`), which runs only while it is the oldest one waiting on its thread. A draw out of time ends the worker and starts a new one, which gets the requests still waiting: every method only reads, so asking again is safe. A `status_snapshot` or `status_project` out of time is refused and the worker goes on, with its manifests; a second one of the same kind out of time, with no answer of that kind between, ends the worker as a draw's does. A worker that ends unasked is started again after a back-off that grows with each end in a row; once the back-offs (`BACKOFF`) are spent, the client gives up until **TIA: Restart the worker** or another clone.
 
 A manifest lives in the worker that made it: a new worker answers `diff_object` of an old one with `-32001`, and a working tree changed since the manifest with `-32002`. The view then asks for the manifest again.
 

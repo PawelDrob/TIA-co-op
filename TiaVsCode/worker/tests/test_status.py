@@ -201,6 +201,67 @@ class OneProject(unittest.TestCase):
         self.assertIn('Preview', [p['name'] for p in self.s.snapshot(self.root)['projects']])
 
 
+class ManyReports(unittest.TestCase):
+    """status_project of a project with a report of each of 40 commits, and of one git does not know."""
+
+    def setUp(self):
+        self.root = tempdir(self)
+        self.repo = os.path.join(self.root, 'zzPlant')
+        git = ['git', '-C', self.repo, '-c', 'user.name=x', '-c', 'user.email=x@example.com', '-c', 'commit.gpgsign=false']
+        subprocess.run(['git', 'init', '-q', self.repo], check=True)
+        reports = os.path.join(self.repo, 'changes', 'reports')
+        os.makedirs(reports)
+        self.shorts = []
+        for i in range(40):
+            subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', f'Step {i}'], check=True)
+            self.shorts.append(subprocess.run([*git, 'rev-parse', '--short', 'HEAD'], check=True, capture_output=True,
+                                              text=True).stdout.strip())
+        for s in [*self.shorts, 'abc1234']:
+            with open(os.path.join(reports, f'2026-10-30_{s}.html'), 'w', encoding='utf-8') as f:
+                f.write('<html>a report</html>')
+        self.s = status.Status(FakeProcesses(), lambda: NOW)
+
+    def started(self):
+        """The git processes the next status_project of zzPlant starts, and its titles."""
+        started, real = [], subprocess.run
+
+        def run(args, *a, **k):
+            if args[:1] == ['git']:
+                started.append(args)
+            return real(args, *a, **k)
+        with mock.patch.object(subprocess, 'run', run):
+            got = self.s.project('zzPlant', self.root)
+        return len(started), {r['path'].rsplit('_', 1)[1][:-5]: r['title'] for r in got['reports']}
+
+    def test_one_git_process_first_and_none_again(self):
+        n, titles = self.started()
+        self.assertEqual(1, n)
+        self.assertEqual({**{s: f'Step {i}' for i, s in enumerate(self.shorts)}, 'abc1234': 'abc1234'}, titles)
+        self.assertEqual((0, titles), self.started())
+
+    def test_a_commit_git_does_not_know_is_asked_alone_after_a_minute(self):
+        self.started()
+        known = self.s.dashboards[self.root].subjects.known
+        asked_at, subject = known[(self.repo, 'abc1234')]
+        known[(self.repo, 'abc1234')] = (asked_at - dashboard.SUBJECT_RETRY_SECONDS, subject)
+        n, titles = self.started()
+        self.assertEqual((1, 'abc1234'), (n, titles['abc1234']))
+
+    def test_git_runs_while_a_snapshot_reads(self):
+        """status_project holds the Status's lock while it reads, not while git runs: a snapshot is answered then."""
+        real, seen = dashboard.commit_subjects, []
+
+        def slow(repo, names):
+            snapshot = threading.Thread(target=lambda: seen.append(self.s.snapshot(self.root)['projects'][0]['name']))
+            snapshot.start()
+            snapshot.join(10)
+            return real(repo, names)
+        with mock.patch.object(dashboard, 'commit_subjects', slow):
+            got = self.s.project('zzPlant', self.root)
+        self.assertEqual(['zzPlant'], seen, 'the snapshot was answered while git ran')
+        self.assertEqual('Step 0', next(r['title'] for r in got['reports'] if r['path'].endswith(self.shorts[0] + '.html')))
+
+
 class Reads(unittest.TestCase):
     """A round reads no file that has not changed, asks no address that answered while its record is the same, and
     starts no process (the table in status.py's head). Asked as the extension asks: no projectsRoot, the bridge's
@@ -390,8 +451,7 @@ class Reads(unittest.TestCase):
             asked_at - dashboard.SUBJECT_RETRY_SECONDS, subject)
         due = self.project('NoBridge')['reportsKey']
         self.assertNotEqual(again, due, 'git is to be asked again')
-        given = subprocess.CompletedProcess([], 0, stdout='Pump interlock\n', stderr='')
-        with mock.patch.object(subprocess, 'run', return_value=given):
+        with mock.patch.object(dashboard, 'commit_subjects', return_value={'b764f2c': 'Pump interlock'}):
             self.assertEqual('Pump interlock', self.s.project('NoBridge')['reports'][0]['title'])
         self.assertNotIn(self.project('NoBridge')['reportsKey'], (key, again, due))
 
