@@ -4,7 +4,7 @@
 //   ChangesTree     the tree's data: with one repo, its two sections; with several, a node per repo holding them,
 //                   open for a repo a workspace folder lies in, closed for any other, one VS Code's Git has open
 //                   (Repos.ofFolder), so that a folder of many repos reads none until a person opens one: the worker
-//                   reads one repo at a time, about 0.4 s each.
+//                   reads one repo at a time, about 0.3 s each.
 //                   Staged Changes: diff_manifest HEAD -> STAGED, shown when it has an entry or failed; in a repo with
 //                   no commit a line saying it lists nothing until the first commit. Changes: STAGED -> WORKTREE,
 //                   always, "No changes." when empty. Each section holds the groups of tiaTree.groups, their

@@ -756,7 +756,7 @@ class Manifests(Repo):
         """The worker's top, its two commits and their labels; the report and the HMI part ask nothing of them."""
         commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
         seen = asked(lambda: self.manifest('HEAD~1', 'HEAD'))
-        self.assertEqual(2, sum(c[0] == 'rev-parse' for c in seen), seen)        # each asking: 9; one call each: 5
+        self.assertEqual(2, sum(c[0] == 'rev-parse' for c in seen), seen)
 
     def test_another_reading_of_the_same_commits_lists_and_reads_nothing_of_them(self):
         commit(self.repo, {A: CHANGED_A, FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
@@ -932,27 +932,78 @@ class Processes(Repo):
     of one worker, the first in a process that kept nothing."""
     GREPS = ['grep'] * 4             # a side's two greps of SimaticML (paths()), on both sides
 
+    HEAD_TO_STAGED = [['rev-parse', 'write-tree', 'commit-tree', 'ls-tree', 'ls-tree', 'diff', 'grep', 'grep',
+                       'cat-file'], ['rev-parse', 'write-tree'], ['rev-parse']]
+
     def setUp(self):
         super().setUp()
         commit(self.repo, {A: CHANGED_A, TAGS: table('Plant', tag('run', '%M1.1')), MAIN: MAIN_XML,
                            FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
-        _put(self.repo, {B: SRC.replace('"T"', '"B"').replace('#a', '#b'), DOOR: screen('Door', 11, rect('door', left=9))})
-        _git(self.repo, 'add', B, DOOR)
-        _put(self.repo, {A: SRC, 'plc/blocks/Untracked.s7dcl': SRC.replace('"T"', '"U"')})
+        self.changed(self.repo)
 
-    def processes(self, rev1, rev2):
-        """The commands of each of three manifests of rev1 and rev2 by one worker in a process that kept nothing."""
+    def changed(self, repo):
+        """A block and a screen staged, a block changed and one untracked in the working tree."""
+        _put(repo, {B: SRC.replace('"T"', '"B"').replace('#a', '#b'), DOOR: screen('Door', 11, rect('door', left=9))})
+        _git(repo, 'add', B, DOOR)
+        _put(repo, {A: SRC, 'plc/blocks/Untracked.s7dcl': SRC.replace('"T"', '"U"')})
+
+    def processes(self, rev1, rev2, w=None, **more):
+        """The commands of each of three manifests of rev1 and rev2 by one worker (w, else a new one) in a process that
+        kept nothing."""
         with kept_nothing():
-            w = worker(self)
-            return [[c[0] for c in asked(lambda: self.manifest(rev1, rev2, w=w))] for _ in range(3)]
+            w = w or worker(self)
+            return [[c[0] for c in asked(lambda: self.manifest(rev1, rev2, w=w, **more))] for _ in range(3)]
 
     def test_head_to_staged(self):
         """The index made a commit, the two commits listed, their diff, the greps and one git cat-file for all their
-        files; the second time the index as git write-tree wrote it, with its tree added; from the third its bytes as
-        they were, the same commit: the manifest kept."""
-        self.assertEqual([['rev-parse', 'write-tree', 'commit-tree', 'ls-tree', 'ls-tree', 'diff', 'grep', 'grep',
-                           'cat-file'], ['rev-parse', 'write-tree'], ['rev-parse']],
-                         self.processes('HEAD', changes.STAGED))
+        files; the second time the index as git write-tree wrote it, with its tree added, and the commit git
+        commit-tree made of it a file already (changes.staged_id); from the third its bytes as they were, the same
+        commit: the manifest kept."""
+        self.assertEqual(self.HEAD_TO_STAGED, self.processes('HEAD', changes.STAGED))
+
+    def test_head_to_staged_of_a_sha256_repo(self):
+        """Its commit's id is of sha256: the second time no git commit-tree either."""
+        repo = os.path.join(self.tmp, 'Sha256')
+        os.makedirs(repo)
+        _git(repo, 'init', '-q', '--object-format=sha256')
+        _git(repo, 'config', 'core.autocrlf', 'false')
+        commit(repo, FIRST, 'one')
+        commit(repo, {A: CHANGED_A, TAGS: table('Plant', tag('run', '%M1.1')), MAIN: MAIN_XML,
+                      FILLER: screen('Filler', 10, rect('lamp', left=40), template='Main')})
+        self.changed(repo)
+        self.assertEqual(self.HEAD_TO_STAGED, self.processes('HEAD', changes.STAGED, repo=repo))
+
+    def test_head_to_staged_of_a_linked_worktree(self):
+        """Its own index, its objects those of the repo's common git folder."""
+        other = os.path.join(self.tmp, 'Other')
+        _git(self.repo, 'worktree', 'add', '-q', other)
+        self.changed(other)
+        self.assertEqual(self.HEAD_TO_STAGED, self.processes('HEAD', changes.STAGED, repo=other))
+
+    def test_head_to_staged_packed(self):
+        """The commit of the index packed, no file of its own: git commit-tree makes it again, the same commit. git gc
+        packs a commit no ref names in its cruft pack, and git commit-tree writes it as a file again; of another pack
+        it writes none, and git commit-tree runs each time until the index changes."""
+        def packed_by_gc(staged):
+            _git(self.repo, 'gc', '-q', '--cruft')
+
+        def packed(staged):
+            pack = os.path.join(self.repo, '.git', 'objects', 'pack', 'pack')
+            subprocess.run(['git', '-C', self.repo, 'pack-objects', '-q', pack], input=staged.encode(), check=True,
+                           capture_output=True)
+            _git(self.repo, 'prune-packed')
+        made = ['rev-parse', 'write-tree', 'commit-tree']
+        for pack, again in ((packed_by_gc, [made, ['rev-parse'], ['rev-parse']]), (packed, [made] * 3)):
+            with self.subTest(pack.__name__):
+                w = worker(self)
+                _put(self.repo, {'notes/%s.txt' % pack.__name__: 'x\n'})       # another index, another commit
+                _git(self.repo, 'add', 'notes')
+                self.processes('HEAD', changes.STAGED, w=w)
+                staged = next(reversed(w.changes._manifests.values())).commits[1]
+                pack(staged)
+                self.assertFalse(os.path.exists(os.path.join(self.repo, '.git', 'objects', staged[:2], staged[2:])))
+                self.assertEqual(again, self.processes('HEAD', changes.STAGED, w=w))
+                self.assertEqual(staged, next(reversed(w.changes._manifests.values())).commits[1])
 
     def test_staged_to_the_working_tree(self):
         """The working tree listed, its untracked files marked in the listing, and hashed each time, as it may have
