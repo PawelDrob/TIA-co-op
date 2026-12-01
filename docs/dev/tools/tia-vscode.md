@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the custom editor and its selectors, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T16:51:32-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T16:56:11-05:00 }
 ---
 
 # TiaVsCode internals
@@ -47,7 +47,7 @@ The worker answers on three threads, each one request at a time in the order the
 
 A manifest lives in the worker that made it: a new worker answers `diff_object` of an old one with `-32001`, and a working tree changed since the manifest with `-32002`. The view then asks for the manifest again.
 
-Most of a manifest's time is git starting, 10 to 20 ms a process, so it starts few: one `git rev-parse` for the repo and its commits, the index made a commit again only when the index changed, the working tree listed and hashed once, and one `git cat-file --batch` for all the files it reads. A read of TIA Changes asked again with nothing changed is then five processes, the working tree's hash the longest; the head of `worker\changes.py` has the rest.
+Most of a manifest's time is git starting, 10 to 20 ms a process, so it starts few: one `git rev-parse` for the repo and its commits, the index made a commit again only when it or HEAD changed, the working tree listed and hashed once, and one `git cat-file --batch` for all the files it reads. A read of TIA Changes asked again with nothing changed is then five processes, the working tree's hash the longest; the head of `worker\changes.py` has the rest.
 
 ## The diff cache
 

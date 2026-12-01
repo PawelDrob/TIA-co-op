@@ -108,7 +108,9 @@ _through = threading.local()    # held: (root, output) of the thread's reads of 
 @contextlib.contextmanager
 def through(root, output):
     """Every read of blobs in root by this thread through output(oids), until the block ends: what git cat-file --batch
-    prints of oids, as one process of the caller's prints it (TiaChangeReports.source.Batch), None when it cannot."""
+    prints of oids, as one process of the caller's prints it (TiaChangeReports.source.Batch), None when it cannot.
+    It and _cat_batch are the twins of TiaChangeReports.source's batch and cat_batch, as this package does not import
+    that one; a caller holds both for one process (TiaVsCode.worker.changes)."""
     held = getattr(_through, 'held', None)
     _through.held = (root, output)
     try:

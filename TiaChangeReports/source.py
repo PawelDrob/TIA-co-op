@@ -802,15 +802,15 @@ def _changed_in_working_tree(snap, work_files, known=None):
     return (set(tree) | set(files)) - {p for p, oid in zip(files, ids) if tree.get(p) == oid}
 
 
-def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, state=None, others=None):
+def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, state=None, untracked=None):
     """Two revisions of a repo (rev2 None: its working tree), each restricted to the blocks with a changed file, read
     alike: a file one side leaves out and the other reads would be a block deleted or new that nobody touched.
     work: (files, ids) of a caller that read the working tree already, repo being the top of its repo: its files as
     _working_files lists them and the blob ids it hashed of them, so that it is listed and hashed once. labels:
     (before, after) of a caller that resolved rev1 and rev2 to commits, repo being the top of its repo: what the page
     calls them (after's None for the working tree), so that git is asked nothing more of them. state: the repo's
-    state (repo_state) of a caller that read it for this pair, to keep what is read of the commits under. others: with
-    work, the untracked files as git ls-files --others --exclude-standard lists them, which the caller listed too."""
+    state (repo_state) of a caller that read it for this pair, to keep what is read of the commits under. untracked:
+    with work, the untracked files as git ls-files --others --exclude-standard lists them, which the caller listed too."""
     before = GitSnapshot(repo, rev1, _repo_info=(os.path.abspath(repo), '') if labels else None,
                          label=labels and labels[0], state=state)
     after = GitSnapshot(repo, rev2, _repo_info=(before._top, before.prefix), label=labels and labels[1], state=state)
@@ -821,9 +821,9 @@ def git_snapshots(repo, rev1, rev2=None, work=None, labels=None, state=None, oth
     if rev2 is None:
         changed = _changed_in_working_tree(before, after._work_files(), work and work[1])
         tracked = _names(_git(before.root, *diff))
-        if others is None or work is None:
-            others = _names(_git(before.root, 'ls-files', '-z', '--others', '--exclude-standard'))
-        others = tracked + list(others)
+        if untracked is None or work is None:
+            untracked = _names(_git(before.root, 'ls-files', '-z', '--others', '--exclude-standard'))
+        others = tracked + list(untracked)
         changed |= {p for p in others if not p.endswith(LOADED)}    # by git's word: what no block reads
     else:
         changed = _names(_git(before.root, *(diff + [rev2])))

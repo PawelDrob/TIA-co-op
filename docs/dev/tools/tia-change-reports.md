@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T16:34:30-05:00 }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T16:56:11-05:00 }
 ---
 
 # TiaChangeReports internals
@@ -23,7 +23,7 @@ Two states of a project go in, and one self-contained HTML page of what changed 
 
 Both block formats read into one model, so an OB compares and draws like any other block. Sides come as two files, two folders or two git revisions (`source.py`: a revision through one `git ls-tree` and `git cat-file --batch`). A file of a revision counts as an export by what `git grep -a` finds in it, which reads every file as text, whatever its attributes or bytes say.
 
-**What is kept.** The VS Code worker reads the same commits again and again, so it gives the report the repo's state: its git folder and its replacements (`refs/replace/`), under which the process keeps what git says of a commit named by its full id and of a blob by its id: a commit's listing, a blob's bytes, and what a grep found in a file, by the file's path and blob id; the HMI part (`hmipreview.sides`) keeps its own listings and blobs under the same state. A caller that gives no state keeps nothing of git, and a name such as `HEAD` is asked each time. The HMI comparison keeps what it read of a document by the document's bytes, in any process. Each store keeps the newest up to a limit, the constant beside it in `TiaChangeReports/source.py`, `TiaHmiGenerator/hmipreview/sides.py` and `TiaHmiGenerator/hmipreview/changes.py`. A caller may also hold one `git cat-file --batch` for all the blobs it reads (`source.batch`), ended when it is done, and give the HMI part a commit's whole listing (`sides.listed`): the worker does both for a manifest.
+**What is kept.** The VS Code worker reads the same commits again and again, so it gives the report the repo's state: its git folder and its replacements (`refs/replace/`), under which the process keeps what git says of a commit named by its full id and of a blob by its id: a commit's listing, a blob's bytes, and what a grep found in a file, by the file's path and blob id; the HMI part (`hmipreview.sides`) keeps its own listings and blobs under the same state. A caller that gives no state keeps nothing of git, and a name such as `HEAD` is asked each time. The HMI comparison keeps what it read of a document by the document's bytes, in any process. Each store keeps the newest up to a limit, the constant beside it in `TiaChangeReports/source.py`, `TiaHmiGenerator/hmipreview/sides.py` and `TiaHmiGenerator/hmipreview/changes.py`. A caller may also hold one `git cat-file --batch` for all the blobs it reads (`source.batch`, and `sides.through` for the HMI part's), ended when it is done, and give the HMI part a commit's whole listing (`sides.listed`): the worker does both for a manifest.
 
 **What counts in a project repo** is in [the Archive Compare README](../../../TiaArchiveCompare/README.md#what-it-does-not), Export folders; `source.py` holds it (`EXPORT_ROOTS`). `library\changes\` goes unnamed, as it holds a review's working copies.
 

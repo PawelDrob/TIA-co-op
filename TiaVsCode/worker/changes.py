@@ -53,10 +53,10 @@ draw tells a file written since the manifest and written back while the draw ran
 """
 import collections
 import copy
+import datetime
 import hashlib
 import json
 import os
-import re
 import subprocess
 import uuid
 
@@ -64,8 +64,8 @@ from TiaChangeReports import hmi, plctags, s7dcl
 from TiaChangeReports.compare import compare_snapshots
 from TiaChangeReports.otherfiles import other_files
 from TiaChangeReports.page import _folders, across_names, render
-from TiaChangeReports.source import (GIT_CONTEXT, LOADED, REPO_STATE, _in_layout, batch, commit_tree, git_snapshots,
-                                     not_compared, pair_blocks, skipped, stem)
+from TiaChangeReports.source import (_FULL_ID, GIT_CONTEXT, LOADED, REPO_STATE, _in_layout, batch, commit_tree,
+                                     git_snapshots, not_compared, pair_blocks, skipped, stem)
 
 from . import cache as cache_code
 from .objects import DRAWN_WITH, TIA
@@ -77,9 +77,8 @@ KEPT = 16                   # manifests kept in memory, the newest
 STAGED_AUTHOR = {'GIT_AUTHOR_NAME': 'TiaVsCode', 'GIT_AUTHOR_EMAIL': 'staged@tiavscode.invalid',
                  'GIT_AUTHOR_DATE': '2000-01-01T00:00:00Z', 'GIT_COMMITTER_NAME': 'TiaVsCode',
                  'GIT_COMMITTER_EMAIL': 'staged@tiavscode.invalid', 'GIT_COMMITTER_DATE': '2000-01-01T00:00:00Z'}
-STAGED_TIME = 946684800     # that time in seconds
+STAGED_TIME = int(datetime.datetime.fromisoformat(STAGED_AUTHOR['GIT_AUTHOR_DATE']).timestamp())
 ASK = object()              # staged_commit's head: ask git
-_FULL_ID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
 HMI_ROOTS = tuple(r + '/' for r in ('hmi', 'project/graphics'))
 
 
@@ -157,7 +156,7 @@ def commit_of(top, rev):
 def staged_commit(top, head=ASK, objects=None):
     """The index as a commit no ref names, on HEAD when there is one. head: HEAD's commit, of a caller that resolved it
     (None: a repo with no commit yet). objects: the repo's objects folder, of a caller that read it: git commit-tree
-    runs only when the commit it would make is not a file there already (staged_id)."""
+    runs only when the commit it would make is not a file there already (staged_id, _freshened)."""
     try:
         tree = git(top, 'write-tree').decode().strip()
     except ValueError as ex:
@@ -167,8 +166,10 @@ def staged_commit(top, head=ASK, objects=None):
             head = git(top, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}').decode().strip()
         except ValueError:                               # a repo with no commit yet
             head = None
-    if objects is not None and head is not None and _stored(objects, staged_id(tree, head)):
-        return staged_id(tree, head)
+    if objects is not None and head is not None:
+        made = staged_id(tree, head)
+        if _freshened(objects, made):
+            return made
     return git(top, 'commit-tree', tree, *(['-p', head] if head else []), '-m', 'staged',
                env=STAGED_AUTHOR).decode().strip()
 
@@ -182,12 +183,19 @@ def staged_id(tree, parent):
     return hashlib.new('sha1' if len(tree) == 40 else 'sha256', b'commit %d\0' % len(body) + body).hexdigest()
 
 
-def _stored(objects, oid):
-    """Is the object oid a file of its own in the objects folder (git writes a new one so; git gc packs it)."""
-    return os.path.isfile(os.path.join(objects, oid[:2], oid[2:]))
+def _freshened(objects, oid):
+    """Is the object oid a file of its own in the objects folder (git writes a new one so; git gc packs it), its time
+    set to now: as git does when it would write an object it holds, so that git gc, which prunes an object no ref
+    names two weeks after its time, keeps one a manifest names."""
+    try:
+        os.utime(os.path.join(objects, oid[:2], oid[2:]))
+        return True
+    except OSError:
+        return False
 
 
-def _bytes(path):
+def _file_bytes(path):
+    """The bytes of a file, None when it cannot be read."""
     try:
         with open(path, 'rb') as f:
             return f.read()
@@ -355,18 +363,19 @@ class Changes:
 
     def _staged(self, top, git_dir, common, head):
         """The index as a commit on head (staged_commit), with no git while the index holds the bytes it held when that
-        commit was made of it, on the same head, and the commit is a file of the repo: the same index is the same tree.
+        commit was made of it, on the same head, and the commit is a file of the repo (_freshened): the same index is
+        the same tree.
         Kept only when the index read after git write-tree holds the bytes it held before: no other wrote it between,
         and write-tree wrote nothing of its own in it (it adds the index's tree the first time)."""
         index, objects = os.path.join(git_dir, 'index'), os.path.join(common, 'objects')
-        before = _bytes(index)
+        before = _file_bytes(index)
         k = None if before is None else (index, hashlib.sha256(before).digest(), head)
         c = self._staged_commits.get(k)
-        if c is not None and _stored(objects, c):
+        if c is not None and _freshened(objects, c):
             self._staged_commits.move_to_end(k)
             return c
         c = staged_commit(top, head, objects)
-        if k is not None and _bytes(index) == before:
+        if k is not None and _file_bytes(index) == before:
             self._staged_commits[k] = c
             while len(self._staged_commits) > KEPT:
                 self._staged_commits.popitem(last=False)
@@ -376,7 +385,7 @@ class Changes:
         """The Manifest of the two commits (c2 None: the working tree) as the report reads them, by commit: a name
         may name another one when a block is drawn."""
         (c1, c2), (ids_b, ids_a) = commits, ids
-        before, after = git_snapshots(top, c1, c2, work, labels, state=state, others=untracked)
+        before, after = git_snapshots(top, c1, c2, work, labels, state=state, untracked=untracked)
         pair = None
         if hmi.has_files(before.found(), after.found()):
             for c in (c1, c2):                           # the HMI part's listing is in the report's
