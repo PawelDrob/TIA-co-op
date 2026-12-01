@@ -228,7 +228,8 @@ class Beside(unittest.TestCase):
                 return real(*args)
             return reads
         out = InPieces()
-        with mock.patch.object(status.Status, '_snapshot', counted(status.Status._snapshot)),                 mock.patch.object(status.Status, '_project', counted(status.Status._project)):
+        with mock.patch.object(status.Status, '_snapshot', counted(status.Status._snapshot)), \
+                mock.patch.object(status.Status, '_project', counted(status.Status._project)):
             serve(worker(self), [request(1, 'status_project', name='zzPlant', projectsRoot=root),
                                  request(2, 'status_snapshot', projectsRoot=root)], out)
         self.assertEqual(([1, 1], [1, 2]), (seen, sorted(out.ids())))

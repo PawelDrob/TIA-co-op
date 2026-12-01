@@ -68,7 +68,7 @@ QUIET_TOOLS = {'list', 'tia_status', 'probe', 'background_steps'}     # the agen
 # changes\reports\<commit date>_<commit>.html, or <commit date>_<rev1>-<rev2>.html (TiaBridge\Tools\Report.ps1)
 REPORT_NAME = re.compile(r'^(\d{4}-\d{2}-\d{2})_(?:(\w+)-)?(\w+)\.html$')
 SUBJECT_RETRY_SECONDS = 60
-HEX = re.compile(r'[0-9a-fA-F]{4,64}')        # a name git may read as an abbreviated hash
+HASH_LIKE = re.compile(r'[0-9a-fA-F]{4,64}')  # a name git may read as a commit's hash, whole or abbreviated
 # The records of the HMI previews that run: <folder>\<pid>.json {repo, url, pid, started}, the folder and the record as
 # TiaHmiGenerator\hmipreview\running.py has them. A record counts while its process runs and its server answers
 # GET <url>api/about with its repo and pid.
@@ -359,6 +359,11 @@ def made_of(f, m):
         return m.group(1), day.timestamp(), None
 
 
+def report_commits(files):
+    """The commits of the change reports of files (names), each report's own (REPORT_NAME), in their order."""
+    return [m.group(3) for f in files for m in [REPORT_NAME.match(f)] if m]
+
+
 def commit_subjects(repo, names):
     """{name: subject} of the commits names name in repo (read only), from one git process whatever their number:
     log, given the names on stdin, tells each commit once with the name it came by (%S). Another name of a commit
@@ -388,7 +393,7 @@ def commit_subjects(repo, names):
         for n in left:
             if n in got:
                 continue
-            if HEX.fullmatch(n):
+            if HASH_LIKE.fullmatch(n):
                 commit = next((c for c in told if c.startswith(n.lower())), None)
                 if commit:
                     got[n] = told[commit]
@@ -557,7 +562,7 @@ class Dashboard:
         files = self.report_lists.of(path)
         told = self.logs.compared(path) if files else {}
         named = {file: REPORT_NAME.match(file) for file in files}
-        subjects = self.subjects.many(path, [m.group(3) for m in named.values() if m])
+        subjects = self.subjects.many(path, report_commits(files))
         out = []
         for file, f in files.items():
             m = named[file]

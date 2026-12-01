@@ -24,8 +24,9 @@
 // (TIMEOUTS). A request out of time is refused with WorkerTimeout. A draw's: the worker, busy with it, is ended and
 // replaced at once by a new one that gets the others; every method only reads, so asking again is safe. A
 // status_snapshot's or status_project's: the worker goes on, its manifests and the draws it runs with it, and the
-// answer that comes after is dropped; the next request of that lane out of time too, with no answer of the lane
-// between, ends and replaces it as a draw's does. The worker's stderr goes to the log a line each. A worker that
+// answer that comes after is dropped. The worker is still busy with it in that lane, so the next request of the lane
+// has no time running until that answer comes; with none after as long again, the lane hangs, and the worker is
+// ended and replaced as for a draw. The worker's stderr goes to the log a line each. A worker that
 // cannot start (SetupError) is logged at each try, of a request, of restart() or after a backoff, and refuses every
 // request waiting with it; it counts as no end, and the next request or restart() tries again. When the worker ends
 // unasked, the request it was answering (the oldest draw sent, else the oldest sent) is refused with
@@ -133,10 +134,9 @@ export class WorkerClient {
     private lastClone?: string;       // the clone the last worker was started on, or tried
     private disposed = false;
     private stderrTail: string[] = [];
-    // of the worker that runs: the ids of the status requests refused for their time, whose answer may still come,
-    // by their lane; the lanes whose last request ran out of time with no answer of the lane since
-    private late = new Map<number, string>();
-    private stuck = new Set<string>();
+    // of the worker that runs: a status request refused for its time, by its lane, while its answer has not come;
+    // the lane's next request has no time running meanwhile
+    private late = new Map<string, { id: number; timer: NodeJS.Timeout }>();
     private readonly spawn: Spawn;
     private readonly timeouts: Readonly<Record<string, number>>;
     private readonly backoff: readonly number[];
@@ -229,6 +229,7 @@ export class WorkerClient {
         if (!this.disposed) {
             this.disposed = true;
             clearTimeout(this.restartTimer);
+            this.forgetLate();
             this.failAll(new WorkerStopped('The worker is closed.'));
             this.closed = this.stop(this.proc);
             this.proc = undefined;
@@ -290,8 +291,6 @@ export class WorkerClient {
         }
         this.proc = proc;
         this.stderrTail = [];
-        this.late = new Map();
-        this.stuck = new Set();
         let ended = false;
         const end = (how: string) => {
             if (!ended) {
@@ -330,11 +329,12 @@ export class WorkerClient {
             return;
         }
         const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
-        const late = typeof msg.id === 'number' ? this.late.get(msg.id) : undefined;
+        const late = [...this.late].find(([, l]) => l.id === msg.id);
         if (late) {
-            this.late.delete(msg.id as number);
-            this.stuck.delete(late);
+            clearTimeout(late[1].timer);
+            this.late.delete(late[0]);
             this.opts.log('info', `worker: the answer of a request refused for its time, dropped: ${line.slice(0, 200)}`);
+            this.armOldest();
             return;
         }
         if (!p) {
@@ -343,7 +343,6 @@ export class WorkerClient {
         }
         clearTimeout(p.timer);
         this.pending.delete(p.id);
-        this.stuck.delete(laneOf(p.method));
         this.endsInARow = 0;
         if (msg.error) {
             p.reject(new WorkerError(msg.error.code, msg.error.message, p.method));
@@ -353,9 +352,9 @@ export class WorkerClient {
         this.armOldest();
     }
 
-    // Run the time of the oldest request sent in each lane
+    // Run the time of the oldest request sent in each lane, but in one whose late answer has not come
     private armOldest(): void {
-        const seen = new Set<string>();
+        const seen = new Set<string>(this.late.keys());
         for (const p of this.pending.values()) {
             const lane = laneOf(p.method);
             if (!seen.has(lane)) {
@@ -367,24 +366,33 @@ export class WorkerClient {
         }
     }
 
-    // A draw's, or a status request's while its lane is stuck: the worker is replaced. Else the worker goes on
+    // A draw's: the worker is replaced. A status request's: the worker goes on, and is replaced only when the answer
+    // has not come after as long again
     private onTimeout(p: Pending): void {
         if (this.pending.get(p.id) !== p) {
             return;
         }
         this.pending.delete(p.id);
         const lane = laneOf(p.method);
-        const goesOn = lane !== DRAWS && !this.stuck.has(lane);
-        const e = new WorkerTimeout(p.method, p.ms, !goesOn);
+        const e = new WorkerTimeout(p.method, p.ms, lane === DRAWS);
         this.opts.log('warn', e.message);
         p.reject(e);
-        if (goesOn) {
-            this.stuck.add(lane);
-            this.late.set(p.id, lane);
-            this.armOldest();
-        } else {
+        if (lane === DRAWS) {
             this.replace(true);
+            return;
         }
+        this.late.set(lane, { id: p.id, timer: setTimeout(() => {
+            this.opts.log('warn', `The worker gave no answer to ${p.method} in ${2 * p.ms / 1000} s, and was started again.`);
+            this.replace(true);
+        }, p.ms) });
+    }
+
+    // The late answers waited for are of a worker that is gone, or going
+    private forgetLate(): void {
+        for (const l of this.late.values()) {
+            clearTimeout(l.timer);
+        }
+        this.late.clear();
     }
 
     // A new worker in place of the one that runs, asked for: the requests waiting go to the new one. hung: the old
@@ -435,6 +443,7 @@ export class WorkerClient {
 
     // Every request waiting is to be sent again, to the next worker, its time not running
     private unsend(): void {
+        this.forgetLate();
         for (const p of this.pending.values()) {
             clearTimeout(p.timer);
             p.timer = undefined;

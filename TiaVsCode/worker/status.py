@@ -429,8 +429,7 @@ class TiaDashboard(dashboard.Dashboard):
 
     def subjects_due(self, path):
         """The commits of the change reports of the repo at path whose subject git is to be asked for (Subjects.due)."""
-        return self.subjects.due(path, [m.group(3) for f in self.report_lists.of(path)
-                                        for m in [dashboard.REPORT_NAME.match(f)] if m])
+        return self.subjects.due(path, dashboard.report_commits(self.report_lists.of(path)))
 
 
 class KnownSubjects(dashboard.Subjects):

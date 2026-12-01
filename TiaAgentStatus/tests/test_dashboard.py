@@ -1664,7 +1664,7 @@ class ManySubjects(unittest.TestCase):
     def test_a_subject_asked_while_the_callers_stdin_waits_for_a_line(self):
         """The worker reads its requests from stdin on its main thread. Its stdin is a named pipe from node, whose end
         the worker reads without overlapping: a git that took that stdin waited for the next line, up to its own time
-        limit of 10 s (ticket tia-vscode 33). A pipe of Python's own (CreatePipe) does not show it."""
+        limit of 10 s. A pipe of Python's own (CreatePipe) does not show it."""
         import _winapi
         import msvcrt
         script = ('import os, sys, threading, time\n'

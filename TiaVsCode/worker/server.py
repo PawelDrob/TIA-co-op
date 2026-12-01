@@ -29,6 +29,7 @@ import typing
 PARSE_ERROR, INVALID_REQUEST, NO_METHOD, INVALID_PARAMS, INTERNAL = -32700, -32600, -32601, -32602, -32603
 FAILED, UNKNOWN_MANIFEST, STALE_MANIFEST = -32000, -32001, -32002
 SNAPSHOT, PROJECT = 'status_snapshot', 'status_project'    # each answered on a thread of its own
+DRAWS = 'draws'                                      # the thread of every other request
 JSON_TYPES = {str: 'a string', int: 'an integer', bool: 'true or false', list: 'a list', type(None): 'null'}
 
 
@@ -155,7 +156,7 @@ def serve(worker, lines, out):
                         out.flush()
             except BaseException as ex:                  # noqa: BLE001 - out is gone (handle answers its own faults)
                 failed.append(ex)
-    lanes = {SNAPSHOT: queue.SimpleQueue(), PROJECT: queue.SimpleQueue(), None: queue.SimpleQueue()}
+    lanes = {SNAPSHOT: queue.SimpleQueue(), PROJECT: queue.SimpleQueue(), DRAWS: queue.SimpleQueue()}
     threads = [threading.Thread(target=answer, args=(q,), daemon=True) for q in lanes.values()]
     for t in threads:
         t.start()
@@ -165,7 +166,7 @@ def serve(worker, lines, out):
                 break
             if line.strip():
                 method = _method(line)
-                lanes[method if method in lanes else None].put(line)
+                lanes[method if method in (SNAPSHOT, PROJECT) else DRAWS].put(line)
     finally:
         for q in lanes.values():
             q.put(None)
