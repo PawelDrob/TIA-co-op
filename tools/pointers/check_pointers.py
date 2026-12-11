@@ -139,7 +139,11 @@ def main():
 
 
 def is_ignored(root, path):
-    return subprocess.run(['git', '-C', root, 'check-ignore', '-q', path], capture_output=True, env=git_env()).returncode == 0
+    env = git_env()
+    if subprocess.run(['git', '-C', root, 'check-ignore', '-q', path], capture_output=True, env=env).returncode == 0:
+        return True
+    return (not path.endswith('/') and
+            subprocess.run(['git', '-C', root, 'check-ignore', '-q', path + '/'], capture_output=True, env=env).returncode == 0)
 
 
 if __name__ == '__main__':

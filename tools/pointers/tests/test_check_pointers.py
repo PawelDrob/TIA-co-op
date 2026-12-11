@@ -213,6 +213,13 @@ class InARepo(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(SKILL + ':3:', out)
 
+    def test_an_ignored_folder_absent_from_disk_still_holds(self):
+        code, out = self.run_check({
+            'CONTRIBUTING.md': 'Run `npm ci` for `TiaVsCode\\node_modules`.',
+            'TiaVsCode/.gitignore': 'node_modules/\n',
+        })
+        self.assertEqual((code, out), (0, ''))
+
 
 class TheListOfGitsNames(unittest.TestCase):
     """GIT_CONTEXT holds every name git reads a repo from: a git that knows one more fails this."""

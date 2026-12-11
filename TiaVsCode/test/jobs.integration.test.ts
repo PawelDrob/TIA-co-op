@@ -120,12 +120,8 @@ test('a job outlives the Node process that started it: that process ended at the
     const pid = (started as { pid: number }).pid;
     caller.kill();
     await new Promise((r) => caller.once('exit', r));
+    assert.ok(await ends(pid, 30_000), 'the job ended');
     const reports = path.join(top, 'changes', 'reports');
-    const until = Date.now() + 30_000;
-    while (!(fs.existsSync(reports) && fs.readdirSync(reports).length) && Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 100));
-    }
     assert.equal(fs.existsSync(reports) ? fs.readdirSync(reports).length : 0, 1,
         'the page, made after its caller ended');
-    assert.ok(await ends(pid), 'the job ended');
 });
