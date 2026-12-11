@@ -617,7 +617,7 @@ class Callees:
     no other PLC's; a library type's: the library's types first, of its own version (in work or released), then the
     project's blocks. Without at(), the whole snapshot as above."""
 
-    def __init__(self, snap, device=None, byname=None, library=None):
+    def __init__(self, snap, device=None, byname=None, library=None, tags=None):
         if byname is None:
             snap = copy.copy(snap)                           # its paths() leaves the snapshot's skipped alone
             snap.only = None
@@ -625,16 +625,18 @@ class Callees:
         self.device = device
         self.library = library                               # None, or a library type's version: 'work' / 'released'
         self._byname = byname if byname is not None else {}  # filled when first asked, shared with at()'s lookups
+        self._tags = tags if tags is not None else [None]    # lazy PLC tag table map shared across at() lookups
         self._at = {(device, library): self}
         self._itf = {}
         self._dbs = {}
+        self._inst = {}
 
     def at(self, path):
         from .source import _is_library, plc_device
         at = (path and plc_device(path),
               ('released' if '.released/' in path else 'work') if path and _is_library(path) else None)
         if at not in self._at:
-            self._at[at] = Callees(self.snap, at[0], self._byname, at[1])
+            self._at[at] = Callees(self.snap, at[0], self._byname, at[1], self._tags)
             self._at[at]._at = self._at
         return self._at[at]
 
@@ -647,8 +649,11 @@ class Callees:
 
     def instance_of(self, name):
         """The block a DB is the instance of, as its document writes it, quoted when it is a block of the project; None for anything else."""
-        blk = next((b for b in self._blocks(_key(name)) if b.kind == 'DATA_BLOCK' and decl_type(b.decl)), None)
-        return decl_type(blk.decl) if blk else None
+        key = _key(name)
+        if key not in self._inst:
+            blk = next((b for b in self._blocks(key) if b.kind == 'DATA_BLOCK' and decl_type(b.decl)), None)
+            self._inst[key] = decl_type(blk.decl) if blk else None
+        return self._inst[key]
 
     def db(self, name):
         key = _key(name)
@@ -659,6 +664,37 @@ class Callees:
                 itf = self(decl_type(blk.decl)) if decl_type(blk.decl) else blk.interface
             self._dbs[key] = GlobalDb(blk.props.get('S7_BlockNumber') or blk.auto_number, itf) if blk is not None else None
         return self._dbs[key]
+
+    def tag(self, name):
+        """PLC tag or user constant (plctags.Entry) of this PLC by name, for LAD addresses, values and comments."""
+        bare = (name or '').strip().strip('"').casefold()
+        if not bare:
+            return None
+        by_dev = self._tags[0]
+        if by_dev is None:
+            by_dev = {}
+            tag_tables = getattr(self.snap, 'tag_tables', None)
+            if callable(tag_tables):
+                from . import plctags
+                from .source import plc_device
+                for p in tag_tables():
+                    dev = plc_device(p)
+                    try:
+                        tbl = plctags.read_table(p, self.snap.read(p))
+                    except Exception:                        # noqa: BLE001 - unreadable tag table
+                        continue
+                    dev_map = by_dev.setdefault(dev, {})
+                    for e in tbl.entries:
+                        dev_map.setdefault(e.name.casefold(), e)
+            self._tags[0] = by_dev
+        if self.device is not None:
+            return by_dev.get(self.device, {}).get(bare)
+        if None in by_dev and bare in by_dev[None]:
+            return by_dev[None][bare]
+        for dev_map in by_dev.values():
+            if bare in dev_map:
+                return dev_map[bare]
+        return None
 
     def _blocks(self, key):
         """Parsed blocks of the files named key, in the order of preference."""

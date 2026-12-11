@@ -365,11 +365,13 @@ def _notes(r):
     return out
 
 
-def _row_html(r, ctx=''):
+def _row_html(r, ctx='', still_used=0):
     cls = ' '.join(x for x in (ROW_CLASS[r.state], ctx) if x)
     m = r.m
     name = iface._both(escape(r.b.name), escape(r.a.name)) if 'name' in r.changes else escape(m.name)
     notes = ''.join('<div class="ex">%s</div>' % escape(x) for x in _notes(r))
+    if still_used:
+        notes += '<div class="ex warn">Deleted, still used in %d place%s</div>' % (still_used, '' if still_used == 1 else 's')
     cells = ['<td class="tn"><span>%s</span>%s</td>' % (name, notes),          # a removed name struck through, not its notes
              '<td>%s</td>' % iface._cell(r, lambda e: escape(e.type, False), 'type' in r.changes),
              '<td>%s</td>' % iface._cell(r, lambda e: escape(e.where, False), WHERE[m.kind][1] in r.changes)]
@@ -386,7 +388,7 @@ def _skip(n, ncols, word):
             % (ncols, n, word, '' if n == 1 else 's'))
 
 
-def _list_html(rows, title, word, kind, full):
+def _list_html(rows, title, word, kind, full, still_used=None, device=None):
     """A list of the table as TIA's editor has it, the changed rows, the unchanged ones folded in place (full: shown)."""
     if not rows or not (full or any(r.state != 'same' for r in rows)):
         return ''
@@ -396,9 +398,13 @@ def _list_html(rows, title, word, kind, full):
         heads += ['<td class="c">%s</td>' % h for h in iface.ATTR_HEADS[:3]]
     heads.append('<td>Comment</td>')
     body, k = ['<tr class="hd">%s</tr>' % ''.join(heads)], 0
+    def _su(row):
+        if not still_used or row.state != 'removed' or row.moved_to or not row.b:
+            return 0
+        return still_used.get((device, row.b.name.casefold()), 0)
     while k < len(rows):
         if rows[k].state != 'same' or full:
-            body.append(_row_html(rows[k]))
+            body.append(_row_html(rows[k], still_used=_su(rows[k])))
             k += 1
             continue
         j = k
@@ -435,7 +441,7 @@ def _change_text(r):
 class Item:
     """A table on the page: its tree entry and section, as hmi.Item."""
 
-    def __init__(self, d, multi, all_, draw_added_removed):
+    def __init__(self, d, multi, all_, draw_added_removed, still_used=None):
         self.d, self.multi = d, multi
         self.name = d.name
         self.state = d.state
@@ -444,6 +450,7 @@ class Item:
         self.order = ORDER
         self.opened = all_ or draw_added_removed or d.state not in ADDED_OR_REMOVED
         self.full = all_ or (draw_added_removed and d.state in ADDED_OR_REMOVED)
+        self.still_used = still_used
 
     def shown(self):
         """The rows the page shows: all of them or the changed ones, of a table only listed those moved between tables."""
@@ -466,14 +473,16 @@ class Item:
     def section(self):
         d = self.d
         pb, pa = d.path_b, d.path_a
-        head = ('<div class="bh" id="blk-%s"><b>%s [%s]</b>%s%s%s<span class="paths">%s</span></div>'
-                % (escape(self.key), escape(self.title()), KIND_TEXT,
+        head = ('<div class="bh" id="blk-%s" data-xblk="%s" data-xdev="%s"><b>%s [%s]</b>%s%s%s<span class="paths">%s</span></div>'
+                % (escape(self.key), escape(pa or pb or '', True), escape(d.device or '', True),
+                   escape(self.title()), KIND_TEXT,
                    ' <span class="k">%s</span>' % escape(d.device) if self.multi and d.device else '',
                    '<span class="nsh">%s</span>' % NOT_SHOWN if d.not_shown else '',
                    '' if self.state == 'changed' else '<span class="st %s">%s</span>' % (self.state, self.state),
                    escape(pa or pb if pb == pa or not (pa and pb) else '%s → %s' % (pb, pa))))
         rows = d.rows if self.opened else self.shown()
-        lists = ''.join(_list_html([r for r in rows if r.m.kind == kind], title, word, kind, self.full)
+        lists = ''.join(_list_html([r for r in rows if r.m.kind == kind], title, word, kind, self.full,
+                                   self.still_used, d.device)
                         for kind, title, word in LISTS)
         return '<section class="blk ptag">%s%s</section>' % (head, lists)
 
@@ -483,7 +492,7 @@ class PlcTagPart:
     with its rows as added, a deleted one with them as removed; draw_added_removed False: each listed by its heading
     (drawn with all_)."""
 
-    def __init__(self, diffs, all_=False, draw_added_removed=True):
+    def __init__(self, diffs, all_=False, draw_added_removed=True, still_used=None):
         diffs = [d for d in diffs if d.state != 'same' or all_]
         multi = len({d.device for d in diffs}) > 1
         seen, self.items = {}, []
@@ -491,7 +500,7 @@ class PlcTagPart:
             base = '%s:plctags:%s' % (d.device, d.name) if multi and d.device else 'plctags:%s' % d.name
             seen[base] = seen.get(base, 0) + 1
             d.key = base if seen[base] == 1 else '%s~%d' % (base, seen[base])
-            self.items.append(Item(d, multi, all_, draw_added_removed))
+            self.items.append(Item(d, multi, all_, draw_added_removed, still_used))
         self.items.sort(key=lambda it: [(0, f.casefold()) for f in it.folders] + [(1, it.name.casefold())])   # the tree's
 
     def __len__(self):

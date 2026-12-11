@@ -35,11 +35,41 @@ import * as vscode from 'vscode';
 import type { SaidOnce } from './saidOnce';
 import { Shells, type ShellHost } from './shells';
 import { escapeHtml } from './webview';
-import type { Log, ViewResult } from './workerClient';
+import type { Log, ViewResult, XrefResult } from './workerClient';
 
 export const VIEWER = 'tiaCoop.objectViewer';
 export const ANY_XML_VIEWER = 'tiaCoop.anyXmlViewer';
 export const OPEN_TEXT = 'tia-open-text';           // the message of the notice's button
+export const XREF_ASK = 'tia-xref';                 // webview asks for cross-references of an operand
+export const XREF_RESULT = 'tia-xref-result';       // extension sends cross-reference payload back
+export const XREF_OPEN = 'tia-xref-open';           // webview asks to open a target file and reveal a location
+export const XREF_REVEAL = 'tia-reveal';            // extension asks webview to scroll & highlight a location
+
+export interface RevealTarget {
+    net: number | null;
+    line: number | null;
+    member: string | null;
+}
+
+const openViews = new Map<string, View>();
+const pendingReveals = new Map<string, RevealTarget>();
+
+function normPath(p: string): string {
+    return path.resolve(p).toLowerCase();
+}
+
+export async function openAndReveal(file: string, target?: RevealTarget): Promise<void> {
+    const key = normPath(file);
+    const existing = openViews.get(key);
+    if (existing) {
+        existing.reveal(target);
+        return;
+    }
+    if (target) {
+        pendingReveals.set(key, target);
+    }
+    await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), VIEWER);
+}
 
 // ms: a notice while a drawing takes longer; the quiet after the file's last event before it is drawn again
 export interface Delays {
@@ -54,7 +84,10 @@ const REOPEN_WITH = 'reopenActiveEditorWith';
 const TEXT_EDITOR = 'default';
 
 export interface ViewerServices {
-    worker: { viewObject(path: string): Promise<ViewResult> };
+    worker: {
+        viewObject(path: string): Promise<ViewResult>;
+        xrefTag?(path: string, key: string, blk?: string, dev?: string): Promise<XrefResult>;
+    };
     shells: { show(host: ShellHost, title: string, body: string): Promise<void> };
     said: SaidOnce;
     log: Log;
@@ -105,18 +138,18 @@ class View {
     private noticeTimer?: NodeJS.Timeout;
     private reloadTimer?: NodeJS.Timeout;
     private disposed = false;
+    private xrefRoot?: string;
 
     constructor(private readonly uri: vscode.Uri, private readonly panel: vscode.WebviewPanel,
         private readonly services: ViewerServices, private readonly delays: Delays) {
         this.name = path.basename(uri.fsPath);
         panel.webview.options = Shells.options;
+        if (uri.scheme === 'file') {
+            openViews.set(normPath(uri.fsPath), this);
+        }
         this.subscriptions.push(
             panel.onDidDispose(() => this.dispose()),
-            panel.webview.onDidReceiveMessage((m: unknown) => {
-                if ((m as { type?: unknown } | undefined)?.type === OPEN_TEXT) {
-                    void openRaw();             // the button was clicked, so its editor is the active one
-                }
-            }),
+            panel.webview.onDidReceiveMessage((m: unknown) => this.received(m)),
         );
         if (uri.scheme !== 'file') {
             this.show(this.name, notice(`${this.name} is drawn only from a file on disk, and this is ${uri.scheme}:.`));
@@ -166,13 +199,83 @@ class View {
         }
     }
 
+    reveal(target?: RevealTarget): void {
+        this.panel.reveal();
+        if (target && !this.disposed) {
+            void this.panel.webview.postMessage({ type: XREF_REVEAL, ...target });
+        }
+    }
+
+    private received(m: unknown): void {
+        const msg = m as Record<string, unknown> | undefined;
+        if (!msg || typeof msg.type !== 'string') {
+            return;
+        }
+        if (msg.type === OPEN_TEXT) {
+            void openRaw();             // the button was clicked, so its editor is the active one
+        } else if (msg.type === XREF_ASK && typeof msg.id === 'number' && typeof msg.key === 'string') {
+            void this.handleXref(msg.id, msg.key, typeof msg.blk === 'string' ? msg.blk : undefined,
+                typeof msg.dev === 'string' ? msg.dev : undefined);
+        } else if (msg.type === XREF_OPEN && typeof msg.path === 'string') {
+            const root = this.xrefRoot ?? path.dirname(this.uri.fsPath);
+            const full = path.join(root, ...msg.path.split('/'));
+            if (fs.existsSync(full)) {
+                void openAndReveal(full, {
+                    net: typeof msg.net === 'number' ? msg.net : null,
+                    line: typeof msg.line === 'number' ? msg.line : null,
+                    member: typeof msg.member === 'string' ? msg.member : null,
+                });
+            }
+        }
+    }
+
+    private async handleXref(id: number, key: string, blk?: string, dev?: string): Promise<void> {
+        if (!this.services.worker.xrefTag) {
+            void this.panel.webview.postMessage({ type: XREF_RESULT, id, error: 'Cross-references are not available.' });
+            return;
+        }
+        try {
+            const data = await this.services.worker.xrefTag(this.uri.fsPath, key, blk, dev);
+            if (this.disposed) {
+                return;
+            }
+            if (data.root) {
+                this.xrefRoot = data.root;
+            }
+            void this.panel.webview.postMessage({ type: XREF_RESULT, id, data });
+        } catch (e) {
+            if (this.disposed) {
+                return;
+            }
+            const message = e instanceof Error ? e.message : String(e);
+            this.services.log('warn', `xref_tag ${key}: ${message}`);
+            void this.panel.webview.postMessage({ type: XREF_RESULT, id, error: sentence(message) });
+        }
+    }
+
     private show(title: string, body: string): void {
         const shown = `${title}\n${body}`;
+        const deliverPending = () => {
+            if (this.disposed || this.uri.scheme !== 'file') {
+                return;
+            }
+            const k = normPath(this.uri.fsPath);
+            const target = pendingReveals.get(k);
+            if (target) {
+                pendingReveals.delete(k);
+                setTimeout(() => {
+                    if (!this.disposed) {
+                        void this.panel.webview.postMessage({ type: XREF_REVEAL, ...target });
+                    }
+                }, 40);
+            }
+        };
         if (shown === this.shown) {
+            deliverPending();
             return;
         }
         this.shown = shown;
-        this.services.shells.show(this.panel, title, body).catch((e: unknown) => {
+        this.services.shells.show(this.panel, title, body).then(deliverPending, (e: unknown) => {
             if (this.shown === shown) {
                 this.shown = undefined;         // not written: the same drawing is written when it comes again
             }
@@ -209,6 +312,9 @@ class View {
 
     private dispose(): void {
         this.disposed = true;
+        if (this.uri.scheme === 'file' && openViews.get(normPath(this.uri.fsPath)) === this) {
+            openViews.delete(normPath(this.uri.fsPath));
+        }
         clearTimeout(this.noticeTimer);
         clearTimeout(this.reloadTimer);
         for (const d of this.subscriptions) {

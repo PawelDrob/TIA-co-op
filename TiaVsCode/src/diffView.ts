@@ -39,14 +39,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { blob, blobText } from './git';
-import { notice, sentence } from './objectViewer';
+import {
+    notice, openAndReveal, sentence, XREF_ASK, XREF_OPEN, XREF_RESULT, XREF_REVEAL, type RevealTarget,
+} from './objectViewer';
 import type { SaidOnce } from './saidOnce';
 import { Shells, type ShellHost } from './shells';
 import { count, errorText, objectPaths, why, type Comparison } from './tiaTree';
 import { escapeHtml } from './webview';
 import {
     STALE_MANIFEST, UNKNOWN_MANIFEST, WORKTREE, WorkerError, type DiffResult, type Log, type Manifest,
-    type ManifestObject,
+    type ManifestObject, type XrefResult,
 } from './workerClient';
 
 export const DIFF_VIEW = 'tiaCoop.diff';
@@ -64,6 +66,7 @@ export interface DiffServices {
     worker: {
         diffObject(manifest: string, object: string): Promise<DiffResult>;
         diffManifest(repo: string, rev1: string, rev2?: string): Promise<Manifest>;
+        xrefManifestTag?(manifest: string, key: string, side?: string, blk?: string, dev?: string): Promise<XrefResult>;
     };
     shells: { show(host: ShellHost, title: string, body: string): Promise<void> };
     said: SaidOnce;
@@ -234,12 +237,14 @@ export class DiffPanel implements vscode.Disposable {
     private shown?: string;             // the title and body last given to the shell
     private noticeTimer?: NodeJS.Timeout;
     private current?: Current;
+    private pendingReveal?: RevealTarget;
     layout: Layout = 'side';
 
     constructor(private readonly services: DiffServices, private readonly delays: DiffDelays = DIFF_DELAYS) {}
 
-    open(cmp: Comparison, object: ManifestObject): void {
+    open(cmp: Comparison, object: ManifestObject, reveal?: RevealTarget): void {
         this.current = { cmp, object };
+        this.pendingReveal = reveal;
         const title = `${object.name} (TIA Diff)`;
         if (this.panel) {
             this.panel.title = title;
@@ -273,11 +278,84 @@ export class DiffPanel implements vscode.Disposable {
     }
 
     private received(m: unknown): void {
-        const msg = m as { type?: unknown; layout?: unknown } | undefined;
-        if (msg?.type === LAYOUT_MESSAGE && (msg.layout === 'side' || msg.layout === 'stacked')) {
+        const msg = m as Record<string, unknown> | undefined;
+        if (!msg || typeof msg.type !== 'string') {
+            return;
+        }
+        if (msg.type === LAYOUT_MESSAGE && (msg.layout === 'side' || msg.layout === 'stacked')) {
             this.layout = msg.layout;
-        } else if (msg?.type === RAW_MESSAGE && this.current) {
+        } else if (msg.type === RAW_MESSAGE && this.current) {
             void this.openRaw(this.current.cmp, this.current.object);
+        } else if (msg.type === XREF_ASK && typeof msg.id === 'number' && typeof msg.key === 'string' && this.current) {
+            void this.handleXref(msg.id, msg.key, typeof msg.side === 'string' ? msg.side : 'a',
+                typeof msg.blk === 'string' ? msg.blk : undefined, typeof msg.dev === 'string' ? msg.dev : undefined);
+        } else if (msg.type === XREF_OPEN && typeof msg.path === 'string' && this.current) {
+            void this.handleXrefOpen(msg.path,
+                typeof msg.pageKey === 'string' ? msg.pageKey : null,
+                typeof msg.side === 'string' ? msg.side : 'a',
+                {
+                    net: typeof msg.net === 'number' ? msg.net : null,
+                    line: typeof msg.line === 'number' ? msg.line : null,
+                    member: typeof msg.member === 'string' ? msg.member : null,
+                });
+        }
+    }
+
+    private async handleXref(id: number, key: string, side: string, blk?: string, dev?: string): Promise<void> {
+        const panel = this.panel;
+        if (!panel || !this.current) {
+            return;
+        }
+        if (!this.services.worker.xrefManifestTag) {
+            void panel.webview.postMessage({ type: XREF_RESULT, id, error: 'Cross-references are not available.' });
+            return;
+        }
+        let { cmp, object } = this.current;
+        try {
+            let data: XrefResult;
+            try {
+                data = await this.services.worker.xrefManifestTag(cmp.manifest.manifest, key, side, blk, dev);
+            } catch (e) {
+                if (!(e instanceof WorkerError && (e.code === UNKNOWN_MANIFEST || e.code === STALE_MANIFEST))) {
+                    throw e;
+                }
+                const manifest = await this.services.worker.diffManifest(cmp.top, cmp.rev1, cmp.rev2);
+                cmp = { ...cmp, manifest };
+                const again = manifest.objects.find((o) => o.id === object.id) ?? object;
+                this.current = { cmp, object: again };
+                data = await this.services.worker.xrefManifestTag(manifest.manifest, key, side, blk, dev);
+            }
+            if (this.panel === panel) {
+                void panel.webview.postMessage({ type: XREF_RESULT, id, data });
+            }
+        } catch (e) {
+            if (this.panel === panel) {
+                void panel.webview.postMessage({ type: XREF_RESULT, id, error: sentence(errorText(e)) });
+            }
+        }
+    }
+
+    private async handleXrefOpen(rel: string, pageKey: string | null, side: string, target: RevealTarget): Promise<void> {
+        if (!this.current) {
+            return;
+        }
+        const { cmp } = this.current;
+        if (pageKey) {
+            const found = cmp.manifest.objects.find((o) => o.id === pageKey);
+            if (found) {
+                this.open(cmp, found, target);
+                return;
+            }
+        }
+        const file = path.join(cmp.top, ...rel.split('/'));
+        if (cmp.rev2 === WORKTREE && fs.existsSync(file)) {
+            await openAndReveal(file, target);
+            return;
+        }
+        const rev = side === 'b' ? cmp.rev1 : cmp.rev2;
+        const id = await blob(cmp.top, rev, rel);
+        if (id) {
+            await vscode.commands.executeCommand('vscode.open', revUri(cmp.top, id, rel));
         }
     }
 
@@ -333,11 +411,24 @@ export class DiffPanel implements vscode.Disposable {
     private show(title: string, body: string): void {
         const panel = this.panel;
         const shown = `${title}\n${body}`;
+        const deliverPending = () => {
+            if (!panel || this.panel !== panel || !this.pendingReveal) {
+                return;
+            }
+            const target = this.pendingReveal;
+            this.pendingReveal = undefined;
+            setTimeout(() => {
+                if (this.panel === panel) {
+                    void panel.webview.postMessage({ type: XREF_REVEAL, ...target });
+                }
+            }, 40);
+        };
         if (!panel || shown === this.shown) {
+            deliverPending();
             return;
         }
         this.shown = shown;
-        this.services.shells.show(panel, title, body).catch((e: unknown) => {
+        this.services.shells.show(panel, title, body).then(deliverPending, (e: unknown) => {
             if (this.shown === shown) {
                 this.shown = undefined;         // not written: the same page is written when it comes again
             }

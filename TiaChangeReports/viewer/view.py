@@ -9,19 +9,24 @@ written here. A LAD network's SVG is the one the report draws for it unchanged (
 bytes). Calls and types are read from the project the file is in (project_root), as the report reads them from the
 folder it compares."""
 import os
+import sys
 import xml.etree.ElementTree as ET
 from dataclasses import replace
 from html import escape
 from types import SimpleNamespace
+from urllib.parse import quote
 
-from TiaChangeReports import iface, theme as themes
+from TiaChangeReports import iface, plctags, theme as themes, xref, xref_ui
 from TiaChangeReports.compare import BlockDiff, Callees
-from TiaChangeReports.page import CSS, FOLD_ALL, JS, _lad_pane, _line_html, folds, version_html
+from TiaChangeReports.page import (
+    CSS, FOLD_ALL, JS, LAUNCHER, LOADING, ORDER, RAIL_CSS, RAIL_JS, WAIT_JS,
+    _folders, _lad_pane, _line_html, _node, folds, rail, version_html,
+)
 from TiaChangeReports.scl_colours import of_network
 from TiaChangeReports.render_lad import Layout
 from TiaChangeReports.s7dcl import LANG, parse_block, scl_lines
 from TiaChangeReports.simaticml import parse_interface
-from TiaChangeReports.source import REPO_MARKS, FolderSnapshot, from_file, name_of
+from TiaChangeReports.source import REPO_MARKS, FolderSnapshot, from_file, name_of, plc_device
 
 EXTENSIONS = ('.s7dcl', '.xml')
 NO_MARKS = SimpleNamespace(status={}, other={})   # a network's diff with nothing changed
@@ -134,16 +139,17 @@ def _type_html(name, itf, root, table):
             % (head, kind, table))
 
 
-def block_html(blk, src, rel, root):
+def block_html(blk, src, rel, root, key=None, xctx=''):
     """The block drawn: header, properties, interface, every network. The report's Collapse all and Expand all when
     something folds. An instance DB or a DB of a UDT with the members of its FB or UDT (from root), and a line saying
     from which file, or that they could not be read."""
     name, base = iface.db_type(blk)
     db = None if name is None else base is not None and own_retain(blk, src, base)     # None: no DB of a type
     itf = iface.html(blk, blk, whole=True, db=db)
-    parts = ['<div class="bh"><b>%s</b>%s<span class="paths">%s</span>%s</div>'
-             % (escape(heading(blk)), version_html(src.version, src.version), escape(rel),
-                FOLD_ALL if blk.networks or folds(itf) else ''),
+    bh_id = ' id="blk-%s"' % escape(key) if key else ''
+    parts = ['<div class="bh"%s><b>%s</b>%s<span class="paths">%s</span>%s%s</div>'
+             % (bh_id, escape(heading(blk)), version_html(src.version, src.version), escape(rel),
+                xctx, FOLD_ALL if blk.networks or folds(itf) else ''),
              _props_html(blk)]
     if name:
         itf = _type_html(name, base, root, itf)
@@ -225,6 +231,18 @@ DRAWING_CSS = """
 .ldiff .src .nwh b{font:13px Consolas,"Courier New",monospace}
 """
 
+PROG_CSS = """
+header.phead{background:var(--page-head);border-bottom:1px solid var(--page-head-line);margin:0 -16px 8px;padding:8px 16px}
+header.phead h1{font-size:17px;margin:0}
+header.phead p{margin:2px 0 0;font-size:12.5px;color:var(--viewer-note)}
+main:has(>.ldiff>.rail){margin-left:260px}
+main:has(>.ldiff.rail-off){margin-left:28px}
+main:has(>.ldiff.flat){margin-left:0}
+.ldiff.prog .rail .mk,.ldiff.prog .lch .mk{display:none}
+@media print{main{margin-left:0!important}}
+@page{size:A4 landscape}
+"""
+
 # The switch: Drawing / Source, by its buttons or D and S. A file opens on its drawing, one that cannot be drawn on its
 # source; the source shown is #source in the address, so that a reload keeps it. C and E press Collapse all and Expand
 # all while the drawing shows, as in the report.
@@ -244,16 +262,23 @@ if(location.hash=='#source')show('source',false)})();
 """
 
 
-def page(path, theme=None):
+def page(path, theme=None, xref_enabled=True):
     """(html, title) of the viewer's page of path, in theme's colours. A file the readers cannot draw opens on its
     source, with why."""
     path = os.path.abspath(path)
-    drawing, why, title = None, None, os.path.basename(path)
+    drawing, why, title, xattrs, xdata = None, None, os.path.basename(path), '', None
     try:
         blk, src, root, rel = block_of(path)
         drawing = block_html(blk, src, rel, root)
         title = heading(blk)
         read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
+        xattrs = ' data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"' % (
+            escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True), escape(blk.name, True))
+        if xref_enabled:
+            try:
+                xdata = xref.build_viewer_payload(FolderSnapshot(root), rel)
+            except Exception:  # noqa: BLE001 - cross-reference never blocks viewing a block
+                xdata = None
     except Exception as ex:                              # noqa: BLE001 - any error of this file: its source, with why
         why = why_unreadable(ex, path)
     button = '<button type="button" data-view="%s" aria-pressed="%s" title="%s (%s)"%s>%s</button>'
@@ -263,14 +288,137 @@ def page(path, theme=None):
                  button % ('source', 'false' if drawing else 'true', 'The text of the file', 'S', '', 'Source')))
     bar = '<header class="vbar"><b>%s</b><span class="file">%s</span>%s%s</header>' % (
         escape(title), escape(path), themes.note(theme, 'span'), switch)
-    shown = ('<div class="view" data-view="drawing"><div class="ldiff" data-page>%s%s<script>%s</script></div></div>'
-             % (drawing, read, JS) if drawing else '')
+    shown = ('<div class="view" data-view="drawing"><div class="ldiff" data-page%s>%s%s%s<script>%s</script></div></div>'
+             % (xattrs, drawing, read, xref_ui.data_html(xdata), JS) if drawing else '')
     source = ('<div class="view" data-view="source"%s><div class="ldiff src">%s%s</div></div>'
               % (' hidden' if drawing else '',
                  '<div class="why">This file cannot be drawn: %s</div>' % escape(why) if why else '', source_html(path)))
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
             'initial-scale=1"><title>%s</title><style>%s</style><style>%s</style></head><body>%s<main>%s%s</main>'
             '<script>%s</script></body></html>'
-            % (escape(title), themes.css(theme, page=True) + CSS, PAGE_CSS + DRAWING_CSS + themes.NOTE_CSS, bar, shown,
-               source, SWITCH_JS))
+            % (escape(title), themes.css(theme, page=True) + CSS, PAGE_CSS + DRAWING_CSS + themes.NOTE_CSS,
+               bar, shown, source, SWITCH_JS))
+    return html, title
+
+
+def _program_tag_section(tbl, rel, key, multi):
+    """Single-column PLC tag table section for a whole-program HTML export."""
+    dev = plc_device(rel)
+    head = ('<div class="bh" id="blk-%s" data-xblk="%s" data-xdev="%s"><b>%s [%s]</b>%s'
+            '<span class="paths">%s</span></div>'
+            % (escape(key), escape(rel, True), escape(dev or '', True), escape(tbl.name), plctags.KIND_TEXT,
+               ' <span class="k">%s</span>' % escape(dev) if multi and dev else '', escape(rel)))
+    rows = [plctags.Row(e, e) for e in tbl.entries]
+    lists = ''.join(plctags._list_html([r for r in rows if r.m.kind == kind], title, word, kind, full=True)
+                    for kind, title, word in plctags.LISTS)
+    if not lists:
+        lists = '<div class="empty">No tags or user constants.</div>'
+    return '<section class="blk ptag">%s%s</section>' % (head, lists)
+
+
+def program_page(folder, theme=None, xref_enabled=True):
+    """(html, title) of a single-column self-contained HTML export of every PLC block, UDT and PLC tag table under
+    folder, with a collapsible TIA project tree sidebar and project-wide cross-references."""
+    root = os.path.abspath(folder)
+    snap = FolderSnapshot(root)
+    callees = Callees(snap)
+
+    # Read blocks & UDTs
+    blocks = []
+    skipped = []
+    for rel in snap.paths():
+        try:
+            src = snap.load(rel)
+            blk = parse_block(src)
+            blk.callees = callees.at(rel)
+        except Exception as ex:  # noqa: BLE001 - unreadable block is listed, rest still exported
+            skipped.append((rel, why_unreadable(ex, rel)))
+            continue
+        folders, is_dev, note = _folders(rel)
+        blocks.append((folders, is_dev, note, rel, blk, src))
+    blocks.sort(key=lambda x: [(0, f.casefold()) for f in x[0]] + [(1, x[4].name.casefold()), (2, x[3].casefold())])
+
+    # Read PLC tag tables
+    tables = []
+    for rel in snap.tag_tables():
+        try:
+            tbl = plctags.read_table(rel, snap.read(rel))
+        except Exception as ex:  # noqa: BLE001 - unreadable tag table is listed, rest still exported
+            skipped.append((rel, why_unreadable(ex, rel)))
+            continue
+        folders = _folders(rel)[0]
+        tables.append((folders, rel, tbl))
+    tables.sort(key=lambda x: [(0, f.casefold()) for f in x[0]] + [(1, x[2].name.casefold()), (2, x[1].casefold())])
+
+    # Assign unique keys and build tree + sections
+    seen, page_keys, sections = {}, {}, []
+    top = {'dirs': {}, 'objs': [], 'order': ORDER}
+
+    for i, (folders, is_dev, note, rel, blk, src) in enumerate(blocks):
+        seen[blk.name] = seen.get(blk.name, 0) + 1
+        key = blk.name if seen[blk.name] == 1 else '%s~%d' % (blk.name, seen[blk.name])
+        page_keys[rel] = key
+        d = BlockDiff(None, None, blk, blk, [], False, 'same')
+        kind = '[%s%s]%s' % (d.kind, blk.props.get('S7_BlockNumber') or '', ' ' + note if note else '')
+        li = ('<li><a class="obj same" href="#%s" data-i="%d" data-key="%s" title="%s"><span class="mk"></span>'
+              '<span class="nm">%s</span><span class="k">%s</span></a></li>'
+              % (quote(key, safe=''), i, escape(key), escape(rel), escape(blk.name), escape(kind)))
+        _node(top, folders, ORDER if is_dev else None)['objs'].append((blk.name, i, li))
+        xctx = ('<span class="xctx" hidden data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"></span>'
+                % (escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True),
+                   escape(blk.name, True)))
+        sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx))
+
+    multi_tags = len({plc_device(rel) for _, rel, _ in tables}) > 1
+    t_seen = {}
+    for offset, (folders, rel, tbl) in enumerate(tables):
+        i = len(blocks) + offset
+        dev = plc_device(rel)
+        base = '%s:plctags:%s' % (dev, tbl.name) if multi_tags and dev else 'plctags:%s' % tbl.name
+        t_seen[base] = t_seen.get(base, 0) + 1
+        key = base if t_seen[base] == 1 else '%s~%d' % (base, t_seen[base])
+        page_keys[rel] = key
+        li = ('<li><a class="obj same" href="#%s" data-i="%d" data-key="%s" title="%s"><span class="mk"></span>'
+              '<span class="nm">%s</span><span class="k">[%s]</span></a></li>'
+              % (quote(key, safe=''), i, escape(key), escape(rel), escape(tbl.name), plctags.KIND_TEXT))
+        _node(top, folders, ORDER)['objs'].append((tbl.name, i, li))
+        sections.append(_program_tag_section(tbl, rel, key, multi_tags))
+
+    xdata = None
+    if xref_enabled and (blocks or tables):
+        try:
+            xdata = xref.build_program_payload(snap, page_keys)
+        except Exception as ex:  # noqa: BLE001 - cross-reference never blocks program export
+            if sys.stderr:
+                print('warning: cross-references skipped: %s' % ex, file=sys.stderr)
+            xdata = None
+
+    n = len(sections)
+    title = name_of(root) or os.path.basename(root)
+    counts = []
+    if blocks:
+        counts.append('%d block%s' % (len(blocks), '' if len(blocks) == 1 else 's'))
+    if tables:
+        counts.append('%d PLC tag table%s' % (len(tables), '' if len(tables) == 1 else 's'))
+    subtitle = ', '.join(counts) if counts else 'No blocks or PLC tag tables found'
+
+    body = list(sections)
+    if skipped:
+        body.append('<div class="empty">Skipped %d unreadable file%s: %s</div>'
+                    % (len(skipped), '' if len(skipped) == 1 else 's',
+                       escape(', '.join('%s (%s)' % (p, w) for p, w in skipped))))
+    if not n:
+        body.append('<div class="empty">No PLC blocks or tag tables found in %s.</div>' % escape(root))
+    body.append('<button type="button" class="top" title="Back to top" aria-label="Back to top"></button>')
+
+    rail_html = (rail.nav_html(top) + LAUNCHER + LOADING % n + '<script>%s</script>' % WAIT_JS) if n else ''
+    frag = '<div class="ldiff prog" data-page><style>%s</style>%s%s%s<script>%s</script></div>' % (
+        themes.css(theme, page=True) + CSS + (RAIL_CSS if rail_html else '') + DRAWING_CSS,
+        rail_html, ''.join(body), xref_ui.data_html(xdata), JS + (RAIL_JS if rail_html else ''),
+    )
+    html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
+            'initial-scale=1"><title>%s</title><style>%s</style></head><body><main><header class="phead"><h1>%s</h1>'
+            '<p>%s</p>%s</header>%s</main></body></html>'
+            % (escape(title), PAGE_CSS + PROG_CSS + themes.NOTE_CSS, escape(title), escape(subtitle),
+               themes.note(theme), frag))
     return html, title

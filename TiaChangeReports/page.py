@@ -8,11 +8,11 @@ import sys
 from html import escape, unescape
 from urllib.parse import quote
 
-from . import render_lad, scl_colours, theme as themes
+from . import render_lad, scl_colours, theme as themes, xref_ui
 from .render_lad import Layout
 from .s7dcl import scl_lines
 from .seqmatch import SequenceMatcher
-from .source import LEFT_OUT, UNREADABLE
+from .source import LEFT_OUT, UNREADABLE, plc_device
 
 WINCC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'TiaHmiGenerator')
 if WINCC not in sys.path:
@@ -169,7 +169,7 @@ r.querySelectorAll('.nw').forEach(function(n){
   p.scrollTop=p.scrollTop+b.top+fy*b.height-e.clientY;
   pb.forEach(function(q){q.scrollLeft=p.scrollLeft;q.scrollTop=p.scrollTop});
   n.dispatchEvent(new Event('ldiffzoom'))}
- ss.forEach(function(s){s.onclick=function(e){var p=s.closest('.pb');set(z?0:2*fit(),p,e)}});
+ ss.forEach(function(s){s.onclick=function(e){if(e.target&&e.target.closest&&e.target.closest('.xr'))return;var p=s.closest('.pb');set(z?0:2*fit(),p,e)}});
  n.ldiffFit=function(){if(z)set(0,ss[0].closest('.pb'),{clientX:0,clientY:0});pb.forEach(function(q){q.scrollLeft=q.scrollTop=0})};n.ldiffScale=fit;
  n.ldiffResize=function(){var l=low(function(q){return q.clientHeight});
   ss.forEach(function(s){s.style.setProperty('--fh',s.closest('.pb').clientHeight-l+'px')});
@@ -348,6 +348,8 @@ r.querySelectorAll('table.sum a[href^="#blk-"]').forEach(function(a){a.addEventL
  if(!h||document.getElementById(id)===h||e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;e.preventDefault();
  if(location.hash!=u)history.pushState(null,'',u);h.scrollIntoView()})})})();
 """
+CSS += xref_ui.CSS
+JS += xref_ui.JS
 
 
 WORD = re.compile(r'\d+(?:\.\d+)+|\w+|\s+|[^\w\s]')
@@ -643,14 +645,19 @@ def block_html(d, full=False, key=None, draw_added_removed=True):
     b = d.block
     head_only = listed(d, full, draw_added_removed)
     itf = iface.html(d.before, d.after) if d.itf_changed and not head_only else ''
-    head = ('<div class="bh" id="blk-%s"><b>%s [%s%s]</b>%s%s<span class="paths">%s</span>%s</div>'
+    dev = plc_device(d.path_a or d.path_b) if (d.path_a or d.path_b) else ''
+    xctx = '<span class="xctx" hidden data-xblk="%s"%s data-xdev="%s" data-xkind="%s" data-xname="%s"></span>' % (
+        escape(d.path_a or d.path_b or '', True),
+        ' data-xblk-b="%s"' % escape(d.path_b, True) if d.path_b and d.path_b != (d.path_a or d.path_b) else '',
+        escape(dev or '', True), escape(b.kind, True), escape(b.name, True))
+    head = ('<div class="bh" id="blk-%s"><b>%s [%s%s]</b>%s%s<span class="paths">%s</span>%s%s</div>'
             % (escape(key or b.name), escape(d.name), escape(d.kind), escape(b.props.get('S7_BlockNumber') or ''),
                version_html(d.ver_b, d.ver_a) + library_html(d),
                ('<span class="nsh">%s</span>%s' % (NOT_SHOWN, '<span class="st moved">moved</span>' if d.moved else '')
                 if d.not_shown else '') +
                ('' if d.state == 'changed' else '<span class="st %s">%s</span>' % (d.state, STATE_TEXT.get(d.state, d.state))),
                escape((d.path_b or '') if d.path_b == d.path_a else '%s → %s' % (d.path_b or '–', d.path_a or '–')),
-               '' if head_only or not (d.nets or folds(itf)) else FOLD_ALL))
+               xctx, '' if head_only or not (d.nets or folds(itf)) else FOLD_ALL))
     if head_only:
         return '<section class="blk%s">%s</section>' % (' mvd' if d.state == 'moved' else '', head)
     parts = [head]
@@ -1116,7 +1123,7 @@ def _names_html(head, names, folded):
 
 def render(diffs, before_label, after_label, fragment=False, title=None, full=False, hmi=None, lang='en-US',
            draw_added_removed=True, plc_tags=None, not_compared=(), source_note=None, other_files=(), across=(),
-           theme=None):
+           theme=None, xref_data=None):
     """diffs: [compare.BlockDiff]. fragment: only the <div class="ldiff"> (with its style and script). hmi: an
     hmi.HmiPart, its objects after the blocks (tree, sections, summary). draw_added_removed: as listed(). plc_tags: a
     plctags.PlcTagPart, its tables between the blocks and the HMI objects. not_compared: [(path, why)] of the files
@@ -1147,10 +1154,10 @@ def render(diffs, before_label, after_label, fragment=False, title=None, full=Fa
     body.append('<button type="button" class="top" title="Back to top" aria-label="Back to top"></button>')
     rail = (tree_html(diffs, others) + LAUNCHER + LOADING % n + '<script>%s</script>' % WAIT_JS
             if n and not fragment else '')
-    frag = '<div class="ldiff"%s><style>%s</style>%s%s%s<script>%s</script></div>' % (
+    frag = '<div class="ldiff"%s><style>%s</style>%s%s%s%s<script>%s</script></div>' % (
         '' if fragment else ' data-page',
         themes.css(theme, page=not fragment) + CSS + (RAIL_CSS + FOCUS_CSS if rail else '') + (hmipart.css() if hmi else ''),
-        rail, ''.join(body), hmi.data_html(lang) if hmi else '',
+        rail, ''.join(body), hmi.data_html(lang) if hmi else '', xref_ui.data_html(xref_data),
         JS + (RAIL_JS + FOCUS_JS if rail else '') + (hmipart.js() if hmi else ''))
     if fragment:
         return frag

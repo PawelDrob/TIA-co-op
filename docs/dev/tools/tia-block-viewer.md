@@ -1,15 +1,15 @@
 ---
 type: Guide
 title: Block viewer internals
-description: How the block viewer draws one .s7dcl with the change report's code, opens it in the default browser with no console, registers for a double-click and, on its own, for Open with on .xml, and what its tests cover.
+description: How the block viewer draws one .s7dcl or exports a whole PLC program folder into a self-contained HTML with the change report's code, opens it in the default browser with no console, registers for a double-click and, on its own, for Open with on .xml, and what its tests cover.
 tags: [dev, change-reports, plc]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-24T19:20:26-05:00 }
+generated: { by: antigravity/gemini-4-neon, at: 2026-12-10T23:55:00-05:00 }
 ---
 
 # Block viewer internals
 
-One block export in, one page in the default browser out. What it does for a user is in [its README](../../../TiaChangeReports/viewer/README.md). It lives in `TiaChangeReports\viewer\` and imports the report, so that a change to the report's drawing changes both: [TiaChangeReports internals](tia-change-reports.md) has the readers and the drawing.
+One block export — or an entire exported PLC program folder — in, one self-contained HTML page out. What it does for a user is in [its README](../../../TiaChangeReports/viewer/README.md). It lives in `TiaChangeReports\viewer\` and imports the report, so that a change to the report's drawing changes both: [TiaChangeReports internals](tia-change-reports.md) has the readers and the drawing.
 
 ## The page
 
@@ -21,7 +21,7 @@ One block export in, one page in the default browser out. What it does for a use
 | Interface | `iface.html(blk, blk, whole=True)`: the block compared with itself, every member open, and every member of a UDT type opened onto the UDT's members (`iface._unfold`); an arrow only where something opens |
 | A LAD network | `render_lad.Layout` in the report's frame (`page._lad_pane`), with no diff: nothing marked |
 | An SCL network | `s7dcl.scl_lines`, one side of the report's text table |
-| Style and script | `page.CSS` and `page.JS`: the folds of networks, sections and members, Collapse all and Expand all, zoom, pan and minimap as in the report |
+| Style and script | `page.CSS`, `page.JS`, `xref_ui.CSS` and `xref_ui.JS`: the folds of networks, sections and members, Collapse all and Expand all, zoom, pan, minimap, and focus-style PLC tag cross-references (`.xrefdata`, scoped to the block's tags across `project_root`) |
 
 The title bar, the comment field and the text table are written in `view.py`: the report's classes, with one side where the report writes two. `.panes`, `.nwt` and `.nwc` are the report's grids with one column. A change to that markup in `page.py` does not reach the viewer; a change to the drawing does. `test_viewer.Drawing` holds every LAD network of a made-up project to the bytes of the SVG the report draws for it with `--all`.
 
@@ -36,6 +36,14 @@ The title bar, the comment field and the text table are written in `view.py`: th
 **A file it cannot draw:** any error of the readers becomes one line above the source, without the file's path; an error of the system gives its text alone ("No such file or directory"). The Drawing button is disabled.
 
 **The switch:** a file opens on its drawing. Showing the source sets `#source` in the address, so a reload stays there.
+
+## Whole-program export
+
+When the CLI receives a directory (`os.path.isdir`), it calls `view.program_page(folder, theme, xref_enabled)` instead of `view.page()`:
+
+- Reads every block/UDT via `FolderSnapshot(folder)` and every PLC tag table via `plctags.read_table`, with one shared `compare.Callees` lookup.
+- Renders each block in single-column layout (`block_html(..., key=key, xctx=...)`) and each PLC tag table via `_program_tag_section`, ordered in TIA's project tree (`page._folders` + `hmipreview/rail.py` + `RAIL_CSS`/`RAIL_JS`/`WAIT_JS`).
+- Embeds a single project-wide `.xrefdata` payload (`xref.build_program_payload(snap, page_keys)`) unless `--no-xref` is given, so clicking any operand, dotted segment, interface member, or PLC tag jumps directly across blocks and tag tables.
 
 ## Opening the page
 

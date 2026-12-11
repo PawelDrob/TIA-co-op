@@ -21,7 +21,7 @@ from html import escape
 
 from TiaChangeReports import hmi, plctags, s7dcl, theme as themes
 from TiaChangeReports.page import CSS, JS
-from TiaChangeReports.source import TAG_TABLE, UNREADABLE, _head_kind, name_of
+from TiaChangeReports.source import TAG_TABLE, UNREADABLE, _head_kind, name_of, plc_device
 from TiaChangeReports.viewer import view
 from hmipreview import sides                        # on the path once TiaChangeReports.hmi is imported
 
@@ -63,8 +63,8 @@ def _raw(reason):
 
 def fragment(body, script=JS, css=''):
     """A <div class="ldiff"> of body, in TIA's colours, with the report's style and script."""
-    return '<div class="ldiff"><style>%s</style>%s<script>%s</script></div>' % (themes.css(TIA) + CSS + css, body,
-                                                                                script)
+    return '<div class="ldiff"><style>%s</style>%s<script>%s</script></div>' % (
+        themes.css(TIA) + CSS + css, body, script)
 
 
 def _block(path):
@@ -74,7 +74,10 @@ def _block(path):
     except Exception as ex:                              # noqa: BLE001 - any error of this file: its text, with why
         return _raw('cannot be drawn: %s' % view.why_unreadable(ex, path))
     read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
-    return {'kind': 'block', 'title': view.heading(blk), 'html': fragment(drawing + read, css=view.DRAWING_CSS)}
+    xctx = '<span class="xctx" hidden data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"></span>' % (
+        escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True), escape(blk.name, True))
+    return {'kind': 'block', 'title': view.heading(blk),
+            'html': fragment(xctx + drawing + read, css=view.DRAWING_CSS)}
 
 
 class _OneTable:

@@ -2,7 +2,7 @@
 
 Experimental.
 
-Opens one PLC block export in your default browser, drawn as the [change report](../README.md) draws it, without TIA.
+Opens one PLC block export — or exports an entire PLC program folder — into a self-contained HTML page in your default browser, drawn as the [change report](../README.md) draws it, without TIA.
 
 ## What it does
 
@@ -22,6 +22,13 @@ Opens one PLC block export in your default browser, drawn as the [change report]
 - Reads the titles and comments from the `.s7res` beside the file, and a call's pins and the types it uses from the
   other exports of the project the file is in (the folder that holds `plc`, `hmi` and `library`, else the git repo,
   else the file's own folder).
+- **Whole-program HTML export:** Give an exported project or PLC folder instead of a single file to export every PLC
+  block, UDT, and PLC tag table into one self-contained HTML page with a collapsible TIA project tree sidebar, fuzzy
+  search (`Ctrl+K` or `/`), and clickable project-wide cross-references that jump directly across blocks and tag tables.
+- Shows PLC tag cross-references in a full-window overlay when you click any operand label (or individual dotted segment
+  such as `#ioDrive` vs. `Fault`), interface member, or PLC tag: layered directional bands (Upstream / Direct & inside
+  calls / Bit & AT overlaps), resolved operand + local alias columns, absolute addresses (`%M10.4`, `%DB10`, ...), and
+  browser Back support. Pass `--no-xref` to omit cross-reference data.
 - Shows the file's text, and its `.s7res`, on the Source switch (or the keys D and S).
 - Opens the SimaticML `.xml` of a block when you name it, or from "Open with" once listed there (below), as the report
   reads it: experimental.
@@ -30,7 +37,7 @@ Opens one PLC block export in your default browser, drawn as the [change report]
 
 ## What it does not
 
-- Edit anything, or show a project tree, search across blocks or HMI objects.
+- Edit anything or render HMI objects.
 - Register itself: double-click opens `.s7dcl` files in it, and "Open with" lists it for `.xml` files, only after you
   run the commands below, each on its own.
 - Open `.xml` files on a double-click: what a double-click on one opens stays as it was.
@@ -41,9 +48,10 @@ From the clone's folder, after [first setup](../../docs/user/setup.md):
 
 ```
 .venv\Scripts\python.exe -X utf8 TiaChangeReports\viewer <file>.s7dcl
+.venv\Scripts\python.exe -X utf8 TiaChangeReports\viewer <project-folder> --html program.html
 ```
 
-The page opens in your default browser. `--html <out.html>` writes the page instead of opening it. It draws in your
+The page opens in your default browser. `--html <out.html>` writes the page instead of opening it, and `--no-xref` omits cross-reference data. It draws in your
 colours as [the change report](../README.md#how-to-use) does, `--theme` too. `--help` lists the rest.
 
 **Double-click.** To open `.s7dcl` files in the viewer by a double-click, for your Windows user only:

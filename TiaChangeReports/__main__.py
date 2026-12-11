@@ -85,10 +85,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from TiaChangeReports.compare import compare_snapshots     # noqa: E402
-from TiaChangeReports.page import FROM_COMMITS, FROM_WORKING_TREE, NET_NOT_SHOWN, NOT_SHOWN, across_names, listed, render  # noqa: E402
+from TiaChangeReports.page import FROM_COMMITS, FROM_WORKING_TREE, NET_NOT_SHOWN, NOT_SHOWN, across_names, block_keys, listed, render  # noqa: E402
 from TiaChangeReports.source import GitSnapshot, git_snapshots, not_compared, skipped, snapshot  # noqa: E402
 from TiaChangeReports.otherfiles import other_files        # noqa: E402
-from TiaChangeReports import hmi, plctags, s7dcl, theme as themes   # noqa: E402
+from TiaChangeReports import hmi, plctags, s7dcl, theme as themes, xref   # noqa: E402
 
 
 def main(argv=None):
@@ -119,6 +119,9 @@ def main(argv=None):
                    help='HMI before side: the TIA exports (default) or with the generated documents in their place')
     p.add_argument('--after-set', choices=('tia', 'generated'), default='tia', help='HMI after side, as --before-set')
     p.add_argument('--theme', help=themes.HELP)
+    p.add_argument('--no-xref', dest='xref', action='store_false',
+                   help='do not compute and embed PLC tag cross-references')
+    p.set_defaults(xref=True)
     a = p.parse_args(argv)
     s7dcl.LANG = a.lang
     if len(a.paths) % 2:
@@ -184,6 +187,31 @@ def main(argv=None):
         return 2
     part = hmi.HmiPart(compared, a.all) if hmi_pairs else None
     tag_part = plctags.PlcTagPart(tables, a.all, a.draw_added_removed)
+    xref_data = None
+    if a.xref and plc_on and not a.fragment and snaps and (diffs or tag_part):
+        pk_b, pk_a = {}, {}
+        for d, k in zip(diffs, block_keys(diffs)):
+            if d.path_b:
+                pk_b[d.path_b] = k
+            if d.path_a:
+                pk_a[d.path_a] = k
+        for it in tag_part.items:
+            if it.d.path_b:
+                pk_b[it.d.path_b] = it.key
+            if it.d.path_a:
+                pk_a[it.d.path_a] = it.key
+        merged_entries, still_used = {}, {}
+        for bs, as_ in zip(snaps[0::2], snaps[1::2]):
+            try:
+                pl, su = xref.build_report_payload(bs, as_, diffs, tables, pk_b, pk_a)
+                merged_entries.update(pl.get('entries', {}))
+                still_used.update(su)
+            except Exception as ex:  # noqa: BLE001 - cross-reference never blocks report generation
+                print('warning: cross-references skipped: %s' % ex, file=sys.stderr)
+        if merged_entries:
+            xref_data = {'mode': 'report', 'entries': merged_entries}
+        if still_used:
+            tag_part = plctags.PlcTagPart(tables, a.all, a.draw_added_removed, still_used=still_used)
     if not plc_on and part is not None:              # an HmiPart with nothing to list is falsy (__len__)
         lb, la = [x.before for x in part.results], [x.after for x in part.results]
     hmi_skipped = [x for res in (part.results if part is not None else ()) for x in res.skipped]
@@ -205,7 +233,7 @@ def main(argv=None):
     html = render(diffs, '; '.join(lb), '; '.join(la), fragment=a.fragment, title=a.title,
                   full=full, hmi=part, lang=a.lang, draw_added_removed=a.draw_added_removed, plc_tags=tag_part,
                   not_compared=not_compared_files, source_note=_source_note(a.git),
-                  other_files=[p for p in others if p not in named], across=across, theme=theme)
+                  other_files=[p for p in others if p not in named], across=across, theme=theme, xref_data=xref_data)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, 'w', encoding='utf-8') as f:
         f.write(html)

@@ -49,6 +49,7 @@ from html import escape
 from . import instructions
 from .diff import Graph, RAIL, SINK, changed_params, compared_params
 from .s7dcl import CMP, Rung, _segments, type_name, wire_of
+from .xref import operand_key
 
 FONT = 11
 LINE = 13
@@ -146,6 +147,7 @@ CSS = """
 .ldiff svg .l-label{fill:var(--jump-label)} .ldiff svg .l-label-line{stroke:var(--jump-label-line)}
 .ldiff svg .hl.added{fill:var(--added-fill)} .ldiff svg .hl.removed{fill:var(--removed-fill)}
 .ldiff svg .hl.changed{fill:var(--changed-fill)} .ldiff svg .hl.moved{fill:var(--moved-fill)}
+.ldiff svg .xr{cursor:pointer} .ldiff svg .xr:hover text{text-decoration:underline}
 """
 
 
@@ -182,11 +184,23 @@ def operand_lines(op, itf, width, below=False, types=None):
         return out
     if not op.startswith('#') and not op.startswith('"'):
         return [(l, C_CST, False) for l in wrap(op, width)]                 # literal
+    bare_global = bool(re.fullmatch(r'"[^"]+"', op))
+    pt = types.tag(op) if bare_global and getattr(types, 'tag', None) else None
+    if pt is not None and pt.kind == 'constant':                            # PLC user constant: value, comment, name
+        out = [(pt.where or '?', C_VAL, False)]
+        if pt.comment:
+            out += [(l, C_CMT, True) for l in wrap(pt.comment, width, bold=True, maxlines=MAXCMT)]
+        out += [(l, C_CST, False) for l in wrap(display_operand(op), width)]
+        return out
     cmt = itf.comment_of(op, types)
+    if not cmt and pt is not None and pt.comment:
+        cmt = pt.comment
     out = [(l, C_CMT, True) for l in wrap(cmt, width, bold=True, maxlines=MAXCMT)] if cmt else []
-    db = types.db(op) if re.fullmatch(r'"[^"]+"', op) and getattr(types, 'db', None) else None
+    db = types.db(op) if bare_global and getattr(types, 'db', None) else None
     if db and db.number:                                    # a whole global DB: its number, as TIA (%DB901)
         out.append(('%DB' + db.number, C_NUM, True))
+    elif pt is not None and pt.kind == 'tag' and pt.where:  # a PLC tag: its absolute address, as TIA (%M10.4, %I0.0)
+        out.append((pt.where, C_NUM, True))
     out += [(l, C_OP, False) for l in wrap(display_operand(op), width)]
     return out
 
@@ -201,6 +215,12 @@ def _stack_up(lines, x, ybottom, anchor='middle'):
 
 def _stack_down(lines, x, ytop, anchor='middle'):
     return [_t(x, ytop + k * LINE, s, c, anchor, b) for k, (s, c, b) in enumerate(lines)]
+
+
+def _xr_group(parts, key):
+    if not parts or not key:
+        return parts
+    return ['<g class="xr" data-xr="%s">%s</g>' % (escape(key, True), ''.join(parts))]
 
 
 def _text_box(lines, x, ybottom, anchor='middle'):
@@ -388,11 +408,14 @@ class View:
             self.w = CELL
             first, rest = _operands(el)
             self.topkey = first[0] if first else None
+            self.top_xr = operand_key(first[1]) if first else None
             self.top = operand_lines(first[1], itf, CELL - 20, types=callees) if first else []
             self.botrows = [(key, operand_lines(v, itf, CELL - 20, below=True, types=callees)) for key, v in rest]
+            self.bot_xrs = [operand_key(v) for _, v in rest]
             notes = undrawn_settings(el, partner, {'time_type'} if k == 'coil' else ())
             if notes:
                 self.botrows.append(('templates', [(s, C_DEF, False) for s in notes]))
+                self.bot_xrs.append(None)
             self.bot = [line for _, lines in self.botrows for line in lines]
             self.tall = 6 if k == 'coil' and len(self._coil_lines()) == 2 else 0     # room for the second line
             self.above = 14 + self.tall + len(self.top) * LINE
@@ -400,6 +423,8 @@ class View:
         elif k == 'compare':
             self.w = CELL
             p = dict((n, v) for n, _, v in el.params)
+            self.top_xr = operand_key(p.get('in1', ''))
+            self.bot_xr = operand_key(p.get('in2', ''))
             self.top = operand_lines(p.get('in1', ''), itf, CELL - 20, types=callees)
             self.bot = operand_lines(p.get('in2', ''), itf, CELL - 20, below=True, types=callees)
             self.above = 20 + len(self.top) * LINE
@@ -486,12 +511,16 @@ class View:
                 return n.lower()
             return '#%d' % next((k for k, (pn, _, pv) in enumerate(el.params) if pn is None and plain_operand(pv) == v), 0)
         self.underkey = key(edge[0], edge[2]) if edge else None
+        self.under_xr = operand_key(edge[2]) if edge else None
         self.under = operand_lines(edge[2], self.itf, CELL - 20, types=self.callees) if edge else []
+        self.inst_xr = operand_key(self.inst) if self.inst else None
         self.wirepins = {}                                # left row -> (pin name, wire node)
         self.inouts = set()                               # left rows of in-outs
         self.relrows = set()                              # left rows of Switch cases: the relation as pin name
         self.pinrow = {}                                  # parameter -> ('L' | 'R', row)
         self.conv = set()                                 # left rows with TIA's conversion mark
+        self.left_xrs = {}
+        self.right_xrs = {}
         self.lefts = [(rin, None)]
         for k, (n, v, m) in enumerate(ins + ios):
             if k >= len(ins):
@@ -507,9 +536,13 @@ class View:
             else:
                 if k < len(ins) and converted(operand_type(self.itf, v, self.callees), self._pin_type(n, m)):
                     self.conv.add(len(self.lefts))
+                self.left_xrs[len(self.lefts)] = operand_key(v)
                 self.lefts.append((label, lines(n, v, m)))
         self.noeno = jump                                 # outputs from the rung row on
         self.pinrow.update((key(n, v), ('R', r + (0 if jump else 1))) for r, (n, v, m) in enumerate(outs))
+        for r, (n, v, m) in enumerate(outs):
+            if not (v.strip() and jump and re.match(r'(dst\d+|else)$', n or '', re.I)):
+                self.right_xrs[r + (0 if jump else 1)] = operand_key(v)
         self.rights = ([] if jump else [(rout, None)]) + [(name(n), lines(n, v, m)) for n, v, m in outs]
         self.rowy = _side_rows(self.lefts)                # each side its own rows, as TIA
         self.rowy_r = _side_rows(self.rights)
@@ -535,10 +568,17 @@ class View:
             if len(side) > 1:
                 first = max(first, (len(side[1][1]) - 1) * LINE + 10 - ys[1])
         self.instlines = wrap(display_operand(self.inst), self.w - 10) if self.inst else []
-        db = self.callees.db(self.inst) if (el.instr in TIMERS or self.dbcall) and re.fullmatch(r'"[^"]+"', self.inst or '') \
-            and getattr(self.callees, 'db', None) else None     # TIA: %DB7 above "IEC_Timer_0_DB"
-        self.instnum = [('%DB' + db.number, C_NUM, True)] if db and db.number else []
+        bare_inst = bool(re.fullmatch(r'"[^"]+"', self.inst or ''))
+        db = self.callees.db(self.inst) if (el.instr in TIMERS or el.instr == 'CALL' or self.dbcall) and bare_inst \
+            and getattr(self.callees, 'db', None) else None     # TIA: %DB7 above "IEC_Timer_0_DB" / FB instance DB
+        pt_inst = self.callees.tag(self.inst) if self.abovekey and bare_inst \
+            and getattr(self.callees, 'tag', None) else None    # TIA: %M10.4 / %T1 above SR/RS/S5-timer box
+        self.instnum = ([('%DB' + db.number, C_NUM, True)] if db and db.number
+                        else [(pt_inst.where, C_NUM, True)] if pt_inst and pt_inst.kind == 'tag' and pt_inst.where
+                        else [])
         cmt = self.itf.comment_of(self.inst, self.callees) if self.inst else None
+        if not cmt and pt_inst and pt_inst.comment:
+            cmt = pt_inst.comment
         if not cmt and blk is not None:                   # TIA: else the called block's comment
             cmt = (blk.props.get('S7_BlockComment') or '').strip()
         self.cmtlines = [(l, C_CMT, True) for l in wrap(cmt, min(self.w, CELL) - 20, bold=True, maxlines=MAXCMT)] \
@@ -748,7 +788,7 @@ class View:
             g, h = _symbol(self.el)
             out += [_ln(x, y, cx - g, y), _ln(cx + g, y, x + self.w, y),
                     _ln(cx - g, y - h, cx - g, y + h, w=1.6), _ln(cx + g, y - h, cx + g, y + h, w=1.6)]
-            out += _stack_up(self.top, cx, y - h - 5)
+            out += _xr_group(_stack_up(self.top, cx, y - h - 5), self.top_xr)
             ins = self.el.instr
             if k == 'compare':
                 out.append(_t(cx, y - 2, CMP[ins], C_OP, bold=True, size=9))
@@ -756,7 +796,7 @@ class View:
                     out.append('<rect x="%.1f" y="%.1f" width="%.1f" height="9" class="l-cmptype"/>'
                                % (cx - g + 1.5, y + 2, 2 * g - 3))
                     out.append(_t(cx, y + 9.5, typ, C_OP, bold=True, size=8))
-                out += _stack_down(self.bot, cx, y + h + 12)
+                out += _xr_group(_stack_down(self.bot, cx, y + h + 12), self.bot_xr)
             elif instructions.contact_text(ins) and ins != 'Not':
                 out.append(_t(cx, y + 4, instructions.contact_text(ins), bold=True))
             elif ins.startswith('I_'):
@@ -766,7 +806,10 @@ class View:
             elif ins == 'Not':
                 out.append(_t(cx, y + 4, 'NOT', bold=True, size=NOT_FONT))
             if k == 'contact':
-                out += _stack_down(self.bot, cx, self._bot_y(y))
+                yb = self._bot_y(y)
+                for (_, rlines), rxr in zip(self.botrows, self.bot_xrs):
+                    out += _xr_group(_stack_down(rlines, cx, yb), rxr)
+                    yb += len(rlines) * LINE
         elif k == 'coil':
             cx = x + self.w / 2
             g, size = self._coil_shape()
@@ -785,8 +828,11 @@ class View:
             lines = self._coil_lines()
             for s, yt in zip(lines, (y - 2, y + 10) if self.tall else (y + 4,)):
                 out.append(_t(cx, yt, s, bold=True, size=size))
-            out += _stack_up(self.top, cx, y - 14 - self.tall)
-            out += _stack_down(self.bot, cx, self._bot_y(y))
+            out += _xr_group(_stack_up(self.top, cx, y - 14 - self.tall), self.top_xr)
+            yb = self._bot_y(y)
+            for (_, rlines), rxr in zip(self.botrows, self.bot_xrs):
+                out += _xr_group(_stack_down(rlines, cx, yb), rxr)
+                yb += len(rlines) * LINE
         else:
             out += self._draw_box(x, y, inbox)
         return out
@@ -826,7 +872,7 @@ class View:
             out.append(_t(bx + self.bw / 2, ty + 14 + 14 * (bool(self.sub) + bool(self.second) + k), s))
         above, cx, yb = self._above(x, y)
         if above:
-            out += _stack_up(above, cx, yb)
+            out += _xr_group(_stack_up(above, cx, yb), self.inst_xr)
         if not self.noeno:                                # to wire_end
             out.append(_ln(bx + self.bw, y, self.wire_end(x), y))
         if self.expr:
@@ -839,7 +885,7 @@ class View:
             if r:
                 wired = r in self.wirepins
                 out.append(_ln(bx - 8, py, bx, py, C_WIRE if wired else C_PIN, 1.2 if wired else 1))
-                out += _stack_up(L, bx - 10, py + 4, 'end')
+                out += _xr_group(_stack_up(L, bx - 10, py + 4, 'end'), self.left_xrs.get(r))
             if r in self.conv:
                 out += _conversion(bx, py)
         for r, (n, L) in enumerate(self.rights):
@@ -851,8 +897,8 @@ class View:
                 out.append(_ln(bx + tw(self.lefts[0][0]) + 9, y, bx + self.bw - tw(n) - 9, y, C_OFF, 1))
             if r or self.noeno:
                 out.append(_ln(bx + self.bw, py, bx + self.bw + 8, py, C_PIN, 1))
-                out += _stack_up(L, bx + self.bw + 10, py + 4, 'start')
-        out += _stack_down(self.under, bx + self.bw / 2, self._under_y(y))
+                out += _xr_group(_stack_up(L, bx + self.bw + 10, py + 4, 'start'), self.right_xrs.get(r))
+        out += _xr_group(_stack_down(self.under, bx + self.bw / 2, self._under_y(y)), self.under_xr)
         return out
 
     def wire_end(self, x):

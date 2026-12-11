@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the custom editor and its selectors, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T17:23:47-05:00 }
+generated: { by: antigravity/gemini-4-neon, at: 2026-12-10T21:40:00-05:00 }
 ---
 
 # TiaVsCode internals
@@ -22,7 +22,7 @@ It parses no TIA format itself. TypeScript holds the views, and one Python proce
 | `src\agents.ts`, `agentsTree.ts`, `reportsTree.ts`, `statusItem.ts`, `tiaStatus.ts`, `needsYou.ts` | The views of what agents do: TIA Agents, Change Reports, the status bar item, the TIA Status tab, the notifications |
 | `src\jobs.ts`, `jobCommands.ts` | The version-control jobs and their commands |
 | `src\theme.ts`, `themeService.ts`, `webview.ts`, `shells.ts` | The colours a drawing takes, and the page every webview shows a fragment in |
-| `worker\` | The worker: `server.py` (the protocol), `objects.py`, `changes.py`, `cache.py`, `history.py`, `status.py` |
+| `worker\` | The worker: `server.py` (the protocol), `objects.py`, `changes.py`, `cache.py`, `xref.py`, `history.py`, `status.py` |
 | `scripts\` | `build.mjs`, `test.mjs`, `package.mjs`: what `npm run` runs |
 | `test\` | The extension's tests, headless; the worker's are in `worker\tests\` |
 
@@ -39,6 +39,8 @@ One process per VS Code window: `<clone>\.venv\Scripts\python.exe -X utf8 -m Tia
 | `view_object(path, lang)` | One export file drawn: a block, a PLC tag table, an HMI object; else `raw_fallback` and why | The TIA Viewer |
 | `diff_manifest(repo, rev1, rev2, lang)` | The objects that changed between two of a commit, the index (`STAGED`) and the working tree (`WORKTREE`), paired as the report pairs them, with the other files | TIA Changes, TIA History |
 | `diff_object(manifest, object)` | One object of a manifest drawn as the report draws it, through the cache | The TIA Diff tab |
+| `xref_tag(path, key, blk, dev, lang)` | PLC tag cross-references across the project folder containing `path`, cached per root by PLC file fingerprint | The TIA Viewer |
+| `xref_manifest_tag(manifest, key, side, blk, dev)` | Diff-aware PLC tag cross-references across the before and after sides of a manifest | The TIA Diff tab |
 | `commits(repo, skip, limit, rev)` | A page of the git log, each commit with its change reports and tool logs | TIA History |
 | `status_snapshot(projectsRoot, workspace)` | What the TIA dashboard shows, across every project under the projects root | The views of the agents, polled |
 | `status_project(name, projectsRoot)` | The dashboard's parts of one project | A TIA Status tab, Change Reports |

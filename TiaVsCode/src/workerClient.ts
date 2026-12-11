@@ -53,6 +53,8 @@ export const TIMEOUTS: Readonly<Record<string, number>> = {
     view_object: 30_000,
     diff_manifest: 60_000,
     diff_object: 60_000,
+    xref_tag: 60_000,
+    xref_manifest_tag: 60_000,
     commits: 30_000,
     status_snapshot: 15_000,
     status_project: 15_000,
@@ -185,6 +187,20 @@ export class WorkerClient {
 
     diffObject(manifest: string, object: string): Promise<DiffResult> {
         return this.request('diff_object', { manifest, object });
+    }
+
+    xrefTag(path: string, key: string, blk?: string, dev?: string): Promise<XrefResult> {
+        return this.request('xref_tag', {
+            path, key, lang: this.lang(),
+            ...blk ? { blk } : {}, ...dev ? { dev } : {},
+        });
+    }
+
+    xrefManifestTag(manifest: string, key: string, side = 'a', blk?: string, dev?: string): Promise<XrefResult> {
+        return this.request('xref_manifest_tag', {
+            manifest, key, side,
+            ...blk ? { blk } : {}, ...dev ? { dev } : {},
+        });
     }
 
     commits(repo: string, skip = 0, limit = 50, rev = 'HEAD'): Promise<CommitPage> {
@@ -547,6 +563,16 @@ export interface Commit {
     reports: number;
     reportFiles: string[];
     logs: number;
+}
+
+export interface XrefResult {
+    key: string;
+    display: string;
+    diff?: boolean;
+    root?: string;
+    def: Record<string, unknown> | null;
+    hits: Record<string, unknown>[];
+    limits: string;
 }
 
 export interface CommitPage {

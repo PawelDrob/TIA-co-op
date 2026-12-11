@@ -11,6 +11,9 @@ Its methods, their parameters named, each in the head of its module:
                                                           them, with the other files and those not compared
   diff_object(manifest, object)              changes.py   one object of a manifest drawn as the report draws it,
                                                           through the diff cache (cache.py)
+  xref_tag(path, key, blk, dev, lang)        xref.py      PLC tag cross-references across a project on disk
+  xref_manifest_tag(manifest, key, side, blk, dev)
+                                             xref.py      diff-aware PLC tag cross-references across a manifest's sides
   commits(repo, skip, limit, rev)            history.py   a page of the git log, with the reports and tool logs of each
   status_snapshot(projectsRoot, workspace)   status.py    what the TIA dashboard shows, across the projects: what
                                                           needs a person, each project's line, the bridges and TIAs

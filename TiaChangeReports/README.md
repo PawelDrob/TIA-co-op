@@ -9,6 +9,10 @@ One HTML page of what changed in a TIA project.
 - Shows changed, new and deleted PLC blocks, DBs, UDTs and library types: interface and properties apart, LAD drawn as TIA
   does, SCL as a line diff in the colours of TIA's SCL editor.
 - Shows PLC tag tables, and HMI screens, templates, pop-ups, tag tables and text lists before and after.
+- Shows PLC tag cross-references when you click an operand label in LAD, SCL, STL, FBD, an interface row or a PLC tag
+  table: reads and writes across exported blocks, child and parent accesses, bit/byte/word/dword and slice overlaps,
+  and propagation across block interfaces (including local-copy writes to `INPUT` parameters) and FB instances, with
+  `--no-xref` to leave them out.
 - Compares two files, two folders or two git revisions.
 - Reads PLC blocks as `.s7dcl`, the supported format, and as SimaticML (xml), experimental.
 

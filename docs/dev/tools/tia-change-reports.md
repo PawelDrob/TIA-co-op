@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-01T16:56:11-05:00 }
+generated: { by: antigravity/gemini-4-neon, at: 2026-12-10T21:40:00-05:00 }
 ---
 
 # TiaChangeReports internals
@@ -101,6 +101,7 @@ Each cause prints with its kind: a reader that reads a format otherwise, a field
 | `beside.py` | What a network's file holds and the report does not read, beside a change it shows |
 | `render_lad.py`, `verify.py` | The drawing and its self-check |
 | `page.py` | The page or fragment: summary, block sections, project tree, script |
+| `xref.py`, `xref_ui.py` | Offline PLC tag cross-references (direct, child, parent, bit/slice/AT overlap, interface and instance propagation) and the shared focus-style overlay UI |
 | `scl_colours.py` | The words of an SCL line in the colours of TIA's SCL editor |
 | `theme.py` | The palette, its pairs and its block for a page; the theme a page is drawn in |
 | `vscode_theme.py` | A VS Code color theme read onto the palette, and its pairs held readable |
