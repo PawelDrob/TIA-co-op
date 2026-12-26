@@ -265,3 +265,9 @@ test("diffPage: the bar's buttons, the notes escaped, the fragment, the bar's sc
     assert.ok(stacked.includes('data-layout="stacked" aria-pressed="true"'));
     assert.ok(!stacked.includes('<div class="tia-notes">'));
 });
+
+test("the cross-references cover the bar too, as their own Close is at the bar's place", () => {
+    const page = diffPage(FRAGMENT, 'side', []);
+    const [bar, over] = [/\.tia-bar\{[^}]*z-index:(\d+)/, /\.xrfs\{z-index:(\d+)\}/].map((r) => Number(r.exec(page)?.[1]));
+    assert.ok(over > bar, `${over} over ${bar}`);
+});

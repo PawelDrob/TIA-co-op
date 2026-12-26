@@ -27,7 +27,7 @@ test("the nonce goes on every <script> tag and nothing inside a script's text", 
         + '<p>&lt;script&gt;</p><script nonce="N">\nf()</script ></div>');
 });
 
-test('the page: the policy, the title, the theme block in the head, the fragment and the script, all with the nonce',
+test('the page: the policy, the title, the theme block in the head, the fragment and the scripts, all with the nonce',
     () => {
         const html = shellHtml({ cspSource: SOURCE, nonce: 'N2', title: 'FB_<Motor> & "Pump"',
             themeCss: '@media screen{.ldiff{--page:rgba(1,2,3,1);}}</style>',
@@ -38,15 +38,15 @@ test('the page: the policy, the title, the theme block in the head, the fragment
             'a </ in the block does not end its element');
         assert.ok(html.indexOf('<style id="tia-theme">') < html.indexOf('</head>'));
         const scripts = html.match(/<script[^>]*>/g)!;
-        assert.equal(scripts.length, 2);
+        assert.equal(scripts.length, 3);
         assert.ok(scripts.every((s) => s.includes('nonce="N2"')));
     });
 
-// The page's script on a stand-in of its document: what it reads and sets. The fragment's --page is page, or the
-// one the theme's block sets once a message laid it
-function runShell(page: string) {
-    const html = shellHtml({ cspSource: SOURCE, nonce: 'N', title: 't', themeCss: '', body: '' });
-    const script = html.match(/<script nonce="N">([\s\S]*?)<\/script><\/body>/)![1];
+// The page's scripts on a stand-in of its document, one after the other as a browser runs them: what they read and
+// set. The fragment's --page is page, or the one the theme's block sets once a message laid it
+function runShell(page: string, fragment = '') {
+    const html = shellHtml({ cspSource: SOURCE, nonce: 'N', title: 't', themeCss: '', body: fragment });
+    const scripts = [...html.matchAll(/<script nonce="N">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     const style = { textContent: '' };
     const root = { style: { background: 'unset' } }, body = { style: { background: 'unset' } };
     let onMessage: (e: { data: unknown }) => void = () => undefined;
@@ -65,7 +65,8 @@ function runShell(page: string) {
         getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--page'
             ? ` ${/--page:([^;}]*)/.exec(style.textContent)?.[1] ?? page} ` : '') }),
     };
-    vm.runInNewContext(script, sandbox);
+    vm.createContext(sandbox);
+    scripts.forEach((script) => vm.runInContext(script, sandbox));
     return { style, root, body, window, api, posted, send: (data: unknown) => onMessage({ data }) };
 }
 
@@ -84,6 +85,11 @@ test("a theme message lays the new block over the page, and the page around the 
     s.send({ type: 'other', css: 'x' });
     s.send({ type: THEME_MESSAGE, css: 7 });
     assert.equal(s.style.textContent, '@media screen{.ldiff{--page:rgba(9,9,9,1);}}', 'other messages change nothing');
+});
+
+test("the fragment's script finds the webview's API as it is loaded: the cross-references look for it only then", () => {
+    const s = runShell('', '<div class="ldiff"><script>window.atLoad = window.tiaVsCode;</script></div>');
+    assert.equal(s.window.atLoad, s.api);
 });
 
 test('a page with no fragment keeps the background VS Code gives it', () => {
