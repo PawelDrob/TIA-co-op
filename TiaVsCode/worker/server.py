@@ -47,13 +47,18 @@ class Worker:
     (None: now)."""
 
     def __init__(self, cache_dir=None, procs=None, clock=None):
-        from . import cache, changes, history, objects, status, xref as xref_mod
+        from . import cache, changes, history, objects, project, status, xref as xref_mod
         self.cache = cache.Cache(cache_dir)
         self.changes = changes.Changes(self.cache)
         self.status = status.Status(procs, clock)
-        self.xref = xref_mod.XrefService(self.changes)
+        self.projects = project.Projects()
+        self.xref = xref_mod.XrefService(self.changes, self.projects)
         self.methods = {
-            'view_object': objects.view_object,
+            'view_object': objects.Viewer(self.projects).view_object,
+            'project_tree': self.projects.project_tree,
+            'project_index': self.projects.project_index,
+            'project_find': self.projects.project_find,
+            'project_uses': self.projects.project_uses,
             'diff_manifest': self.changes.manifest,
             'diff_object': self.changes.diff_object,
             'xref_tag': self.xref.xref_tag,

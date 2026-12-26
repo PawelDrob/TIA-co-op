@@ -31,6 +31,8 @@
 //                                                      as for a file of the working tree, as git may not ignore it
 //   in a worktree, the main tree's HEAD or index       neither (repos.ts: no event)
 //   the git folder of a repo inside the working tree   neither (repos.ts: no event)
+// The TIA Diff tab, when it shows a change of the working tree: at the events of a file a drawing reads or of a folder,
+// and of HEAD, but of no other: the bridge writes a log at each call (repos.ofExport; DiffPanel.wrote).
 // Of the extension:
 //   the setting tiaCoop.language                       both, all repos, and History the objects of each commit too
 //   a refresh button                                   its view, all repos
@@ -63,7 +65,7 @@ import { ChangesTree, type ChangesNode } from './changesView';
 import { DIFF_DELAYS, DiffPanel, REV_SCHEME, revText, type DiffDelays, type DiffServices } from './diffView';
 import { GitRepos } from './gitExtension';
 import { HistoryTree } from './historyView';
-import { GIT, REFRESH, Repos } from './repos';
+import { GIT, ofExport, REFRESH, Repos } from './repos';
 import type { SaidOnce } from './saidOnce';
 import { decoration, type Comparison } from './tiaTree';
 import type { CommitPage, Log, Manifest } from './workerClient';
@@ -125,6 +127,9 @@ export function registerScmViews(services: ScmServices, delays: ScmDelays = SCM_
         repos.onDidChange((e) => {
             if (e.files || e.head) {
                 void changes.refreshIfChanged(e.top, e.paths);
+            }
+            if (e.head || e.paths.some(ofExport)) {
+                diff.wrote(e.top);
             }
             if (e.refs || e.reports) {
                 history.refresh(e.top);

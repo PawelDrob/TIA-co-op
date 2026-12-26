@@ -44,14 +44,17 @@ test('the bundle is the extension, with nothing to install beside it', () => {
         "nothing but VS Code's API and node's own modules");
 });
 
-test('the TIA-co-op container and its two views, started when VS Code has started', () => {
+test('the TIA-co-op container and its views, started when VS Code has started', () => {
     const c = PKG.contributes;
     assert.deepEqual(PKG.activationEvents, ['onStartupFinished']);
     const [box] = c.viewsContainers.activitybar;
     assert.match(box.id, /^[a-z0-9_-]+$/i, "VS Code's rule for the id of a container");
     assert.equal(typeof box.title, 'string');
     assert.match(box.icon, /^\$\([a-z-]+\)$/, 'an icon of VS Code by its name');
-    assert.deepEqual(c.views[box.id].map((v: { id: string }) => v.id), ['tiaCoop.agents', 'tiaCoop.reports']);
+    assert.deepEqual(c.views[box.id].map((v: { id: string }) => v.id),
+        ['tiaCoop.project', 'tiaCoop.agents', 'tiaCoop.reports']);
+    assert.match(SRC, /createTreeView\(PROJECT_VIEW,/);
+    assert.match(SRC, /PROJECT_VIEW = 'tiaCoop\.project'/);
     assert.match(SRC, /createTreeView\(AGENTS_VIEW,/);
     assert.match(SRC, /AGENTS_VIEW = 'tiaCoop\.agents'/);
     assert.match(SRC, /REPORTS_VIEW = 'tiaCoop\.reports'/);

@@ -462,7 +462,7 @@ export function activeFirst(names: string[], projects: readonly ProjectLine[]): 
 // The file of the active tab: of a text editor, of a custom one (the TIA Viewer, which opens TIA's files by default and
 // is no activeTextEditor), or the changed side of a diff; undefined for another tab (a webview, a terminal) and for
 // none
-function activeFile(): string | undefined {
+export function activeFile(): string | undefined {
     const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     if (input instanceof vscode.TabInputText || input instanceof vscode.TabInputCustom) {
         return input.uri.fsPath;

@@ -25,7 +25,8 @@
 //
 // panel(viewType, title, options) is a panel as window.createWebviewPanel makes one, its webview's options those
 // given; it adds, as VS Code's panel has them (1.148): viewType, title (get and set) and reveal(), each throwing once
-// disposed ("Webview is disposed"). reveals counts the reveals, a reveal also shows a hidden panel.
+// disposed ("Webview is disposed"), and onDidChangeViewState, fired when the panel is hidden or shown again. reveals counts
+// the reveals, a reveal also shows a hidden panel.
 import type { WebviewOptions } from 'vscode';
 import type { ShellHost } from '../src/shells';
 import { THEME_LOADED } from '../src/webview';
@@ -127,9 +128,13 @@ export function host(kind: Kind) {
 
 export function panel(viewType: string, title: string, options: WebviewOptions) {
     const h = host('panel');
-    const show = h.reveal;
+    const { hide, reveal: show } = h;
+    const viewState = new EventEmitter<void>();
     let gone = false, name = title, reveals = 0;
-    h.onDidDispose(() => { gone = true; });
+    h.onDidDispose(() => {
+        gone = true;
+        viewState.dispose();
+    });
     h.webview.options = options;
     const live = () => {
         if (gone) {
@@ -149,10 +154,19 @@ export function panel(viewType: string, title: string, options: WebviewOptions) 
             live();
             name = v;
         },
+        onDidChangeViewState: viewState.event,
+        hide: () => {
+            hide();
+            viewState.fire();
+        },
         reveal: () => {
             live();
             reveals++;
+            const was = h.visible;
             show();
+            if (!was) {
+                viewState.fire();
+            }
         },
         get reveals() {
             return reveals;

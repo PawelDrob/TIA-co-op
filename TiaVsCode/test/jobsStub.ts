@@ -14,7 +14,8 @@
 //   env.appName         jobsUi.appName
 //   window.tabGroups    its active group's active tab: of the file jobsUi.active names, in the editor jobsUi.activeIn
 //                       names (a TabInputText, a TabInputCustom of the TIA Viewer, or a TabInputTextDiff whose changed
-//                       side it is), else none. window.activeTextEditor: the file's, in a text editor or a diff's
+//                       side it is), else none. jobsUi.go(file, activeIn) makes another the active tab and tells
+//                       onDidChangeTabs so. window.activeTextEditor: the file's, in a text editor or a diff's
 //                       changed side, else none, as VS Code gives none for a custom editor
 import { agentsWindow } from './agentsStub';
 
@@ -28,10 +29,13 @@ export interface Shown {
 
 interface Item { label: string; description?: string }
 
+interface TabChange { opened: object[]; closed: object[]; changed: { isActive: boolean }[] }
+const onTabs = new Set<(e: TabChange) => void>();
+
 export const jobsUi = {
     progress: [] as Shown[],
     picks: [] as { labels: string[]; descriptions: (string | undefined)[];
-        options?: { placeHolder?: string; canPickMany?: boolean } }[],
+        options?: { placeHolder?: string; canPickMany?: boolean; title?: string } }[],
     answers: [] as (string | string[])[],
     inputs: [] as (string | undefined)[],
     boxes: [] as { prompt?: string; placeHolder?: string }[],
@@ -39,6 +43,11 @@ export const jobsUi = {
     appName: 'Visual Studio Code',
     active: undefined as string | undefined,
     activeIn: 'text' as 'text' | 'custom' | 'diff',
+    go(file: string, activeIn: 'text' | 'custom' | 'diff' = 'custom'): void {
+        this.active = file;
+        this.activeIn = activeIn;
+        onTabs.forEach((l) => l({ opened: [], closed: [], changed: [{ isActive: true }] }));
+    },
     reset(): void {
         this.progress = [];
         this.picks = [];
@@ -90,7 +99,13 @@ export const jobsWindow = {
             : jobsUi.activeIn === 'text' ? new TabInputText(fileUri(file))
             : jobsUi.activeIn === 'custom' ? new TabInputCustom(fileUri(file), 'tiaCoop.objectViewer')
             : new TabInputTextDiff({ scheme: 'git', fsPath: file }, fileUri(file));
-        return { activeTabGroup: { activeTab: input && { input } } };
+        return {
+            activeTabGroup: { activeTab: input && { input } },
+            onDidChangeTabs: (l: (e: TabChange) => void) => {
+                onTabs.add(l);
+                return { dispose: () => onTabs.delete(l) };
+            },
+        };
     },
     withProgress: <R>(options: Shown['options'],
         task: (p: { report(v: { message?: string }): void }, token: unknown) => Thenable<R>): Thenable<R> => {
@@ -107,7 +122,7 @@ export const jobsWindow = {
         return ended;
     },
     showQuickPick: (items: readonly (string | Item)[] | Thenable<readonly (string | Item)[]>,
-        options?: { placeHolder?: string; canPickMany?: boolean }) => {
+        options?: { placeHolder?: string; canPickMany?: boolean; title?: string }) => {
         const pick = (list: readonly (string | Item)[]) => {
             if (!jobsUi.answers.length && list.every((i) => typeof i === 'string')) {
                 return agentsWindow.showQuickPick(list as string[]);

@@ -33,6 +33,8 @@ class WorkerXref(unittest.TestCase):
         self.assertIn('data-xblk="plc/blocks/FC_Main.s7dcl"', v['html'])
         self.assertIn('xrfs', v['html'])
         self.assertNotIn('class="xrefdata"', v['html'])
+        self.assertIn('data-xcalls="{&quot;fb_line&quot;: &quot;plc/blocks/FB_Line.s7dcl&quot;}"', v['html'],
+                      'the FB of the instance DB it calls')
 
         # Query "PlantDb".Motor1.Speed -> propagates across FB_Line -> FB_MotorCtrl
         r = ask(w, 'xref_tag', {'path': fc_path, 'key': '"plantdb".motor1.speed'})['result']
@@ -50,6 +52,25 @@ class WorkerXref(unittest.TestCase):
             f.write(txt + '\n// extra\n')
         r3 = ask(w, 'xref_tag', {'path': fc_path, 'key': '"plantdb".motor1.speed'})['result']
         self.assertTrue(any(h['name'] == 'FB_MotorCtrl' for h in r3['hits']))
+
+    def test_the_plc_tag_of_an_hmi_tag_is_of_the_plc_that_holds_it(self):
+        """An HMI's files name a connection, not its PLC: one that two PLCs hold is asked for in the PLC meant."""
+        proj = os.path.join(self.dir, 'plant')
+        for plc in ('PLC_1', 'PLC_2'):
+            part = os.path.join(self.dir, plc)
+            core_xref.InterfacePropagationAndOverlaps()._make_plant_project(part)
+            os.makedirs(os.path.join(proj, 'plc'), exist_ok=True)
+            os.rename(os.path.join(part, 'plc'), os.path.join(proj, 'plc', plc))
+        hmi = os.path.join(proj, 'hmi', 'tags', 'Line.xml')
+        core_xref._write_tree(proj, {'hmi/tags/Line.xml': '<Document/>', 'library/README.txt': ''})
+        w = worker(self)
+        params = {'path': hmi, 'key': '"plantdb".motor1.speed', 'blk': '', 'dev': ''}
+        self.assertIn('is in PLC_1 and PLC_2', ask(w, 'xref_tag', params)['error']['message'])
+        os.remove(os.path.join(proj, 'plc', 'PLC_1', 'blocks', 'PlantDb.s7dcl'))
+        got = ask(w, 'xref_tag', params)['result']
+        self.assertEqual('PLC_2', got['def']['dev'])
+        self.assertEqual({'PLC_2'}, {h['dev'] for h in got['hits']})
+        self.assertEqual([], ask(w, 'xref_tag', {**params, 'key': '"nowhere"'})['result']['hits'])
 
     def test_xref_manifest_tag_returns_diff_aware_hits_and_unknown_manifest_error(self):
         repo = os.path.join(self.dir, 'repo')

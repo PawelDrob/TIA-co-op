@@ -7,15 +7,25 @@ A VS Code extension for your TIA Portal project repos: what an export holds and 
 
 ## What it does
 
-- **TIA Viewer:** an `.s7dcl` file, or the `.xml` of a TIA object in a folder `plc`, `hmi` or `library`, opens drawn: a
-  block, a PLC tag table, an HMI screen. It draws again when the file changes on disk. Clicking a PLC operand label or
-  interface member opens cross-references across the project (including child and bit overlaps and propagation across
-  interfaces and FB instances) and jumps to the target block and network. **Open Raw Source** in its title bar opens
-  the text. For any other `.xml`: right-click, **Open With...**, **TIA Viewer (any XML file)**.
+- **TIA Project,** in the TIA-co-op bar on the left: the project of the open repo as TIA's project tree has it,
+  without TIA: devices, program blocks, tags, data types, HMI objects, the project library. What differs from the last
+  commit has Git's badge and the time it was written, and follows the files while agents write them. **Find in
+  Project** (Ctrl+Alt+T) finds objects, tags, members and networks by a name, a number (`FB12`), an address (`%IW10`),
+  a comment or a title. Each object has its **History,** its **Changes Since the Last Commit** and its
+  **Cross-References:** who calls a block, its instances and what it calls. **Follow Agents** shows the diff of each
+  object as it is written.
+- **TIA Viewer:** an `.s7dcl` file, or the `.xml` of a TIA object in a folder `plc`, `hmi` or `library`, opens drawn:
+  a block, a PLC tag table, an HMI screen, the contents of an HMI tag table, a list or a script. It draws again when
+  the file changes on disk. Clicking a PLC operand label or interface member opens cross-references across the project
+  (including child and bit overlaps and propagation across interfaces and FB instances) and jumps to the target block
+  and network; the PLC tag of an HMI tag does so too. Clicking the name of a called FB or FC opens that block. **Open
+  Raw Source** in its title bar opens the text. For any other `.xml`: right-click, **Open With...**, **TIA Viewer (any
+  XML file)**.
 - **TIA Changes** and **TIA History,** in the Source Control sidebar beside Git's own view: the TIA objects that
   changed, each block with its `.s7res` and `.libinfo` as one, staged and not staged, and the commits with the objects
-  each changed. A click opens the object's diff, drawn as the report draws it. Stage, Unstage and Discard act on all the
-  files of an object at once. Git's own rows and diffs stay as they are.
+  each changed. A click opens the object's diff, drawn as the report draws it; a diff of the working tree is drawn
+  again as its files are written. Stage, Unstage and Discard act on all the files of an object at once. Git's own rows
+  and diffs stay as they are.
 - **Jobs on your open TIA,** in the title bar of TIA Changes: a full export into the working tree, a snapshot with its
   commit and change report, a selective export, an archive of the project. They run through
   [TiaBridge](../TiaBridge/README.md) without an agent; a progress bar shows each, the **TIA Bridge** output its lines.
@@ -27,6 +37,9 @@ A VS Code extension for your TIA Portal project repos: what an export holds and 
 ## What it does not
 
 - Edit a TIA object: the viewer and the diffs only read. Agents change a project through TiaBridge.
+- Show what no export holds: a change made in TIA and not exported since, the hardware configuration, HMI alarms,
+  recipes. The title of TIA Project says when the project was last exported whole.
+- Name the HMI objects that use a PLC tag: cross-references are of the PLC program.
 - Run an agent or an MCP server. The agent of your AI client starts the bridge ([setup](../docs/user/setup.md)).
 - Connect a job to a TIA that a bridge or another program is connected to. The job says why and starts nothing.
 - Run without this clone: what it draws, Python on the clone's `.venv` draws, so it needs first setup.
@@ -62,9 +75,10 @@ History show the repo the folder lies in and the repos VS Code's Git has open in
 looks below the folder is `git.repositoryScanMaxDepth`. Source Control's Changes view draws only the repos you selected
 in its Repositories section, so with some selected there, TIA's views show more. With one repo, the views show its
 changes and commits with no node for the repo. With several, each repo is a node: the one the folder lies in starts
-open, every other closed, read when you open it. With several projects to choose from, a job and **TIA: Open TIA
-Status** ask which, listing first the project of the active tab's file. The TIA Agents view and the status bar show
-every project under the projects root of the clone's bridge settings, whatever folder is open.
+open, every other closed, read when you open it. TIA Project lists the same repos, so agents that work in git worktrees
+of one project each have a node there. With several projects to choose from, a job and **TIA: Open TIA Status** ask
+which, listing first the project of the active tab's file. The TIA Agents view and the status bar show every project
+under the projects root of the clone's bridge settings, whatever folder is open.
 
 | Setting | What |
 |---|---|

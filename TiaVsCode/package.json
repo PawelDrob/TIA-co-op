@@ -58,6 +58,53 @@
         "category": "TIA"
       },
       {
+        "command": "tiaCoop.openObject",
+        "title": "Open in the TIA Viewer",
+        "category": "TIA"
+      },
+      {
+        "command": "tiaCoop.showObjectChanges",
+        "title": "Show Changes Since the Last Commit",
+        "category": "TIA",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "tiaCoop.objectHistory",
+        "title": "Show History",
+        "category": "TIA",
+        "icon": "$(history)"
+      },
+      {
+        "command": "tiaCoop.objectUses",
+        "title": "Cross-References",
+        "category": "TIA",
+        "icon": "$(references)"
+      },
+      {
+        "command": "tiaCoop.findInProject",
+        "title": "Find in Project",
+        "category": "TIA",
+        "icon": "$(search)"
+      },
+      {
+        "command": "tiaCoop.followAgents",
+        "title": "Follow Agents: Show Each Change as It Is Written",
+        "category": "TIA",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "tiaCoop.unfollowAgents",
+        "title": "Stop Following Agents",
+        "category": "TIA",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "tiaCoop.refreshProject",
+        "title": "Refresh TIA Project",
+        "category": "TIA",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "tiaCoop.openDiff",
         "title": "Open the TIA Diff",
         "category": "TIA"
@@ -148,6 +195,11 @@
     "views": {
       "tiaCoop": [
         {
+          "id": "tiaCoop.project",
+          "name": "TIA Project",
+          "size": 4
+        },
+        {
           "id": "tiaCoop.agents",
           "name": "TIA Agents"
         },
@@ -168,6 +220,11 @@
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "tiaCoop.project",
+        "contents": "Open the folder of a TIA project repo to browse the project without TIA Portal: TiaBridge makes one for each project, under the projects root.\n[Open Folder](command:vscode.openFolder)",
+        "when": "tiaCoop.noRepo"
+      },
       {
         "view": "tiaCoop.changes",
         "contents": "No git repo found. Open the folder of a TIA project repo, or a folder that holds such repos, as the projects root does, to see what changed in their TIA objects. The views show the repo a folder lies in and the repos VS Code's Git has open in that window (git.repositoryScanMaxDepth: how deep VS Code's Git looks below a folder).",
@@ -202,6 +259,26 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "tiaCoop.findInProject",
+          "when": "view == tiaCoop.project",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaCoop.followAgents",
+          "when": "view == tiaCoop.project && !tiaCoop.following",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tiaCoop.unfollowAgents",
+          "when": "view == tiaCoop.project && tiaCoop.following",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tiaCoop.refreshProject",
+          "when": "view == tiaCoop.project",
+          "group": "navigation@3"
+        },
         {
           "command": "tiaCoop.chooseReportsProject",
           "when": "view == tiaCoop.reports",
@@ -264,9 +341,44 @@
           "alt": "tiaCoop.openRawSourceBeside",
           "when": "activeCustomEditorId == tiaCoop.objectViewer || activeCustomEditorId == tiaCoop.anyXmlViewer",
           "group": "navigation"
+        },
+        {
+          "command": "tiaCoop.showObjectChanges",
+          "when": "activeCustomEditorId == tiaCoop.objectViewer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tiaCoop.objectHistory",
+          "when": "activeCustomEditorId == tiaCoop.objectViewer",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
+        {
+          "command": "tiaCoop.showObjectChanges",
+          "when": "view == tiaCoop.project && viewItem =~ /changed/",
+          "group": "inline@1"
+        },
+        {
+          "command": "tiaCoop.objectUses",
+          "when": "view == tiaCoop.project && viewItem =~ /^object\\.block(\\.changed)?$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "tiaCoop.showObjectChanges",
+          "when": "view == tiaCoop.project && viewItem =~ /changed/",
+          "group": "1_look@1"
+        },
+        {
+          "command": "tiaCoop.objectHistory",
+          "when": "view == tiaCoop.project && viewItem =~ /^object/",
+          "group": "1_look@2"
+        },
+        {
+          "command": "tiaCoop.objectUses",
+          "when": "view == tiaCoop.project && viewItem =~ /^object\\.block(\\.changed)?$/",
+          "group": "1_look@3"
+        },
         {
           "command": "tiaCoop.discardObject",
           "when": "view == tiaCoop.changes && viewItem == changes",
@@ -299,6 +411,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "tiaCoop.openObject",
+          "when": "false"
+        },
+        {
+          "command": "tiaCoop.followAgents",
+          "when": "!tiaCoop.following"
+        },
+        {
+          "command": "tiaCoop.unfollowAgents",
+          "when": "tiaCoop.following"
+        },
         {
           "command": "tiaCoop.openRawSource",
           "when": "activeCustomEditorId == tiaCoop.objectViewer || activeCustomEditorId == tiaCoop.anyXmlViewer"
@@ -337,6 +461,13 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "tiaCoop.findInProject",
+        "key": "ctrl+alt+t",
+        "when": "!tiaCoop.noRepo"
+      }
+    ],
     "configuration": {
       "title": "TIA co-op",
       "properties": {
