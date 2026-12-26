@@ -567,6 +567,7 @@ class GitSnapshot:
         self._state = state
         self.skipped = []
         self._tables = None
+        self._tables_of = None  # the only they were listed for
         self._found = None
         self._work = None
         if not os.path.isdir(self.root):
@@ -627,12 +628,13 @@ class GitSnapshot:
 
     def tag_tables(self):
         """The files plctags.py reads, the PLC tag tables and what else is in a PLC's tags folder, as paths() found
-        them: restricted as it is."""
-        if self._tables is None:
+        them: restricted as it is, so listed again for a copy with another only (compare.Callees reads every table)."""
+        if self._tables is None or self._tables_of is not self.only:
             self.paths()
         return self._tables
 
     def paths(self):
+        self._tables_of = self.only
         if self.rev is None:
             ps = self._work_files()
         else:

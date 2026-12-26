@@ -272,6 +272,17 @@ class AsTheReport(Repo):
         filler = lambda data: next(o for o in data['objects'] if o['name'] == 'Filler')
         self.assertEqual(data_of(theirs, filler(theirs)), data_of(mine, filler(mine)))
 
+    def test_a_tag_of_a_table_that_did_not_change_keeps_its_address_on_both_sides(self):
+        """Whatever a changed block names first, a tag here: the changed files are compared, every table is read."""
+        start = 'plc/blocks/Start.s7dcl'
+        lad = ('FUNCTION "Start" : Void\n    { S7_Language := "LAD" }\n    NETWORK\n        RUNG wire#powerrail\n'
+               '            Contact( "run" )\n%s            Coil( "run" )\n        END_RUNG\n    END_NETWORK\n'
+               'END_FUNCTION\n')
+        commit(self.repo, {start: lad % ''})
+        _put(self.repo, {start: lad % '            Contact( "ready" )\n'})
+        svgs = re.findall('<svg.*?</svg>', self.diff(self.manifest(), start)['html'], re.S)
+        self.assertEqual([2, 2], [s.count('>%M1.0<') for s in svgs])
+
 
 SECTION = re.compile(r'<section class="blk[^"]*"[^>]*>.*?</section>', re.S)
 PATHS = re.compile(r'<span class="paths">([^<]*)</span>')
