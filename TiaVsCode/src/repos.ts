@@ -129,6 +129,17 @@ export function inside(folder: string, p: string): string | undefined {
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : undefined;
 }
 
+// Whether an event of the working tree, by its path, can change what an export says: of one of its files, or of a
+// folder, as one moved in or away gives no event of the files in it
+export function ofExport(p: string): boolean {
+    return /\.(?:s7dcl|s7res|libinfo|xml)$/i.test(p) || !/\.[^/.]+$/.test(p);
+}
+
+// The repo a file lies in, the innermost: an agent's worktree may lie in the repo it is of
+export function repoOf(tops: string[], file: string): string | undefined {
+    return tops.filter((t) => inside(t, file)).sort((a, b) => b.length - a.length)[0];
+}
+
 // What a look for the repos found: all of them, and those of them watched anew since the last look that fired
 export interface Found {
     tops: string[];

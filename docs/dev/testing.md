@@ -4,7 +4,7 @@ title: Testing
 description: What each test suite covers and what it fakes, what the commit hook runs across tools, and what only a real TIA can show.
 tags: [dev, testing]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T03:19:03-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-25T21:39:20-05:00 }
 ---
 
 # Testing
@@ -26,7 +26,7 @@ No suite the hook runs needs TIA, a window or a person, so anyone can run them a
 | `TiaArchiveCompare\window\tests\` | The window's model, with no window and no process | |
 | `TiaArchiveCompare\package\tests\` | Which tracked files the download holds, and its version against the tag and the bridge's | A made-up repo for the versions |
 | `TiaAgentStatus\tests\` | Rows, orphans, labels, notifications, the page. One test starts a real bridge with no tools | A fake process table, a fake [herdr](https://herdr.dev) |
-| `TiaVsCode\worker\tests\` | The VS Code extension's worker: its JSON-RPC over lines, the order of answers and the snapshot beside a draw; `view_object` by kind; manifests and drawn objects between commits, the index and the working tree, the same as the report's, and the diff cache; pages of history; the status snapshot. A test that leaves an argument out reaches no file of the PC | Made-up project repos in temp folders; a made-up process table and clock (`grid.py`) |
+| `TiaVsCode\worker\tests\` | The VS Code extension's worker: its JSON-RPC over lines, the order of answers and the snapshot beside a draw; `view_object` by kind, and what a click in a drawing posts (Edge or Chrome, skipped without one); a project's tree, search and uses while its files are written; manifests and drawn objects between commits, the index and the working tree, the same as the report's, and the diff cache; pages of history; the status snapshot. A test that leaves an argument out reaches no file of the PC | Made-up project repos in temp folders; a made-up process table and clock (`grid.py`) |
 | `TiaVsCode\test\` (`npm test`, Node.js) | The extension's views, commands, worker client, jobs, theme and webview pages, headless. The integration tests run the real worker and the change report on the clone's `.venv`. `vsix.test.ts` runs `npm run package`: the `.vsix`'s files, its README's links (a relative one leads on GitHub, a page's at `blob/` and an image's at `raw/`, to the repo's top, a folder that holds a file git tracks or such a file, and one from the top (`/x`) is refused; any other as it was; each form of link vsce reads and each edge of where one leads in a stand-in README), a `.vscodeignore` that lets another file in, and the scripts' options with no value | A stand-in for VS Code's API (`test\vscodeStub.ts`); stand-in processes for the worker and the jobs; a faked clock and timers (`t.mock.timers`) where a test holds a time; for the `.vsix`, a made-up GitHub repo for the links, and a stand-in of `TiaVsCode\` in a temp git clone of its own |
 | `tools\*\tests\` | Dashboard, session tool, first setup, the commit hook, the check for pointers to files that are gone, OKF checker | Temp git repos, a fake `claude`; for first setup a fake `code`, VS Code's command line, and settings in a temp app data; for the hook a stand-in `npm`, named by `PRE_COMMIT_NPM` or first on the PATH, and in place of the PC's a `PRE_COMMIT_NPM` that names one that is not there, or a PATH without the folders that hold one |
 

@@ -1,70 +1,47 @@
 """Live cross-reference queries for the VS Code extension worker (TiaVsCode\\worker).
 
   xref_tag(path, key, blk=None, dev=None)
-      Resolve PLC tag cross-references across the project folder containing `path` (view.project_root(path)),
-      caching the ProjectIndex per root by a fast (rel_path, mtime_ns, size) fingerprint of PLC exports.
+      Resolve PLC tag cross-references across the project folder containing `path` (view.project_root(path)), on the
+      index of the project kept (project.py), which reads again only what a change of its files touches.
 
   xref_manifest_tag(manifest, key, side='a', blk=None, dev=None)
       Resolve diff-aware PLC tag cross-references across the before and after snapshots of a live diff_manifest,
       caching (before_idx, after_idx) on the manifest so subsequent tag clicks answer in milliseconds."""
-import collections
 import os
 
 from TiaChangeReports import s7dcl, xref
-from TiaChangeReports.source import FolderSnapshot, plc_device
+from TiaChangeReports.source import plc_device
 from TiaChangeReports.viewer import view
 
 from .changes import _same_working_tree
 from .server import UNKNOWN_MANIFEST, RequestError
 
-KEPT_ROOTS = 8
 
-
-def _plc_fingerprint(root):
-    """Fast directory fingerprint of every PLC .s7dcl/.xml file under root: tuple of (rel, mtime_ns, size)."""
-    snap = FolderSnapshot(root)
-    files = list(snap.paths()) + list(snap.tag_tables())
-    out = []
-    for rel in sorted(set(files)):
-        full = os.path.join(root, *rel.split('/'))
-        try:
-            st = os.stat(full)
-            out.append((rel, st.st_mtime_ns, st.st_size))
-        except OSError:
-            continue
-    return tuple(out)
+def _plc_of(idx, key):
+    """The PLC that the PLC tag of an HMI tag is of: an HMI's files name its connection, not the PLC, so it is the one
+    that holds such a tag or DB; with one PLC, None."""
+    plcs = idx.devices_of(key)
+    if len(plcs) > 1:
+        raise ValueError('%s is in %s: click it in the tag table or DB of the one meant' % (key, ' and '.join(plcs)))
+    return plcs[0] if plcs else None
 
 
 class XrefService:
     """Cached offline cross-reference queries for TIA Viewer and TIA Diff tabs."""
 
-    def __init__(self, changes):
-        self._changes = changes
-        self._roots = collections.OrderedDict()  # root -> (fingerprint, ProjectIndex)
-
-    def _index_for_root(self, root):
-        root = os.path.abspath(root)
-        fp = _plc_fingerprint(root)
-        hit = self._roots.get(root)
-        if hit is not None and hit[0] == fp:
-            self._roots.move_to_end(root)
-            return hit[1]
-        idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(root))
-        self._roots[root] = (fp, idx)
-        self._roots.move_to_end(root)
-        while len(self._roots) > KEPT_ROOTS:
-            self._roots.popitem(last=False)
-        return idx
+    def __init__(self, changes, projects):
+        self._changes, self._projects = changes, projects
 
     def xref_tag(self, path: str, key: str, blk: str | None = None, dev: str | None = None, lang: str = 'en-US'):
         path = os.path.abspath(path)
-        s7dcl.LANG = lang
         root = view.project_root(path) if os.path.isfile(path) else path
         if not os.path.isdir(root):
             raise ValueError('not a project folder: %s' % root)
-        idx = self._index_for_root(root)
+        idx = self._projects.at(root, lang).index()
         rel_blk = blk or (os.path.relpath(path, root).replace(os.sep, '/') if os.path.isfile(path) else None)
         device = dev if dev else (plc_device(rel_blk) if rel_blk else None)
+        if device is None and rel_blk and rel_blk.startswith('hmi/'):
+            device = _plc_of(idx, key)
         res = idx.query(key, block_path=rel_blk if key.startswith('#') else None, device=device)
         data = xref.serialize_result(res)
         data['root'] = root

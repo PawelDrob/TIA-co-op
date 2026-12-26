@@ -1214,7 +1214,9 @@ test("package.json: the two views in the Source Control sidebar, their buttons o
             [{ id: CHANGES_VIEW, name: 'TIA Changes' }, { id: HISTORY_VIEW, name: 'TIA History' }]);
         const menus = PKG.contributes.menus;
         assert.deepEqual(Object.keys(menus).filter((k) => k.startsWith('scm/')), [], "no button on Git's rows");
-        const inline = menus['view/item/context'].filter((m: { group: string }) => m.group.startsWith('inline'))
+        const own = (when: string) => when.includes(CHANGES_VIEW) || when.includes(HISTORY_VIEW);
+        const inline = menus['view/item/context'].filter((m: { group: string; when: string }) =>
+            m.group.startsWith('inline') && own(m.when))
             .map((m: { command: string; when: string }) => [m.command, m.when]);
         assert.deepEqual(inline, [
             ['tiaCoop.discardObject', `view == ${CHANGES_VIEW} && viewItem == changes`],
@@ -1227,8 +1229,9 @@ test("package.json: the two views in the Source Control sidebar, their buttons o
             'tiaCoop.discardObject', 'tiaCoop.moreHistory']) {
             assert.ok(hidden.includes(c), `${c} is not in the command palette: it takes a row`);
         }
-        assert.deepEqual(PKG.contributes.viewsWelcome.map((w: { view: string; when: string }) => [w.view, w.when]),
-            [[CHANGES_VIEW, NO_REPO], [HISTORY_VIEW, NO_REPO]], 'the welcome text only when no repo is found');
+        assert.deepEqual(PKG.contributes.viewsWelcome.map((w: { view: string; when: string }) => [w.view, w.when])
+            .filter(([view]: string[]) => own(view)),
+        [[CHANGES_VIEW, NO_REPO], [HISTORY_VIEW, NO_REPO]], 'the welcome text only when no repo is found');
     });
 
 // A job's end (Repos.wrote, from jobCommands.ts): an event of each kind, merged with those that wait, through the one

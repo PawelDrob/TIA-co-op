@@ -4,6 +4,9 @@
 //
 //   DiffPanel.open(cmp, object)  the object's diff in the tab: the tab made when there is none, else given the
 //                   object's name and shown, keeping the focus where it is
+//   DiffPanel.wrote(top)         files of a repo were written, or its HEAD is another: when the tab shows a change of
+//                   its working tree, the object is drawn again from a new manifest of the same revisions; a page the
+//                   same as the one shown leaves it as it stands. Asked while the tab is hidden, it is drawn when shown
 //   DiffPanel.openRaw(cmp, object | path)  VS Code's diff editor (vscode.diff) on the object's file (its .s7dcl or
 //                   .xml) or on the file of that path: the before side's path at rev1 (of an object new, the after
 //                   side's), the after side's at rev2 (of one removed, the before side's), the file itself where rev2
@@ -242,6 +245,7 @@ export class DiffPanel implements vscode.Disposable {
     private noticeTimer?: NodeJS.Timeout;
     private current?: Current;
     private pendingReveal?: RevealTarget;
+    private behind = false;             // files were written while the tab was hidden
     layout: Layout = 'side';
 
     constructor(private readonly services: DiffServices, private readonly delays: DiffDelays = DIFF_DELAYS) {}
@@ -260,10 +264,25 @@ export class DiffPanel implements vscode.Disposable {
             this.shown = undefined;
             this.subscriptions = [
                 panel.onDidDispose(() => this.closed(panel)),
+                panel.onDidChangeViewState(() => {
+                    if (this.behind && panel.visible) {
+                        void this.draw(true);
+                    }
+                }),
                 panel.webview.onDidReceiveMessage((m: unknown) => this.received(m)),
             ];
         }
         void this.draw();
+    }
+
+    wrote(top: string): void {
+        if (this.panel && this.current?.cmp.top === top && this.current.cmp.rev2 === WORKTREE) {
+            if (this.panel.visible) {
+                void this.draw(true);
+            } else {
+                this.behind = true;
+            }
+        }
     }
 
     async openRaw(cmp: Comparison, target: ManifestObject | string): Promise<unknown> {
@@ -363,31 +382,38 @@ export class DiffPanel implements vscode.Disposable {
         }
     }
 
-    private async draw(): Promise<void> {
+    // afresh: from a new manifest, as the worker answers an old one from its cache
+    private async draw(afresh = false): Promise<void> {
         const draw = ++this.draws;
+        this.behind = false;
         const panel = this.panel!;
         let { cmp, object } = this.current!;
         const name = object.name;
         clearTimeout(this.noticeTimer);
-        this.noticeTimer = setTimeout(() => this.show(name, notice(`Drawing ${name}...`, false)), this.delays.notice);
+        if (!afresh) {                  // the page shown stays until the new one is there
+            this.noticeTimer = setTimeout(() => this.show(name, notice(`Drawing ${name}...`, false)),
+                this.delays.notice);
+        }
         const started = performance.now();
         let body: string, failed: unknown;
+        // The object drawn from a new manifest of the same revisions; undefined when it is not among its objects
+        const again = async (): Promise<DiffResult | undefined> => {
+            const manifest = await this.services.worker.diffManifest(cmp.top, cmp.rev1, cmp.rev2);
+            cmp = { ...cmp, manifest };
+            const found = manifest.objects.find((o) => o.id === object.id);
+            object = found ?? object;
+            return found && this.services.worker.diffObject(manifest.manifest, found.id);
+        };
         try {
             let r: DiffResult | undefined;
             try {
-                r = await this.services.worker.diffObject(cmp.manifest.manifest, object.id);
+                r = await (afresh ? again() : this.services.worker.diffObject(cmp.manifest.manifest, object.id));
             } catch (e) {
                 if (!(e instanceof WorkerError && (e.code === UNKNOWN_MANIFEST || e.code === STALE_MANIFEST))) {
                     throw e;
                 }
                 this.services.log('info', `diff_object ${object.id}: ${e.message}; the manifest asked again`);
-                const manifest = await this.services.worker.diffManifest(cmp.top, cmp.rev1, cmp.rev2);
-                cmp = { ...cmp, manifest };
-                const again = manifest.objects.find((o) => o.id === object.id);
-                if (again) {
-                    object = again;
-                    r = await this.services.worker.diffObject(manifest.manifest, object.id);
-                }
+                r = await again();
             }
             body = r ? diffPage(r.html, this.layout, notes(cmp.manifest, object))
                 : notice(`${name} is no longer among these changes.`, false);

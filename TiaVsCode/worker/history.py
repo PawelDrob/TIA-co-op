@@ -1,7 +1,8 @@
 """commits: a page of a project repo's git log, each commit with the change reports and the tool logs it links to.
 
-  commits(repo, skip=0, limit=50, rev='HEAD') -> {commits: [...], more}
+  commits(repo, skip=0, limit=50, rev='HEAD', paths=None) -> {commits: [...], more}
 
+paths: the commits that changed one of these files alone, each as the repo names it (with /).
 A commit: {sha, short, subject, author, date (its author date, ISO with offset), refs (as git log --decorate names
 them: HEAD -> main, tag: v1, ...), parents, reports, reportFiles, logs}, newest first, as git log lists them from rev.
 more: whether a later page has more. A repo with no commit yet has none.
@@ -25,9 +26,11 @@ MAX_LIMIT = 500
 NO_SIGNATURE = '--no-show-signature'     # log.showSignature would write git's words on each signature to stdout
 
 
-def commits(repo: str, skip: int = 0, limit: int = 50, rev: str = 'HEAD'):
+def commits(repo: str, skip: int = 0, limit: int = 50, rev: str = 'HEAD', paths: list | None = None):
     if not (isinstance(skip, int) and isinstance(limit, int) and skip >= 0 and 0 < limit <= MAX_LIMIT):
         raise ValueError('skip is 0 or more and limit 1 to %d' % MAX_LIMIT)
+    if paths is not None and not (paths and all(isinstance(p, str) and p for p in paths)):
+        raise ValueError('paths is a list of files, one at least')
     top = toplevel(repo)
     try:
         git(top, 'rev-parse', '--verify', '--quiet', rev + '^{commit}')
@@ -36,7 +39,7 @@ def commits(repo: str, skip: int = 0, limit: int = 50, rev: str = 'HEAD'):
             return {'commits': [], 'more': False}         # no commit yet
         raise ValueError('no commit %s in %s' % (rev, top))
     out = git(top, 'log', NO_SIGNATURE, '--format=' + '%x1f'.join(FIELDS) + '%x1e', '--skip=%d' % skip,
-              '-n', str(limit + 1), rev, '--')
+              '-n', str(limit + 1), rev, '--', *(':(top,literal)' + p for p in paths or ()))
     rows = [r.strip('\n').split('\x1f') for r in out.decode('utf-8', 'replace').split('\x1e') if r.strip()]
     rows, more = rows[:limit], len(rows) > limit
     committed = {r[0]: r[7] for r in rows}

@@ -1,7 +1,8 @@
 // The extension's start: the TIA Bridge output, the worker, the theme and the webview shells, for the views and editors
 // that show TIA objects, and those: the TIA Viewer (objectViewer.ts); TIA Changes, TIA History and the TIA Diff tab in
-// the Source Control sidebar (scm.ts); and the views of what the agents do in TIA across the projects (agents.ts): TIA
-// Agents, Change Reports, the status bar's item, the TIA Status tabs and the notifications; and the version-control
+// the Source Control sidebar (scm.ts); TIA Project and its search (projectCommands.ts), on the repos and the TIA Diff
+// tab of those; and the views of what the agents do in TIA across the projects (agents.ts): TIA Agents, Change
+// Reports, the status bar's item, the TIA Status tabs and the notifications; and the version-control
 // jobs on a project (jobs.ts, jobCommands.ts), which run as TiaAgentStatus vc-job, their caller's name the program's
 // own (vscode.env.appName: a fork gives its own), and whose end reads the views again. It starts when VS Code has
 // started (onStartupFinished), so that those show whatever folder is open. activate returns the services (Services) to
@@ -24,6 +25,7 @@ import { registerAgents } from './agents';
 import { refreshGitView } from './jobCommands';
 import { Jobs } from './jobs';
 import { registerObjectViewer } from './objectViewer';
+import { registerProject } from './projectCommands';
 import { findClone, SetupError } from './python';
 import { SaidOnce } from './saidOnce';
 import { registerScmViews } from './scm';
@@ -61,7 +63,7 @@ export function activate(context: vscode.ExtensionContext): Services {
     const shells = new Shells(themes);
     const cloneAgain = () => {
         if (worker.cloneChanged()) {
-            scm.readAgain();
+            readAgain();
         }
         themes.refresh();
     };
@@ -72,7 +74,7 @@ export function activate(context: vscode.ExtensionContext): Services {
         if (e) {
             void showWorkerError(e);
         } else {
-            scm.readAgain();
+            readAgain();
         }
     };
     const showWorkerError = async (e: unknown) => {
@@ -94,6 +96,11 @@ export function activate(context: vscode.ExtensionContext): Services {
     };
     const said = new SaidOnce(showWorkerError);
     const scm = registerScmViews({ worker, shells, said, log });
+    const project = registerProject({ worker, said, log, diff: scm.diff, repos: scm.repos });
+    const readAgain = () => {
+        scm.readAgain();
+        project.tree.readAgain();
+    };
     const jobs = new Jobs({ clone, caller: () => vscode.env.appName, log });
 
     context.subscriptions.push(
@@ -109,6 +116,7 @@ export function activate(context: vscode.ExtensionContext): Services {
         vscode.workspace.onDidChangeWorkspaceFolders(() => cloneAgain()),
         ...registerObjectViewer({ worker, shells, said, log }),
         ...scm.disposables,
+        ...project.disposables,
         // what the agents do in TIA
         ...registerAgents({ worker, shells, log, memento: context.globalState, jobs: {
             jobs, worker, showOutput: () => output.show(true), showError: showWorkerError,

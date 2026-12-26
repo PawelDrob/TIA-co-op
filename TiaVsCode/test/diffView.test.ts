@@ -9,7 +9,7 @@ import { Shells } from '../src/shells';
 import type { Comparison } from '../src/tiaTree';
 import { STALE_MANIFEST, UNKNOWN_MANIFEST, WorkerError, type ManifestObject } from '../src/workerClient';
 import {
-    BLOCK, DELAYS, git, manifest, obj, OTHER, put, repo, until, views, type Asked, type T,
+    BLOCK, DELAYS, git, give, GIVES, manifest, obj, OTHER, put, repo, until, views, type Asked, type T,
 } from './scmSupport';
 import { delay } from './support';
 import { stub, type Uri } from './vscodeStub';
@@ -216,6 +216,74 @@ test('Raw Text Diff: the before side at rev1, the after side the file on disk or
         await stub.commands.get('tiaCoop.openRawDiff')!(d.cmp, 'plc/notes.txt');
         assert.deepEqual(sides(0), ['/plc/notes.txt ', '/plc/notes.txt '], 'a file not on disk: empty sides');
     });
+
+// The tab of A as the working tree has it, its repo watched, and a file's write as VS Code's watcher tells it
+async function live(t: T, more: Partial<Comparison> = {}) {
+    const d = tab(t);
+    await d.repos.list();
+    d.open(A, { ...d.cmp, ...more });
+    diffs(d.asked)[0].answer({ html: FRAGMENT, cached: false });
+    await until('shown', () => d.shown.length === 1);
+    const asked = d.asked.length;
+    return { ...d, panel: stub.panels[0], since: () => d.asked.slice(asked),
+        write: async (...paths: string[]) => {
+            give(GIVES.changed(d.top, ...paths));
+            await delay(DELAYS.refresh * 3);
+        } };
+}
+const drawnA = (text: string) => ({ html: `<div class="ldiff">${text}</div>`, cached: false });
+const manifests = (asked: Asked[]) => asked.filter((a) => a.method === 'diffManifest').map((a) => a.args.slice(1));
+
+test('a file of the change shown is written: the object drawn again from a new manifest, no notice meanwhile; the same '
+    + 'page leaves the tab as it stands', async (t) => {
+    const d = await live(t);
+    await d.write(BLOCK[0]);
+    assert.deepEqual(manifests(d.since()), [['STAGED', 'WORKTREE']]);
+    const m = manifest([A, B]);
+    d.since()[0].answer(m);
+    await until('A asked', () => diffs(d.since()).length === 1);
+    assert.deepEqual(diffs(d.since())[0].args, [m.manifest, A.id]);
+    await delay(DELAYS.notice * 2);
+    assert.deepEqual(d.pages(), ['A: page'], 'the page shown stays until the new one is there');
+    diffs(d.since())[0].answer(drawnA('as written'));
+    await until('drawn', () => d.shown.length === 2);
+    assert.ok(d.shown[1].body.includes('as written'));
+
+    await d.write(BLOCK[1]);
+    d.since().filter((a) => a.method === 'diffManifest')[1].answer(manifest([A]));
+    await until('A asked again', () => diffs(d.since()).length === 2);
+    diffs(d.since())[1].answer(drawnA('as written'));
+    await delay(5);
+    assert.equal(d.shown.length, 2);
+});
+
+test('the object written as it was: the tab says it is no longer among the changes', async (t) => {
+    const d = await live(t);
+    await d.write(BLOCK[0]);
+    d.since()[0].answer(manifest([B]));
+    await until('said', () => d.shown.length === 2);
+    assert.deepEqual(d.pages()[1], 'A: A is no longer among these changes.');
+});
+
+test('nothing drawn again: for a log of the bridge, for a tab that shows a commit, and while the tab is hidden, but when '
+    + 'it is shown again', async (t) => {
+    const d = await live(t);
+    await d.write('logs/2026-11-27.log', 'tiabridge.json');
+    assert.deepEqual(d.since(), []);
+    d.panel.hide();
+    await d.write(BLOCK[0]);
+    assert.deepEqual(d.since(), []);
+    d.panel.reveal();
+    await until('asked', () => manifests(d.since()).length === 1);
+    d.panel.hide();
+    d.panel.reveal();
+    await delay(5);
+    assert.equal(manifests(d.since()).length, 1, 'once for what was written while it was hidden');
+
+    const c = await live(t, { rev1: 'c1c1c1c1c1', rev2: 'c2c2c2c2c2' });
+    await c.write(BLOCK[0]);
+    assert.deepEqual(c.since(), []);
+});
 
 test("a raw diff's side is the text of its blob, empty for none; opened again after a stage, the index as it is then",
     async (t) => {

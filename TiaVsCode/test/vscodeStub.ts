@@ -105,6 +105,55 @@ interface Tree {
     };
     fired: number;
     disposed: boolean;
+    view: { visible: boolean; description?: string; message?: string };
+    show: (on: boolean) => void;    // the person shows or hides the view
+    revealed: unknown[];            // the nodes the view was asked to reveal, in order
+}
+
+// A quick pick as window.createQuickPick makes one, open until it is hidden. The person of the test: types(text),
+// picks(label) an item, presses(label) its button, pressesTitle() the title's
+export enum QuickPickItemKind { Separator = -1, Default = 0 }
+interface PickItem { label: string; description?: string; detail?: string; buttons?: unknown[] }
+
+function quickPick() {
+    const value = new EventEmitter<string>(), accept = new EventEmitter<void>(), hidden = new EventEmitter<void>();
+    const button = new EventEmitter<{ item: PickItem; button: unknown }>(), title = new EventEmitter<unknown>();
+    const p = {
+        title: '', placeholder: '', value: '', busy: false, items: [] as PickItem[], activeItems: [] as PickItem[],
+        buttons: [] as unknown[], open: false, disposed: false,
+        onDidChangeValue: value.event, onDidAccept: accept.event, onDidHide: hidden.event,
+        onDidTriggerItemButton: button.event, onDidTriggerButton: title.event,
+        show: () => { p.open = true; },
+        hide: () => {
+            if (p.open) {
+                p.open = false;
+                hidden.fire();
+            }
+        },
+        dispose: () => {
+            p.hide();
+            p.disposed = true;
+            [value, accept, hidden, button, title].forEach((e) => e.dispose());
+        },
+        item: (label: string) => {
+            const i = p.items.find((x) => x.label === label);
+            if (!i) {
+                throw new Error(`no ${label} among ${p.items.map((x) => x.label).join(', ')}`);
+            }
+            return i;
+        },
+        types: (text: string) => {
+            p.value = text;
+            value.fire(text);
+        },
+        picks: (label: string) => {
+            p.activeItems = [p.item(label)];
+            accept.fire();
+        },
+        presses: (label: string) => button.fire({ item: p.item(label), button: p.item(label).buttons![0] }),
+        pressesTitle: () => title.fire(p.buttons[0]),
+    };
+    return p;
 }
 
 // A message shown, as the extension host reads its arguments: options when the first after the message is neither a
@@ -148,6 +197,7 @@ export const stub = {
     contents: new Map<string, { provideTextDocumentContent(u: Uri): unknown }>(),  // by scheme
     panels: [] as ReturnType<typeof panel>[],   // the webview panels made
     messages: [] as Message[],                  // the warnings and informations shown
+    quickPicks: [] as ReturnType<typeof quickPick>[],   // those made, the open one last
     // VS Code shows another theme: its setting, then the theme, as VS Code tells them
     setTheme(id: string, kind: number): void {
         this.config['workbench.colorTheme'] = id;
@@ -181,6 +231,7 @@ export const stub = {
         this.contents = new Map();
         this.panels = [];
         this.messages = [];
+        this.quickPicks = [];
     },
     // The decoration VS Code draws for a resource: the first provider's that gives one, checked as VS Code checks it
     async decoration(u: Uri): Promise<FileDecoration | undefined> {
@@ -217,14 +268,29 @@ export const window = {
         if (!options?.treeDataProvider) {
             throw new Error('Options with treeDataProvider is mandatory');
         }
-        const tree: Tree = { provider: options.treeDataProvider, fired: 0, disposed: false };
+        const visibility = new EventEmitter<{ visible: boolean }>();
+        const view = {
+            visible: true, onDidChangeVisibility: visibility.event,
+            dispose: () => { tree.disposed = true; listening?.dispose(); },
+            reveal: async (n: unknown) => { tree.revealed.push(n); },
+        };
+        const show = (visible: boolean) => {
+            view.visible = visible;
+            visibility.fire({ visible });
+        };
+        const tree: Tree = { provider: options.treeDataProvider, fired: 0, disposed: false, view, show, revealed: [] };
         const listening = tree.provider.onDidChangeTreeData?.((e) => {
             if (!(Array.isArray(e) && e.length === 0)) {
                 tree.fired++;
             }
         });
         stub.trees.set(id, tree);
-        return { dispose: () => { tree.disposed = true; listening?.dispose(); } };
+        return view;
+    },
+    createQuickPick: () => {
+        const p = quickPick();
+        stub.quickPicks.push(p);
+        return p;
     },
     registerFileDecorationProvider: (p: { provideFileDecoration(u: Uri): unknown }) => {
         stub.decorations.push(p);

@@ -6,6 +6,10 @@ Its methods, their parameters named, each in the head of its module:
 
   view_object(path, lang)                    objects.py   one export file drawn: a block, a PLC tag table, an HMI
                                                           object, else raw_fallback with why
+  project_tree(repo, lang, since, afresh)    project.py   every object of a project, in the order of its tree
+  project_index(repo, lang, ms)              project.py   a step of reading the project's cross-references
+  project_find(repo, text, lang, limit)      project.py   the objects, tags, members, networks that hold a text
+  project_uses(repo, path, lang)             project.py   who calls or holds a block, and what it calls
   diff_manifest(repo, rev1, rev2, lang)      changes.py   the objects that changed between two commits, the index
                                                           (STAGED) and the working tree (WORKTREE), as the report pairs
                                                           them, with the other files and those not compared
@@ -14,7 +18,7 @@ Its methods, their parameters named, each in the head of its module:
   xref_tag(path, key, blk, dev, lang)        xref.py      PLC tag cross-references across a project on disk
   xref_manifest_tag(manifest, key, side, blk, dev)
                                              xref.py      diff-aware PLC tag cross-references across a manifest's sides
-  commits(repo, skip, limit, rev)            history.py   a page of the git log, with the reports and tool logs of each
+  commits(repo, skip, limit, rev, paths)     history.py   a page of the git log, with the reports and tool logs of each
   status_snapshot(projectsRoot, workspace)   status.py    what the TIA dashboard shows, across the projects: what
                                                           needs a person, each project's line, the bridges and TIAs
                                                           of none

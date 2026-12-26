@@ -5,8 +5,8 @@
 //                                          SetupError (python.ts) when no clone is found, tiaCoop.clonePath is
 //                                          no clone, the clone has no .venv or its python.exe does not start,
 //                                          WorkerTimeout, WorkerStopped
-//   viewObject, diffManifest, diffObject, commits, statusSnapshot, statusProject -> request of that method, the
-//                                          language added
+//   viewObject, projectTree, projectIndex, projectFind, projectUses, diffManifest, diffObject, commits,
+//   statusSnapshot, statusProject       -> request of that method, the language added
 //   start()      starts the worker now, not at the first request
 //   restart()    a new worker, the requests waiting sent to it again; after the client gave up, it tries again. The
 //                SetupError when none can start, as a request is refused with it
@@ -51,6 +51,10 @@ export const INTERNAL = -32603, FAILED = -32000, UNKNOWN_MANIFEST = -32001, STAL
 // that hangs runs out of them. The first request also waits for the worker to start.
 export const TIMEOUTS: Readonly<Record<string, number>> = {
     view_object: 30_000,
+    project_tree: 60_000,
+    project_index: 60_000,
+    project_find: 60_000,
+    project_uses: 60_000,
     diff_manifest: 60_000,
     diff_object: 60_000,
     xref_tag: 60_000,
@@ -181,6 +185,23 @@ export class WorkerClient {
         return this.request('view_object', { path, lang: this.lang() });
     }
 
+    projectTree(repo: string, since?: string, afresh?: boolean): Promise<ProjectAnswer> {
+        return this.request('project_tree', { repo, lang: this.lang(), ...since ? { since } : {},
+            ...afresh ? { afresh } : {} });
+    }
+
+    projectIndex(repo: string): Promise<IndexStep> {
+        return this.request('project_index', { repo, lang: this.lang() });
+    }
+
+    projectFind(repo: string, text: string): Promise<Found> {
+        return this.request('project_find', { repo, text, lang: this.lang() });
+    }
+
+    projectUses(repo: string, path: string): Promise<Uses> {
+        return this.request('project_uses', { repo, path, lang: this.lang() });
+    }
+
     diffManifest(repo: string, rev1: string, rev2: string = WORKTREE): Promise<Manifest> {
         return this.request('diff_manifest', { repo, rev1, rev2, lang: this.lang() });
     }
@@ -203,8 +224,8 @@ export class WorkerClient {
         });
     }
 
-    commits(repo: string, skip = 0, limit = 50, rev = 'HEAD'): Promise<CommitPage> {
-        return this.request('commits', { repo, skip, limit, rev });
+    commits(repo: string, skip = 0, limit = 50, rev = 'HEAD', paths?: string[]): Promise<CommitPage> {
+        return this.request('commits', { repo, skip, limit, rev, ...paths ? { paths } : {} });
     }
 
     statusSnapshot(projectsRoot?: string, workspace?: string[]): Promise<StatusSnapshot> {
@@ -519,8 +540,64 @@ function lines(stream: Readable, each: (line: string) => void): void {
 export const WORKTREE = 'WORKTREE', STAGED = 'STAGED';
 
 export type ViewResult =
-    | { kind: 'block' | 'plcTags' | 'hmi'; title: string; html: string }
+    | { kind: 'block' | 'plcTags' | 'hmi'; title: string; html: string; root?: string }
     | { kind: 'raw_fallback'; reason: string };
+
+// An object of a project's tree (TiaVsCode\worker\project.py)
+export interface ProjectObject {
+    path: string;
+    files: string[];
+    kind: 'block' | 'plcTags' | 'hmi' | 'file';
+    type: string;               // FB, FC, OB, DB, UDT; tags; an HMI object's kind; file
+    name: string;
+    number: string;
+    folder: string[];
+    at: number;                 // when its files were last written, in ms since 1970; 0 of one that is gone
+    of?: string;
+    safety?: boolean;
+    version?: string;
+    inWork?: boolean;
+}
+
+export interface ProjectAnswer {
+    root: string;
+    name: string;
+    version: string;
+    exported: number | null;
+    same?: true;                // nothing changed since the version asked with: no objects
+    objects?: ProjectObject[];
+}
+
+export interface IndexStep {
+    done: number;
+    total: number;
+    ready: boolean;
+}
+
+// A place in a project: what a search found, or a use of an object
+export interface Hit {
+    kind: 'object' | 'tag' | 'constant' | 'member' | 'network';
+    label: string;
+    note: string;
+    detail: string;
+    path: string;
+    net: number | null;
+    member: string | null;
+    type: string | null;        // an object's, as in ProjectObject
+    line?: number | null;
+}
+
+export interface Found {
+    ready: boolean;             // members and networks were searched too
+    hits: Hit[];
+}
+
+export interface Uses {
+    calledBy: Hit[];
+    instances: Hit[];
+    usedIn: Hit[];
+    calls: Hit[];
+}
 
 export interface ObjectSide {
     path: string;

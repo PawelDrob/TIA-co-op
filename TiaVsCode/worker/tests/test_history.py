@@ -52,6 +52,28 @@ class Log(unittest.TestCase):
         self.assertIn('result', got, got)
         return got['result']
 
+    def test_the_commits_of_some_files_alone_each_named_as_it_is(self):
+        """TIA names may hold what git reads as a pattern: [1] is no set of characters here."""
+        def commit(message, files):
+            _put(self.repo, files)
+            _git(self.repo, 'add', '-A')
+            _git(self.repo, 'commit', '-q', '-m', message)
+        one, other = 'plc/blocks/A[1].s7dcl', 'plc/blocks/A1.s7dcl'
+        commit('both', {one: '1', other: '1'})
+        commit('one', {one: '2'})
+        commit('gone', {one: None})
+        commit('other', {other: '2'})
+
+        def subjects(**params):
+            return [c['subject'] for c in self.page(**params)['commits']]
+        self.assertEqual(['gone', 'one', 'both'], subjects(paths=[one]))
+        self.assertEqual(['other', 'both'], subjects(paths=[other]))
+        self.assertEqual(['other', 'gone', 'one', 'both'], subjects(paths=[other, one]))
+        self.assertTrue(self.page(paths=[one], limit=2)['more'])
+        self.assertEqual([], subjects(paths=['plc/blocks/None.s7dcl']))
+        got = ask(self.w, 'commits', {'repo': self.repo, 'paths': []})
+        self.assertIn('one at least', got['error']['message'])
+
     def test_newest_first_with_what_git_says_of_each(self):
         got = self.page()
         self.assertFalse(got['more'])

@@ -10,7 +10,9 @@ import { processEnv } from '../src/python';
 import type { RepoGit } from '../src/repos';
 import { SaidOnce } from '../src/saidOnce';
 import { registerScmViews, type ScmDelays } from '../src/scm';
-import type { Commit, CommitPage, DiffResult, Manifest, ManifestObject } from '../src/workerClient';
+import type {
+    Commit, CommitPage, DiffResult, Found, IndexStep, Manifest, ManifestObject, ProjectAnswer, Uses,
+} from '../src/workerClient';
 import { logs, tempDir } from './support';
 import { EventEmitter, jobsUi, stub, type TreeItem, Uri } from './vscodeStub';
 
@@ -90,7 +92,7 @@ export function commit(sha: string, parents: string[], more: Partial<Commit> = {
 
 // A request the views made of the worker; answer or fail it
 export interface Asked {
-    method: 'diffManifest' | 'diffObject' | 'commits';
+    method: 'diffManifest' | 'diffObject' | 'commits' | 'projectTree' | 'projectIndex' | 'projectFind' | 'projectUses';
     args: unknown[];
     answer: (r: unknown) => void;
     fail: (e: Error) => void;
@@ -113,7 +115,12 @@ export function fakeWorker(answer?: (a: Asked) => unknown) {
     const worker = {
         diffManifest: ask('diffManifest') as (repo: string, rev1: string, rev2?: string) => Promise<Manifest>,
         diffObject: ask('diffObject') as (manifest: string, object: string) => Promise<DiffResult>,
-        commits: ask('commits') as (repo: string, skip?: number, limit?: number) => Promise<CommitPage>,
+        commits: ask('commits') as (repo: string, skip?: number, limit?: number, rev?: string, paths?: string[]) =>
+            Promise<CommitPage>,
+        projectTree: ask('projectTree') as (repo: string, since?: string, afresh?: boolean) => Promise<ProjectAnswer>,
+        projectIndex: ask('projectIndex') as (repo: string) => Promise<IndexStep>,
+        projectFind: ask('projectFind') as (repo: string, text: string) => Promise<Found>,
+        projectUses: ask('projectUses') as (repo: string, path: string) => Promise<Uses>,
     };
     return { asked, worker };
 }

@@ -49,6 +49,7 @@ export interface RevealTarget {
     net: number | null;
     line: number | null;
     member: string | null;
+    xref?: boolean;             // the member's cross-references too, over the drawing
 }
 
 const openViews = new Map<string, View>();
@@ -58,7 +59,9 @@ function normPath(p: string): string {
     return path.resolve(p).toLowerCase();
 }
 
-export async function openAndReveal(file: string, target?: RevealTarget): Promise<void> {
+// The file in the TIA Viewer, target shown in it. preview: in the tab VS Code reuses for the next preview, as its
+// Explorer opens a file clicked once; else in a tab that stays
+export async function openAndReveal(file: string, target?: RevealTarget, preview = false): Promise<void> {
     const key = normPath(file);
     const existing = openViews.get(key);
     if (existing) {
@@ -68,7 +71,8 @@ export async function openAndReveal(file: string, target?: RevealTarget): Promis
     if (target) {
         pendingReveals.set(key, target);
     }
-    await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), VIEWER);
+    await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), VIEWER,
+        ...preview ? [{ preview }] : []);
 }
 
 // ms: a notice while a drawing takes longer; the quiet after the file's last event before it is drawn again
@@ -180,6 +184,7 @@ class View {
             } else {
                 title = r.title;
                 body = r.html;
+                this.xrefRoot = r.root ?? this.xrefRoot;
             }
         } catch (e) {
             failed = e;
