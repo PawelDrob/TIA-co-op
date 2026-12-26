@@ -109,6 +109,8 @@ const PAGE_CSS = '.tia-bar{position:sticky;top:0;z-index:40;display:flex;flex-wr
     + 'background:var(--vscode-button-background)}'
     + '.tia-notes{padding:4px 12px;font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);'
     + 'color:var(--vscode-descriptionForeground);background:var(--vscode-editor-background)}.tia-notes p{margin:2px 0}'
+    // the cross-references over the whole tab, the bar too, as their own Close is at its place
+    + '.tia-page .ldiff .xrfs{z-index:41}'
     // Stacked: as the report stacks a LAD network (TiaChangeReports\page.py, .nw.stk and labels())
     + '.tia-stacked .ldiff .nw.tia-lad>.nwt,.tia-stacked .ldiff .nw.tia-lad>.nwc{display:none}'
     + '.tia-stacked .ldiff .nw.tia-lad>.panes{grid-template-columns:1fr}'

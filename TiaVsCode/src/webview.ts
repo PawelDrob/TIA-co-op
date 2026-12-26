@@ -17,8 +17,9 @@
 // The theme's block (theme.ts) stands in <style id="tia-theme"> in the head, before the fragment's own styles in TIA's
 // colours. It wins over them by its selector, not by where it stands: its .ldiff weighs more than their :where(.ldiff)
 // (TiaChangeReports\theme.py, block and css). The page around the fragment takes the fragment's page colour (--page),
-// so that TIA's white, or a theme of the user's own, is not framed by VS Code's background. The page's script gives
-// the webview's API as window.tiaVsCode, as acquireVsCodeApi may be called once only.
+// so that TIA's white, or a theme of the user's own, is not framed by VS Code's background. The webview's API is
+// window.tiaVsCode, as acquireVsCodeApi may be called once only, given in the head: a fragment's script looks for it
+// when it is loaded (the cross-references of TiaChangeReports\xref_ui.py do, and do nothing in a page without it).
 import { randomBytes } from 'node:crypto';
 
 export const THEME_MESSAGE = 'tia-theme';
@@ -77,11 +78,12 @@ export function themeMessage(css: string): { type: string; css: string } {
     return { type: THEME_MESSAGE, css };
 }
 
+// Before the fragment, whose scripts run where they stand
+const API_JS = 'window.tiaVsCode = acquireVsCodeApi();';
+
 // Lays a theme's block over the page and gives the page around the fragment the fragment's --page; says the page is
 // made
 const SHELL_JS = `(function () {
-  var api = acquireVsCodeApi();
-  window.tiaVsCode = api;
   var style = document.getElementById(${JSON.stringify(THEME_STYLE_ID)});
   function takePageColour() {
     var l = document.querySelector('.ldiff');
@@ -97,7 +99,7 @@ const SHELL_JS = `(function () {
     }
   });
   takePageColour();
-  api.postMessage({ type: ${JSON.stringify(THEME_LOADED)} });
+  window.tiaVsCode.postMessage({ type: ${JSON.stringify(THEME_LOADED)} });
 })();`;
 
 export function shellHtml(p: ShellParts): string {
@@ -106,6 +108,7 @@ export function shellHtml(p: ShellParts): string {
         + '<meta name="viewport" content="width=device-width, initial-scale=1">'
         + `<title>${escapeHtml(p.title)}</title>`
         + `<style id="${THEME_STYLE_ID}">${cssText(p.themeCss)}</style>`
+        + `<script nonce="${p.nonce}">${API_JS}</script>`
         + '</head><body>'
         + withNonce(p.body, p.nonce)
         + `<script nonce="${p.nonce}">${SHELL_JS}</script>`
