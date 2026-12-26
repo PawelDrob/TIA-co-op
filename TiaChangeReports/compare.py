@@ -612,10 +612,12 @@ class Callees:
     the project block before a library type, the type in work before its released version. An instance DB stands
     for its FB. None when the snapshot has no such FB / FC / UDT. A snapshot restricted to the changed blocks (source.GitSnapshot.only) is searched unrestricted: the
     called block is mostly unchanged. db(name): a global DB (GlobalDb), for the comments of its members and its
-    number. A name is found under its file's name (names.file_safe). at(path): the lookup for a block
+    number. files(name): the paths of a name's blocks, the one meant first. A name is found under its file's name
+    (names.file_safe). at(path): the lookup for a block
     of path; with several PLCs (plc/<device>/) its own PLC's blocks, then the rest (the library's types) as above,
     no other PLC's; a library type's: the library's types first, of its own version (in work or released), then the
-    project's blocks. Without at(), the whole snapshot as above."""
+    project's blocks. Without at(), the whole snapshot as above. A snapshot that keeps what it read (kept.KeptFolder)
+    gives its blocks and tag tables by parsed(path) and entries(path); any other's are read and parsed here."""
 
     def __init__(self, snap, device=None, byname=None, library=None, tags=None):
         if byname is None:
@@ -678,13 +680,13 @@ class Callees:
                 from . import plctags
                 from .source import plc_device
                 for p in tag_tables():
-                    dev = plc_device(p)
                     try:
-                        tbl = plctags.read_table(p, self.snap.read(p))
+                        entries = (self.snap.entries(p) if hasattr(self.snap, 'entries')
+                                   else plctags.names_of(self.snap.read(p))[1])
                     except Exception:                        # noqa: BLE001 - unreadable tag table
                         continue
-                    dev_map = by_dev.setdefault(dev, {})
-                    for e in tbl.entries:
+                    dev_map = by_dev.setdefault(plc_device(p), {})
+                    for e in entries:
                         dev_map.setdefault(e.name.casefold(), e)
             self._tags[0] = by_dev
         if self.device is not None:
@@ -696,19 +698,23 @@ class Callees:
                 return dev_map[bare]
         return None
 
-    def _blocks(self, key):
-        """Parsed blocks of the files named key, in the order of preference."""
-        from .s7dcl import parse_block
+    def files(self, name):
+        """The files of the blocks of a name, in the order of preference."""
         from .source import _is_library, plc_device
         if not self._byname:
             for p in self.snap.paths():
                 self._byname.setdefault(stem(p).rsplit('/', 1)[-1].lower(), []).append(p)
-        paths = [p for p in self._byname.get(key, []) if self.device is None or plc_device(p) in (None, self.device)]
+        paths = [p for p in self._byname.get(_key(name), ())
+                 if self.device is None or plc_device(p) in (None, self.device)]
         lib = self.library
-        for p in sorted(paths, key=lambda p: (_is_library(p) != bool(lib), ('.released/' in p) != (lib == 'released'),
-                                              p)):
+        return sorted(paths, key=lambda p: (_is_library(p) != bool(lib), ('.released/' in p) != (lib == 'released'), p))
+
+    def _blocks(self, key):
+        """Parsed blocks of the files named key."""
+        from .s7dcl import parse_block
+        for p in self.files(key):
             try:
-                yield parse_block(self.snap.load(p))
+                yield self.snap.parsed(p) if hasattr(self.snap, 'parsed') else parse_block(self.snap.load(p))
             except Exception:                                # noqa: BLE001 - an unreadable file: try the next
                 continue
 
