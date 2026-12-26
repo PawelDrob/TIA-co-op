@@ -39,6 +39,8 @@
 //   - an error is a notice in the tab and is said through SaidOnce.
 //   - only the answer of the last click is shown; one that comes after another click, or after the tab closed, is
 //     dropped. A page the same as the last written leaves the tab as it stands.
+//   - once shown for delays.ahead, the cross-references of the change are read ahead (xref_manifest_index), a step at a
+//     time until they are read or another draw begins, so that the first tag clicked finds them read.
 // Each draw's time is logged, from the request to the page made (or the error).
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -64,14 +66,16 @@ export type Layout = 'side' | 'stacked';
 
 export interface DiffDelays {
     notice: number;           // ms before a notice while a drawing takes longer
+    ahead: number;            // ms a change is shown before its cross-references are read ahead
 }
-export const DIFF_DELAYS: DiffDelays = { notice: 150 };
+export const DIFF_DELAYS: DiffDelays = { notice: 150, ahead: 500 };
 
 export interface DiffServices {
     worker: {
         diffObject(manifest: string, object: string): Promise<DiffResult>;
         diffManifest(repo: string, rev1: string, rev2?: string): Promise<Manifest>;
         xrefManifestTag?(manifest: string, key: string, side?: string, blk?: string, dev?: string): Promise<XrefResult>;
+        xrefManifestIndex?(manifest: string): Promise<{ ready: boolean }>;
     };
     shells: { show(host: ShellHost, title: string, body: string): Promise<void> };
     said: SaidOnce;
@@ -433,8 +437,25 @@ export class DiffPanel implements vscode.Disposable {
         this.show(name, body);
         if (failed === undefined) {
             this.services.said.ok();
+            if (object.kind !== 'hmi') {
+                void this.readAhead(draw, cmp.manifest.manifest);
+            }
         } else {
             this.services.said.failed(failed);
+        }
+    }
+
+    private async readAhead(draw: number, manifest: string): Promise<void> {
+        const { worker } = this.services;
+        await new Promise((done) => setTimeout(done, this.delays.ahead));
+        try {
+            while (worker.xrefManifestIndex && this.panel && draw === this.draws) {
+                if ((await worker.xrefManifestIndex(manifest)).ready) {
+                    return;
+                }
+            }
+        } catch (e) {                   // a tag clicked asks again, and says why it cannot
+            this.services.log('warn', `xref_manifest_index ${manifest}: ${errorText(e)}`);
         }
     }
 

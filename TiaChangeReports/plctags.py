@@ -25,6 +25,7 @@ common order of the two versions reads moved (diff.out_of_order). A file that do
 skipped and is a table of the report with nothing in it and that note. A file that cannot be read (a lock) is named there
 too and tells nothing of its content, not even whether its table is new or moved: it is no table of the report on either
 side, and a table of another path stands alone, without it. The page names both."""
+import hashlib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from html import escape
@@ -37,7 +38,7 @@ from .compare import _other_texts_differ
 from .diff import out_of_order
 from .page import ADDED_OR_REMOVED, NET_NOT_SHOWN, NOT_SHOWN, ORDER, _folders
 from .simaticml import _kid, _kids, _local, _mltext, _plain, _text
-from .source import RENAMED_BLOCK_MIN, UNREADABLE, plc_device, stem
+from .source import RENAMED_BLOCK_MIN, UNREADABLE, _Kept, plc_device, stem
 
 TABLE = 'SW.Tags.PlcTagTable'
 TAG, CONSTANT = 'tag', 'constant'
@@ -48,6 +49,8 @@ READ = {TAG: {'Name', 'DataTypeName', 'LogicalAddress'} | {b[0] for b in BOXES},
         CONSTANT: {'Name', 'DataTypeName', 'Value'}}
 KIND_TEXT = 'PLC tag table'
 LISTS = ((TAG, 'PLC tags', 'tag'), (CONSTANT, 'User constants', 'constant'))
+KEPT_ENTRIES = 1 << 16                                      # tags and constants names_of keeps, about 30 MB
+_names = _Kept(KEPT_ENTRIES, lambda k, v: 1 + len(v[1]))    # (language, a hash of the text) -> names_of's answer
 
 
 @dataclass
@@ -136,10 +139,15 @@ def _listed(el):
 def names_of(text):
     """(the table's name, its entries) of an export's text, as read_table gives them but for what only a comparison asks
     of an entry (unread, others, parts, here empty), which is most of read_table's time: for a lookup of a tag, or a
-    cross-reference."""
+    cross-reference. Kept by the text, as a process that draws one change after another (the VS Code worker) asks for
+    every table of both sides each time: the caller leaves the list as it is."""
+    key = s7dcl.LANG, hashlib.sha256(text.encode('utf-8', 'surrogatepass')).digest()
+    kept = _names.get(key)
+    if kept is not None:
+        return kept
     el = _table(text)[1]
-    return (_text(_kid(el, 'AttributeList'), 'Name'),
-            [Entry(*_columns(c, kind, s7dcl.LANG), (), (), ()) for c, kind in _listed(el)])
+    return _names.put(key, (_text(_kid(el, 'AttributeList'), 'Name'),
+                            [Entry(*_columns(c, kind, s7dcl.LANG), (), (), ()) for c, kind in _listed(el)]))
 
 
 def read_table(path, text):

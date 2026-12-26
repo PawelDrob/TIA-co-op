@@ -125,7 +125,7 @@ export function fakeWorker(answer?: (a: Asked) => unknown) {
     return { asked, worker };
 }
 
-export const DELAYS: ScmDelays = { notice: 40, refresh: 40 };
+export const DELAYS: ScmDelays = { notice: 40, refresh: 40, ahead: 5 };
 
 type GitState = 'uninitialized' | 'initialized';
 

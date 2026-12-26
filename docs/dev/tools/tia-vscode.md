@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the project it keeps read while agents write it, the custom editor and its selectors, the view of a project, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude/claude-opus-5-6, at: 2026-12-25T22:15:00-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-26T00:25:01-05:00 }
 ---
 
 # TiaVsCode internals
@@ -46,6 +46,7 @@ One process per VS Code window: `<clone>\.venv\Scripts\python.exe -X utf8 -m Tia
 | `diff_object(manifest, object)` | One object of a manifest drawn as the report draws it, through the cache | The TIA Diff tab |
 | `xref_tag(path, key, blk, dev, lang)` | PLC tag cross-references across the project folder containing `path`, from the index of the project kept | The TIA Viewer |
 | `xref_manifest_tag(manifest, key, side, blk, dev)` | Diff-aware PLC tag cross-references across the before and after sides of a manifest | The TIA Diff tab |
+| `xref_manifest_index(manifest, ms)` | Whether the before side's blocks are read for those, after reading for about `ms` | The TIA Diff tab, while it shows a change |
 | `commits(repo, skip, limit, rev, paths)` | A page of the git log, of the commits that changed one of `paths` when given, each with its change reports and tool logs | TIA History; an object's history |
 | `status_snapshot(projectsRoot, workspace)` | What the TIA dashboard shows, across every project under the projects root | The views of the agents, polled |
 | `status_project(name, projectsRoot)` | The dashboard's parts of one project | A TIA Status tab, Change Reports |
@@ -65,6 +66,14 @@ A person browses a project while agents write its files, so the worker keeps eac
 - **A step at a time.** The first index of a large project takes longer than a person waits for a drawing, and draws come one after another. So the extension asks for the index in steps (`project_index`) as soon as it has the tree, and a draw waits for one step at most.
 
 Size and time tell a change for browsing alone. A comparison, where a change must not be missed, reads its files itself: `diff_manifest` takes nothing from the project kept. A file another program holds is tried again for a moment, as what a read gives is kept; the refresh button of TIA Project drops all that was kept (`afresh`).
+
+## The changes of a manifest
+
+A change is drawn with more than its own files: the interfaces of the blocks it calls and the PLC tags of every table, of both sides. A manifest reads these for the first change opened and keeps them for the next (`Manifest.lookups`), in one git process whatever the number of tables. A table is parsed once in the life of the worker, by the hash of its text.
+
+A tag clicked in a change asks for the cross-references of both sides, each the whole project. They are `xref.KeptIndex` too, on `kept.Side`, where a file is known by its blob id and not by its size and time: what both sides hold alike is read once, and after an agent's write the next manifest reads the blocks written. While a change is shown the before side is read ahead (`xref_manifest_index`), so the first click waits for the after side's differences only.
+
+What was read of the working tree is kept only when the worker hashed it before and after and found the state of the manifest both times: a file written meanwhile drops it all.
 
 ## The diff cache
 

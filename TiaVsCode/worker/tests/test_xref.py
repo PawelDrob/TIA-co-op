@@ -3,9 +3,11 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
+from TiaChangeReports import xref
 from TiaChangeReports.tests import test_xref as core_xref
-from TiaVsCode.worker.server import UNKNOWN_MANIFEST
+from TiaVsCode.worker.server import STALE_MANIFEST, UNKNOWN_MANIFEST
 from TiaVsCode.worker.tests.test_protocol import ask, worker
 
 
@@ -72,7 +74,8 @@ class WorkerXref(unittest.TestCase):
         self.assertEqual({'PLC_2'}, {h['dev'] for h in got['hits']})
         self.assertEqual([], ask(w, 'xref_tag', {**params, 'key': '"nowhere"'})['result']['hits'])
 
-    def test_xref_manifest_tag_returns_diff_aware_hits_and_unknown_manifest_error(self):
+    def repo(self):
+        """(a repo of the plant project, the path of FC_Main in it, its text)."""
         repo = os.path.join(self.dir, 'repo')
         os.makedirs(repo)
         _git(repo, 'init')
@@ -83,11 +86,88 @@ class WorkerXref(unittest.TestCase):
             os.makedirs(os.path.join(repo, m), exist_ok=True)
         _git(repo, 'add', '.')
         _git(repo, 'commit', '-m', 'initial')
-
-        # Edit FC_Main in working tree: add another read of "PlantDb".Motor1.Speed
         fc_path = os.path.join(repo, 'plc', 'blocks', 'FC_Main.s7dcl')
         with open(fc_path, encoding='utf-8') as f:
-            txt = f.read()
+            return repo, fc_path, f.read()
+
+    def manifest(self, w, repo):
+        return ask(w, 'diff_manifest', {'repo': repo, 'rev1': 'HEAD', 'rev2': 'WORKTREE'})['result']['manifest']
+
+    def clicked(self, w, repo, mid=None):
+        """The answer to a click on a tag in a change of the working tree, of the manifest mid, else of one made for it."""
+        return ask(w, 'xref_manifest_tag', {'manifest': mid or self.manifest(w, repo), 'key': '"plantdb".motor1.speed'})
+
+    @staticmethod
+    def write(path, text):
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    def test_a_tag_clicked_in_the_change_after_the_next_write_reads_the_block_written(self):
+        repo, fc_path, txt = self.repo()
+        w, motor = worker(self), os.path.join(os.path.dirname(fc_path), 'FB_MotorCtrl.s7dcl')
+        with open(motor, encoding='utf-8') as f:
+            self.write(motor, f.read().replace('#iLimit := 0;', '#iLimit := 1;'))     # changed too, but not again
+        for n in range(3):
+            self.write(fc_path, txt.replace('END_NETWORK', '        #tmpVal := "PlantDb".Motor1.Speed + %d;\n'
+                                                           '    END_NETWORK' % n))
+            with mock.patch.object(xref, 'read_block', wraps=xref.read_block) as read:
+                got = self.clicked(w, repo)['result']
+            if n:
+                self.assertEqual(['plc/blocks/FC_Main.s7dcl'], [c.args[1] for c in read.call_args_list])
+            self.assertEqual(self.clicked(worker(self), repo)['result']['hits'], got['hits'])
+            self.assertIn('+ %d' % n, ' '.join(h['snip'] for h in got['hits'] if h['state'] == 'added'))
+
+    def test_a_change_read_ahead_a_step_at_a_time_leaves_the_block_written_for_the_click(self):
+        repo, fc_path, txt = self.repo()
+        self.write(fc_path, txt.replace('END_NETWORK', '        #tmpVal := "PlantDb".Motor1.Speed;\n    END_NETWORK'))
+        w, steps = worker(self), 1
+        m = self.manifest(w, repo)
+        while not ask(w, 'xref_manifest_index', {'manifest': m, 'ms': 0})['result']['ready']:
+            steps += 1
+        self.assertEqual(sum(f.endswith('.s7dcl') for _, _, files in os.walk(repo) for f in files), steps)
+        with mock.patch.object(xref, 'read_block', wraps=xref.read_block) as read:
+            got = self.clicked(w, repo, m)['result']
+        self.assertEqual(['plc/blocks/FC_Main.s7dcl'], [c.args[1] for c in read.call_args_list])
+        self.assertEqual(self.clicked(worker(self), repo)['result']['hits'], got['hits'])
+        self.assertTrue(ask(w, 'xref_manifest_index', {'manifest': m})['result']['ready'])
+        self.assertEqual(UNKNOWN_MANIFEST, ask(w, 'xref_manifest_index', {'manifest': 'missing'})['error']['code'])
+
+    def test_what_is_written_while_the_sides_are_read_is_not_kept(self):
+        """Put back after it: neither the next manifest nor the same one, asked again, has any of it. A block called
+        that takes the motor in as another kind of parameter, and the text of the block that calls it. That block then
+        changed so in earnest is a change like any other."""
+        repo, fc_path, txt = self.repo()
+        w, line = worker(self), os.path.join(os.path.dirname(fc_path), 'FB_Line.s7dcl')
+        with open(line, encoding='utf-8') as f:
+            called = f.read()
+        self.assertIn('VAR_IN_OUT\n        ioMotor', called)
+
+        def calling(n):
+            return txt.replace('END_NETWORK', '        #tmpVal := "PlantDb".Motor1.Speed + %d;\n    END_NETWORK' % n)
+
+        other = called.replace('VAR_IN_OUT\n        ioMotor', 'VAR_INPUT\n        ioMotor')
+
+        def written_meanwhile(self_, side, index=xref.KeptIndex.index):
+            self.write(fc_path, calling(7))
+            self.write(line, other)
+            return index(self_, side)
+        for n in (1, 2):                    # sides read for the first time, and those that begin with the last ones
+            self.write(fc_path, calling(n))
+            self.write(line, called + '// %d\n' % n)
+            mid = self.manifest(w, repo)
+            with mock.patch.object(xref.KeptIndex, 'index', written_meanwhile):
+                self.assertEqual(STALE_MANIFEST, self.clicked(w, repo, mid)['error']['code'])
+            self.write(fc_path, calling(n))
+            self.write(line, called + '// %d\n' % n)
+            right = self.clicked(worker(self), repo)['result']['hits']
+            self.assertEqual(right, self.clicked(w, repo, mid)['result']['hits'], 'the same manifest')
+            self.assertEqual(right, self.clicked(w, repo)['result']['hits'], 'the next one')
+        self.write(line, other)
+        self.assertEqual(self.clicked(worker(self), repo)['result']['hits'], self.clicked(w, repo)['result']['hits'])
+
+    def test_xref_manifest_tag_returns_diff_aware_hits_and_unknown_manifest_error(self):
+        repo, fc_path, txt = self.repo()
+        # Edit FC_Main in working tree: add another read of "PlantDb".Motor1.Speed
         with open(fc_path, 'w', encoding='utf-8') as f:
             f.write(txt.replace('END_NETWORK', '        #tmpVal := "PlantDb".Motor1.Speed;\n    END_NETWORK'))
 
