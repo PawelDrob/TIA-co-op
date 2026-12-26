@@ -374,7 +374,7 @@ function build(sec) {
   hv.view = view;
   if (!DRAWN.has(o.kind)) {
     hv.replaceChildren(...notes(o), o.kind === 'graphic' ? images(o) : '',
-      o.state === 'same' ? h('div', {class: 'hn'}, 'Unchanged.') : changeList(o, null),
+      o.state === 'same' ? h('div', {class: 'hn same'}, 'Unchanged.') : changeList(o, null),
       o.kind === 'textlist' ? listTable(o) : '');
     hv.setAttribute('data-drawn', '1');
     return;

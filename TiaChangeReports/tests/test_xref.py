@@ -408,6 +408,18 @@ class InterfacePropagationAndOverlaps(unittest.TestCase):
         }
         _write_tree(root, files)
 
+    def test_a_declaration_has_its_type_as_tia_shows_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._make_plant_project(d)
+            path = os.path.join(d, 'plc', 'blocks', 'FB_Line.s7dcl')
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            _write_tree(d, {'plc/blocks/FB_Line.s7dcl': text.replace('ioMotor : "typeMotor"', 'ioMotor : _.typeMotor')})
+            res = xref.ProjectIndex.from_snapshot(FolderSnapshot(d)).query('#ioMotor', block_path='plc/blocks/FB_Line.s7dcl')
+            self.assertEqual('_.typeMotor', res.definition.data_type)
+            for data in (xref.serialize_result(res), xref.diff_results(res, res)):
+                self.assertEqual(('"typeMotor"', 'FB_Line'), (data['def']['type'], data['def']['name']))
+
     def test_multi_hop_interface_propagation_and_children(self):
         with tempfile.TemporaryDirectory() as d:
             self._make_plant_project(d)

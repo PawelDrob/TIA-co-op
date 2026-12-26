@@ -9,6 +9,7 @@ from .xref import encode_payload
 CSS = """
 .ldiff .xr{cursor:pointer}
 .ldiff table.scl .xr:hover,.ldiff table.itf .xr:hover,.ldiff svg.lad tspan.xr:hover{text-decoration:underline;text-decoration-color:var(--link-underline)}
+.ldiff svg.lad .xcall:hover{text-decoration:underline}
 .ldiff .xr-flash{outline:2px solid var(--focus);outline-offset:-1px}
 .ldiff .xrfs{position:fixed;inset:0;z-index:36;display:flex;flex-direction:column;background:var(--page);color:var(--text);
   overflow:hidden;font:13px/1.45 "Segoe UI",Arial,Helvetica,sans-serif}
@@ -369,6 +370,26 @@ function xhost(sec){
   return r.querySelector(':scope>.xctx')||r;
 }
 
+// A called FB's or FC's name opens its block, where the page says where that is (data-xcalls: {name: the block's key in
+// a page of the whole program, its path in VS Code's viewer}): the name and the number in a box's head, and a name in text
+function hydrateCalls(sec,calls){
+  function mark(el,name){
+    var p=calls[(name||'').trim().replace(/^"|"$/g,'').toLowerCase()];
+    if(!p)return false;
+    el.classList.add('xr','xcall');el.removeAttribute('data-xr');el.setAttribute('data-call',p);
+    return true;
+  }
+  sec.querySelectorAll('svg.lad rect.l-head').forEach(function(h){
+    var t=h.nextElementSibling;
+    while(t&&t.tagName!='text')t=t.nextElementSibling;
+    var no=t&&t.classList.contains('l-num')?t:null,nm=no?no.nextElementSibling:t;
+    if(nm&&mark(nm,nm.textContent)&&no)mark(no,nm.textContent);
+  });
+  sec.querySelectorAll('table.scl .xr[data-xr]').forEach(function(s){
+    if(/^"[^"]*"$/.test(s.textContent)&&mark(s,s.textContent))s.title='Open '+s.textContent;
+  });
+}
+
 function hydrateSection(sec){
   if(!sec||sec._xrh)return;sec._xrh=1;
   var host=xhost(sec);
@@ -385,6 +406,8 @@ function hydrateSection(sec){
     });
     return;
   }
+  var calls=host.getAttribute('data-xcalls');
+  if(calls)hydrateCalls(sec,JSON.parse(calls));
   if(!bname)return;
   var isDb=kind=='DATA_BLOCK'||kind=='DB'||kind=='IDB';
   sec.querySelectorAll('table.itf').forEach(function(tbl){
@@ -455,6 +478,10 @@ var bBack=ov.querySelector('.xrbk'),bFwd=ov.querySelector('.xrfw'),elTit=ov.quer
  elFlt=ov.querySelector('.xrf'),elBody=ov.querySelector('.xrbd'),elCnt=ov.querySelector('.xrcnt'),elLim=ov.querySelector('.xrlim');
 
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+
+function kindText(k){
+  return ({FUNCTION_BLOCK:'FB',FUNCTION:'FC',ORGANIZATION_BLOCK:'OB',DATA_BLOCK:'DB',TYPE:'UDT'})[k]||k;
+}
 
 function openOverlay(){
   if(ov.hidden){prevOv=de.style.overflow;prevFocus=document.activeElement;de.style.overflow='hidden';ov.hidden=false}
@@ -743,7 +770,7 @@ function renderTable(data){
       }).join(' \u2192 ')+'</div>';
     }
     var snipHtml=h.snip?'<span class="xsnip">'+esc(h.snip)+'</span>':'';
-    var kLbl=({FUNCTION_BLOCK:'FB',FUNCTION:'FC',ORGANIZATION_BLOCK:'OB',DATA_BLOCK:'DB',TYPE:'UDT'})[h.kind]||h.kind;
+    var kLbl=kindText(h.kind);
     var note=!hasHost&&!h.pageKey?' (not in this view)':'';
     var stCell=showDiff?'<td>'+(h.state&&h.state!='same'?'<span class="xbg st-'+esc(h.state)+'">'+esc(h.state)+'</span>':'\u2014')+'</td>':'';
     var cls='xrhit'+(depth>0?' xrd':'')+(h.state&&h.state!='same'?' xst-'+esc(h.state):'');
@@ -899,7 +926,7 @@ function showData(data,ctx,pushHist){
   elMeta.textContent=meta.join(' \u00b7 ');
   if(d&&d.path){
     bDef.hidden=false;
-    bDef.textContent='Declared in '+d.name+(d.objKind?' ['+d.objKind+(d.num||'')+']':'');
+    bDef.textContent='Declared in '+d.name+(d.objKind?' ['+kindText(d.objKind)+(d.num||'')+']':'');
     bDef.onclick=function(){jumpTo({path:d.path,net:null,line:null,memberKey:d.memberKey,pageKey:d.pageKey})};
   }else{bDef.hidden=true}
   renderTable(data);
@@ -965,6 +992,8 @@ r.addEventListener('click',function(e){
   var xr=e.target&&e.target.closest&&e.target.closest('.xr');
   if(!xr||!r.contains(xr)||ov.contains(xr))return;
   if(String(window.getSelection&&window.getSelection()||''))return;
+  var call=xr.getAttribute('data-call');
+  if(call){e.preventDefault();e.stopPropagation();jumpTo({path:call,pageKey:hasHost?null:call,net:null,line:null});return}
   var key=xr.getAttribute('data-xr');if(!key)return;
   e.preventDefault();e.stopPropagation();
   var sec=xr.closest('section.blk');
@@ -1008,7 +1037,9 @@ window.addEventListener('message',function(e){
     if(m.error){elBody.innerHTML='<div class="xremp">'+esc(m.error)+'</div>';return}
     showData(m.data,ctx,true);
   }else if(m.type=='tia-reveal'){
-    revealInSection(r.querySelector('section.blk'),m.net,m.line,m.member);
+    var rs=r.querySelector('section.blk'),rh=xhost(rs);
+    revealInSection(rs,m.net,m.line,m.member);
+    if(m.xref&&m.member&&rh)askXref({key:m.member,blk:rh.getAttribute('data-xblk')||'',dev:rh.getAttribute('data-xdev')||'',side:'a'});
   }
 });
 

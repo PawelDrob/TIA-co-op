@@ -48,9 +48,10 @@ def project_root(path):
     return folder
 
 
-def block_of(path):
+def block_of(path, folder=None):
     """(the parsed block with its calls' interfaces, its BlockSource, the root it reads calls from, its path from that
-    root). Raises what the readers raise for a file that is no block export."""
+    root). folder: the kept.KeptFolder of that root (project_root) of a caller that keeps one, looked at now; its calls
+    are read from it then. Raises what the readers raise for a file that is no block export."""
     if os.path.splitext(path)[1].lower() not in EXTENSIONS:
         raise ValueError('not a block export: an .s7dcl, or the SimaticML .xml of a block')
     src = from_file(path)
@@ -59,7 +60,7 @@ def block_of(path):
     blk = parse_block(src)
     root = project_root(path)
     rel = os.path.relpath(os.path.abspath(path), root).replace(os.sep, '/')
-    blk.callees = Callees(FolderSnapshot(root)).at(rel)
+    blk.callees = (folder.callees() if folder else Callees(FolderSnapshot(root))).at(rel)
     return blk, src, root, rel
 
 

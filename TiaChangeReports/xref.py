@@ -18,6 +18,7 @@ import copy
 import gzip
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -1304,6 +1305,31 @@ def extract_block(blk, src, path, device, callees):
     return bx
 
 
+def tag_defs(path, read):
+    """The TagDefs of a PLC tag table, its text from read(); [] for one that does not read."""
+    from . import plctags
+    from .source import plc_device, stem
+    try:
+        table, entries = plctags.names_of(read())
+    except Exception:  # noqa: BLE001
+        return []
+    dev = plc_device(path)
+    name = table or stem(path).rsplit('/', 1)[-1]
+    return [TagDef(path, name, dev, e.kind, e.name, e.type, e.where, e.comment,
+                   parse_address(e.where, e.type) if e.kind == plctags.TAG else None) for e in entries]
+
+
+def read_block(snap, path, callees):
+    """The BlockXref of a block export of snap, None for one that does not read."""
+    from .source import plc_device
+    try:
+        src = snap.load(path)
+        blk = s7dcl.parse_block(src)
+    except Exception:  # noqa: BLE001
+        return None
+    return extract_block(blk, src, path, plc_device(path), callees)
+
+
 # ---------------------------------------------------------------- Project Index & Query Engine
 
 @dataclass(frozen=True)
@@ -1471,39 +1497,21 @@ class ProjectIndex:
     @classmethod
     def from_snapshot(cls, snap):
         """Build a ProjectIndex across every block and PLC tag table in snap."""
-        from . import plctags
         from .compare import Callees
-        from .source import batch as git_batch, plc_device
+        from .source import batch as git_batch
         full = copy.copy(snap)
         full.only = None
         callees = Callees(full)
         idx = cls()
 
         def _populate():
-            # 1. PLC tag tables
             for tp in full.tag_tables():
-                try:
-                    table = plctags.read_table(tp, full.read(tp))
-                except Exception:  # noqa: BLE001
-                    continue
-                dev = plc_device(tp)
-                for e in table.entries:
-                    ai = parse_address(e.where, e.type) if e.kind == plctags.TAG else None
-                    td = TagDef(tp, table.name, dev, e.kind, e.name, e.type, e.where, e.comment, ai)
-                    idx.plc_tags[(dev, e.name.casefold())] = td
-                    if ai is not None:
-                        idx.addr_tags.setdefault((dev, ai.area), []).append(td)
-
-            # 2. Blocks, DBs, UDTs
+                for td in tag_defs(tp, lambda: full.read(tp)):
+                    idx.add_tag(td)
             for bp in full.paths():
-                try:
-                    src = full.load(bp)
-                    blk = s7dcl.parse_block(src)
-                except Exception:  # noqa: BLE001
-                    continue
-                dev = plc_device(bp)
-                bx = extract_block(blk, src, bp, dev, callees.at(bp))
-                idx.add_block(bx)
+                bx = read_block(full, bp, callees.at(bp))
+                if bx is not None:
+                    idx.add_block(bx)
 
         if getattr(full, 'root', None) and hasattr(full, '_blobs'):
             with git_batch(full.root):
@@ -1513,6 +1521,11 @@ class ProjectIndex:
 
         idx.finalize()
         return idx
+
+    def add_tag(self, td):
+        self.plc_tags[(td.device, td.name.casefold())] = td
+        if td.addr is not None:
+            self.addr_tags.setdefault((td.device, td.addr.area), []).append(td)
 
     def add_block(self, bx):
         self.blocks[bx.path] = bx
@@ -1529,6 +1542,15 @@ class ProjectIndex:
                 self.global_refs.setdefault((bx.device, ref.tag.root), []).append((bx, ref))
             elif ref.tag.scope == 'address' and ref.tag.addr:
                 self.addr_refs.setdefault((bx.device, ref.tag.addr.area), []).append((bx, ref))
+
+    def devices_of(self, raw):
+        """The PLCs that hold the PLC tag or DB a global operand begins with; none in a repo of one PLC."""
+        tag, _ = parse_operand(raw)
+        root = tag.root if tag is not None and tag.scope == 'global' else None
+        held = {d for d, name in self.plc_tags if name == root}
+        held |= {d for (d, name), blocks in self.blocks_by_name.items()
+                 if name == root and any(bx.kind == 'DATA_BLOCK' for bx in blocks)}
+        return sorted(held - {None})
 
     def _resolve_block(self, name, device, prefer_library=False, kinds=None):
         """Find best matching BlockXref for name in device (falling back to library blocks at device=None)."""
@@ -1591,6 +1613,25 @@ class ProjectIndex:
                                              kinds=('FUNCTION_BLOCK', 'FUNCTION'))
                 if callee is not None:
                     self.callers_of.setdefault(callee.path, []).append((bx, cs))
+
+    def callee(self, bx, call):
+        """The BlockXref a call site of block bx calls, None for one no export holds."""
+        return self._resolve_block(call.callee_name, bx.device, bx.is_library, kinds=('FUNCTION_BLOCK', 'FUNCTION'))
+
+    def db_block(self, bx):
+        """The BlockXref of the FB or data type a DB is of, None for one no export holds."""
+        return self._resolve_block(bx.decl_type, bx.device, bx.is_library, kinds=('FUNCTION_BLOCK', 'TYPE'))
+
+    def typed_by(self, path):
+        """[(BlockXref, MemberDef)] of the members whose type is the FB or data type of path, or an array of it."""
+        target, out = self.blocks[path], []
+        for bx in self.blocks.values():
+            for md in bx.defs.values():
+                name = s7dcl.type_name(md.data_type) if md.data_type else ''
+                if name and name.casefold() == target.name.casefold() and self._resolve_block(
+                        name, bx.device, bx.is_library, kinds=('TYPE', 'FUNCTION_BLOCK')) is target:
+                    out.append((bx, md))
+        return out
 
     # ------------------------------------------------------------ definition lookup
 
@@ -2169,6 +2210,17 @@ def _sort_hits(hits):
 
 # ---------------------------------------------------------------- serialization & diff comparison
 
+def _declaration(d, page_key):
+    """An operand's declaration for a page, its type as TIA shows it."""
+    from .iface import tia_type                     # iface imports this module, by render_lad
+    return d and {
+        'kind': d.kind, 'path': d.path, 'name': d.object_name, 'objKind': d.object_kind,
+        'num': d.object_number, 'dev': d.device, 'memberKey': d.member_key,
+        'type': tia_type(d.data_type), 'where': d.where, 'comment': d.comment, 'sec': d.section,
+        'pageKey': page_key,
+    }
+
+
 def serialize_result(res, page_keys=None):
     """Convert an XrefResult to a JSON-serializable dict for VS Code RPC or standalone embedding."""
     page_keys = page_keys or {}
@@ -2177,12 +2229,7 @@ def serialize_result(res, page_keys=None):
         'key': res.key,
         'display': res.display,
         **({'addr': res.address} if res.address else {}),
-        'def': None if d is None else {
-            'kind': d.kind, 'path': d.path, 'name': d.object_name, 'objKind': d.object_kind,
-            'num': d.object_number, 'dev': d.device, 'memberKey': d.member_key,
-            'type': d.data_type, 'where': d.where, 'comment': d.comment, 'sec': d.section,
-            'pageKey': page_keys.get(d.path),
-        },
+        'def': _declaration(d, d and page_keys.get(d.path)),
         'hits': [{
             'path': h.block_path, 'name': h.block_name, 'kind': h.block_kind, 'num': h.block_number,
             'dev': h.device, 'net': h.network, 'netTitle': h.net_title, 'line': h.line,
@@ -2230,12 +2277,7 @@ def diff_results(before_res, after_res, page_keys_b=None, page_keys_a=None):
         'display': primary.display if primary else '',
         **({'addr': primary.address} if primary and primary.address else {}),
         'diff': True,
-        'def': None if d is None else {
-            'kind': d.kind, 'path': d.path, 'name': d.object_name, 'objKind': d.object_kind,
-            'num': d.object_number, 'dev': d.device, 'memberKey': d.member_key,
-            'type': d.data_type, 'where': d.where, 'comment': d.comment, 'sec': d.section,
-            'pageKey': pk.get(d.path),
-        },
+        'def': _declaration(d, d and pk.get(d.path)),
         'hits': [{
             'path': h.block_path, 'name': h.block_name, 'kind': h.block_kind, 'num': h.block_number,
             'dev': h.device, 'net': h.network, 'netTitle': h.net_title, 'line': h.line,
@@ -2401,3 +2443,123 @@ def encode_payload(data):
 def decode_payload(b64):
     """Inverse of encode_payload, for tests."""
     return json.loads(gzip.decompress(base64.b64decode(b64)).decode('utf-8'))
+
+
+# ---------------------------------------------------------------- the index of a folder read again and again
+
+class _Asked:
+    """A lookup of blocks (compare.Callees) that notes each name asked of it, as its file is named."""
+
+    def __init__(self, callees):
+        self._callees = callees
+        self.names = set()
+
+    def _note(self, name):
+        from .compare import _key
+        self.names.add(_key(name))
+        return name
+
+    def __call__(self, name):
+        return self._callees(self._note(name))
+
+    def instance_of(self, name):
+        return self._callees.instance_of(self._note(name))
+
+    def db(self, name):
+        return self._callees.db(self._note(name))
+
+
+@dataclass
+class _KeptBlock:
+    stamp: tuple
+    block: Optional[BlockXref]           # None: it does not read
+    asked: frozenset                     # the names its cross-reference was read with
+
+
+class KeptIndex:
+    """The ProjectIndex of a folder agents write while a person browses it (kept.KeptFolder), the same as
+    ProjectIndex.from_snapshot of the folder gives, read again only where something changed: a tag table whose file
+    changed; a block whose file changed; and a block that asked for one whose declaration changed, came or went, as a
+    call's pins take their direction from it (one called by its DB is asked for by its own name too: instance_of). All
+    links between blocks are then made again, which takes no file.
+
+    step(folder, until) reads for the look the folder last took, in part when until (a time.perf_counter()) comes first:
+    True once all is read. It reads one block at least, so that calls again and again end. index(folder) reads the rest
+    and gives the index; tags(folder) reads the tag tables alone."""
+
+    def __init__(self):
+        self._lang = None
+        self._tables = {}                # path -> (stamp, [TagDef])
+        self._declared = {}              # path -> kept.Declared, of the last step
+        self._blocks = {}                # path -> _KeptBlock
+        self._linked = None              # the ProjectIndex of them all, None once one changed
+
+    def index(self, folder):
+        self.step(folder)
+        if self._linked is None:
+            idx = ProjectIndex()
+            for path in folder.tag_tables():
+                for td in self._tables[path][1]:
+                    idx.add_tag(td)
+            for path in folder.paths():
+                if self._blocks[path].block is not None:
+                    idx.add_block(self._blocks[path].block)
+            idx.finalize()
+            self._linked = idx
+        return self._linked
+
+    def tags(self, folder):
+        """Every TagDef, table by table in the folder's order."""
+        self._in_language()
+        self._read_tables(folder)
+        return [td for path in folder.tag_tables() for td in self._tables[path][1]]
+
+    def progress(self, folder):
+        """(blocks read, blocks there are) as of the last step."""
+        return len(self._blocks), len(folder.paths())
+
+    def _in_language(self):
+        if self._lang != s7dcl.LANG:             # titles, comments and defaults are in one language
+            self.__init__()
+            self._lang = s7dcl.LANG
+
+    def step(self, folder, until=None):
+        self._in_language()
+        self._read_tables(folder)
+        due = self._due(folder)
+        for n, path in enumerate(due):
+            if until is not None and n and time.perf_counter() >= until:
+                return False
+            asked = _Asked(folder.callees().at(path))
+            stamp = folder.stamp(path)
+            self._blocks[path] = _KeptBlock(stamp, read_block(folder, path, asked), frozenset(asked.names))
+            self._linked = None
+        return True
+
+    def _read_tables(self, folder):
+        paths = folder.tag_tables()
+        for path in self._tables.keys() - set(paths):
+            del self._tables[path]
+            self._linked = None
+        for path in paths:
+            stamp = folder.stamp(path)
+            if path not in self._tables or self._tables[path][0] != stamp:
+                self._tables[path] = stamp, tag_defs(path, lambda: folder.read(path))
+                self._linked = None
+
+    def _due(self, folder):
+        """The paths to read, in the folder's order, those kept that no longer hold dropped."""
+        from .source import stem
+        paths = folder.paths()
+        declared = {path: folder.declares(path) for path in paths}
+
+        def name(path):
+            return stem(path).rsplit('/', 1)[-1].lower()
+        renewed = {name(path) for path in declared.keys() | self._declared.keys()
+                   if declared.get(path) != self._declared.get(path)}
+        self._declared = declared
+        for path, kept in list(self._blocks.items()):
+            if path not in declared or kept.stamp != folder.stamp(path) or not renewed.isdisjoint(kept.asked):
+                del self._blocks[path]
+                self._linked = None
+        return [path for path in paths if path not in self._blocks]

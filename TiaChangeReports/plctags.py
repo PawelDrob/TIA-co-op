@@ -107,23 +107,46 @@ def _other_texts(el, lang):
                         if _text(al, 'Culture') != lang and _text(al, 'Text')))
 
 
-def _entry(el, kind, lang):
+def _columns(el, kind, lang):
+    """What TIA's columns show of a tag or user constant: the fields of an Entry before unread."""
     al = _kid(el, 'AttributeList')
-    return Entry(kind, _text(al, 'Name'), _text(al, 'DataTypeName'), _text(al, WHERE[kind][0]),
-                 tuple(_text(al, b[0], 'true').lower() != 'false' for b in BOXES), _mltext(el, 'Comment', lang),
-                 _unread(_plain(el, lang=lang), READ[kind], _is_comment), _other_texts(el, lang),
+    return (kind, _text(al, 'Name'), _text(al, 'DataTypeName'), _text(al, WHERE[kind][0]),
+            tuple(_text(al, b[0], 'true').lower() != 'false' for b in BOXES), _mltext(el, 'Comment', lang))
+
+
+def _entry(el, kind, lang):
+    return Entry(*_columns(el, kind, lang), _unread(_plain(el, lang=lang), READ[kind], _is_comment), _other_texts(el, lang),
                  _unread(_plain(el), READ[kind], _is_empty_comment))
+
+
+def _table(text):
+    """(the root, its table's element) of an export's text; raises on a file that holds none or that it cannot read."""
+    root = ET.fromstring(text.lstrip('\ufeff').encode('utf-8'))
+    el = next((c for c in root if _local(c.tag) == TABLE), None)
+    if el is None:
+        raise ValueError('no PLC tag table in it')
+    return root, el
+
+
+def _listed(el):
+    """[(element, kind)] of the tags and user constants of a table's element."""
+    return [(c, KINDS[_local(c.tag)]) for ol in _kids(el, 'ObjectList') for c in ol if _local(c.tag) in KINDS]
+
+
+def names_of(text):
+    """(the table's name, its entries) of an export's text, as read_table gives them but for what only a comparison asks
+    of an entry (unread, others, parts, here empty), which is most of read_table's time: for a lookup of a tag, or a
+    cross-reference."""
+    el = _table(text)[1]
+    return (_text(_kid(el, 'AttributeList'), 'Name'),
+            [Entry(*_columns(c, kind, s7dcl.LANG), (), (), ()) for c, kind in _listed(el)])
 
 
 def read_table(path, text):
     """The Table of an export's text; raises on a file that holds none or that it cannot read."""
     lang = s7dcl.LANG
-    root = ET.fromstring(text.lstrip('\ufeff').encode('utf-8'))
-    el = next((c for c in root if _local(c.tag) == TABLE), None)
-    if el is None:
-        raise ValueError('no PLC tag table in it')
-    entries = [_entry(c, KINDS[_local(c.tag)], lang) for ol in _kids(el, 'ObjectList') for c in ol
-               if _local(c.tag) in KINDS]
+    root, el = _table(text)
+    entries = [_entry(c, kind, lang) for c, kind in _listed(el)]
     rest = [_unread(k, {'Name'}, lambda obj: obj[0] in KINDS) if k[0] == TABLE else k for k in _plain(root, lang=lang)[3]]
     return Table(path, _text(_kid(el, 'AttributeList'), 'Name') or stem(path).rsplit('/', 1)[-1], entries, rest, text)
 
