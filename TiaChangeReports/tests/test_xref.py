@@ -1,12 +1,17 @@
 """Tests for TiaChangeReports.xref: operand parsing, child/parent/bit overlaps, language extractors (LAD, FBD,
 SCL, STL), inter-procedural interface & instance propagation (downward, local-copy INPUT writes, upward),
 multi-PLC isolation, and report/viewer payload serialization."""
+import contextlib
+import io
 import os
+import re
 import tempfile
 import unittest
 
 from TiaChangeReports import plctags, s7dcl, xref
-from TiaChangeReports.source import FolderSnapshot, from_file
+from TiaChangeReports.__main__ import main as report
+from TiaChangeReports.source import FolderSnapshot, from_file, git_snapshots
+from TiaChangeReports.tests.test_change_reports import _git
 
 FIXTURES = os.path.join(os.path.dirname(__file__), 'fixtures')
 
@@ -525,6 +530,47 @@ class InterfacePropagationAndOverlaps(unittest.TestCase):
             # PLC user constant value in LAD operand_lines
             lines = render_lad.operand_lines('"MAX_RPM"', blk.interface, 200, types=callees)
             self.assertEqual(lines[0][0], '1500')
+
+
+class TagsOfTablesThatDidNotChange(unittest.TestCase):
+    """Two revisions are read of the changed files alone. A tag a changed block names is looked up in every table,
+    whatever was asked of the snapshots before."""
+
+    BLOCK = ('FUNCTION "Start" : Void\n    { S7_Language := "LAD" }\n    NETWORK\n        RUNG wire#powerrail\n'
+             '            Contact( "StartBtn" )\n%s            Coil( "RunBit" )\n        END_RUNG\n    END_NETWORK\n'
+             'END_FUNCTION\n')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='tiaxref-tables-')
+        self.addCleanup(tmp.cleanup)
+        self.tmp, self.repo = tmp.name, os.path.join(tmp.name, 'repo')
+        _write_tree(self.repo, {
+            'plc/blocks/Start.s7dcl': self.BLOCK % '',
+            'plc/tags/IO.xml': _tag_table_xml('IO', [('StartBtn', 'Bool', '%I0.0', ''),
+                                                     ('RunBit', 'Bool', '%Q0.0', '')]),
+            'plc/tags/New.xml': _tag_table_xml('New'),
+        })
+        _git(self.repo, 'init', '-q')
+        _git(self.repo, 'add', '-A')
+        _git(self.repo, 'commit', '-q', '-m', 'first')
+        _write_tree(self.repo, {'plc/blocks/Start.s7dcl': self.BLOCK % '            Contact( "Ready" )\n',
+                                'plc/tags/New.xml': _tag_table_xml('New', [('Ready', 'Bool', '%M1.0', '')])})
+
+    def test_the_cross_references_on_a_git_reports_page_have_their_address(self):
+        out = os.path.join(self.tmp, 'report.html')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, report(['--git', self.repo, 'HEAD', '-o', out]))
+        with open(out, encoding='utf-8') as f:
+            data = re.search('<script[^>]* class="xrefdata"[^>]*>([^<]+)<', f.read()).group(1)
+        entries = xref.decode_payload(data)['entries']
+        self.assertEqual({'"startbtn"': '%I0.0', '"runbit"': '%Q0.0', '"ready"': '%M1.0'},
+                         {k: entries['|' + k].get('addr') for k in ('"startbtn"', '"runbit"', '"ready"')})
+
+    def test_the_snapshot_itself_stays_restricted(self):
+        for snap in git_snapshots(self.repo, 'HEAD'):
+            self.assertEqual(['plc/tags/New.xml'], snap.tag_tables())
+            self.assertEqual('%I0.0', xref.ProjectIndex.from_snapshot(snap).query('"StartBtn"').address)
+            self.assertEqual(['plc/tags/New.xml'], snap.tag_tables())
 
 
 if __name__ == '__main__':
