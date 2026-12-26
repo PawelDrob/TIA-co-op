@@ -13,6 +13,9 @@ it: a snapshot (source.FolderSnapshot) that keeps what it read of a file until t
     parsed(path)    the block of a path as compare.Callees asks for the blocks another one calls: without its networks
     entries(path)   the entries of a PLC tag table (plctags.names_of), [] for one that does not read
     callees()       a compare.Callees of the folder as of this look, one for all who ask
+  Side(callees, ids)
+                    one side of a comparison, given to xref.KeptIndex as such a folder: every file is known by its blob
+                    id, so that what two sides hold alike, or the next comparison, is read once
 
 Size and time tell a change, as git's own status takes them: a write that keeps both is not seen. That serves browsing,
 where the next write is seen; a comparison, where a change must not be missed, reads its files itself (source.py).
@@ -258,6 +261,52 @@ class KeptFolder(FolderSnapshot):
     def callees(self) -> Callees:
         if self._callees is None:
             self._callees = Callees(self)
+        return self._callees
+
+
+class Side:
+    """callees: the compare.Callees of the side's snapshot, whose own copy of it (snap) lists and reads every file. ids:
+    {path: blob id} of its files, as they were when they were hashed: the caller makes sure that none read here was
+    written since, and keeps nothing of a read during which one was."""
+
+    def __init__(self, callees, ids):
+        self._callees, self._snap, self._ids = callees, callees.snap, ids
+        self._listing = None
+
+    def _list(self):
+        if self._listing is None:
+            self._listing = self._snap.paths(), self._snap.tag_tables()
+        return self._listing
+
+    def paths(self):
+        return self._list()[0]
+
+    def tag_tables(self):
+        return self._list()[1]
+
+    def stamp(self, path):
+        """None is no id: a file without one is another each time."""
+        return (self._ids.get(path) or object(),) + tuple(self._ids.get(stem_of(path) + x) for x in BESIDE)
+
+    def declares(self, path) -> Declared:
+        name = stem(path).rsplit('/', 1)[-1]
+        try:
+            return declared(self._snap.read(path) or '', name, path.endswith('.xml'))
+        except (OSError, ValueError):
+            return Declared('', name, '', '', False, '')
+
+    def fetch(self, paths):
+        """For who reads each of these blocks or tables next: those of a commit with the files beside them, together."""
+        if hasattr(self._snap, 'fetch'):
+            self._snap.fetch([p for path in paths for p in (path, *(stem_of(path) + x for x in BESIDE))])
+
+    def read(self, path):
+        return self._snap.read(path)
+
+    def load(self, path):
+        return self._snap.load(path)
+
+    def callees(self) -> Callees:
         return self._callees
 
 

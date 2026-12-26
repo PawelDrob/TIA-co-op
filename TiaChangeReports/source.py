@@ -541,10 +541,15 @@ class _Blobs:
         if rel not in tree:
             return None
         if rel not in self._data:
-            want = [p for p in dict.fromkeys([rel] + more()) if p in tree and p not in self._data]
-            blobs = _blob_contents(self.root, list(dict.fromkeys(tree[p] for p in want)), self.state)
-            self._data.update((p, blobs.get(tree[p])) for p in want)
+            self.fetch([rel] + more())
         return self._data[rel]
+
+    def fetch(self, rels):
+        """Reads the files rels together, those the revision has: each get() after it finds its file read."""
+        tree = self.tree()
+        want = [p for p in dict.fromkeys(rels) if p in tree and p not in self._data]
+        blobs = _blob_contents(self.root, list(dict.fromkeys(tree[p] for p in want)), self.state)
+        self._data.update((p, blobs.get(tree[p])) for p in want)
 
 
 def _working_files(root):
@@ -699,6 +704,11 @@ class GitSnapshot:
             return None
         return data.decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')     # as open() reads a file
 
+    def fetch(self, rels):
+        """For a caller that reads each of the files rels next: those of a commit in one git process, not one each."""
+        if self.rev is not None:
+            self._blobs.fetch(rels)
+
     def read_bytes(self, rel):
         if self.rev is None:
             return _bytes_if(os.path.join(self.root, rel))
@@ -708,8 +718,9 @@ class GitSnapshot:
         """The files read together with rel: what load() reads of every block in only (a restricted snapshot loads
         them all), else of rel's block only."""
         st = os.path.splitext(rel)[0]
-        stems = self.only if self.only is not None and st in self.only else {st}
-        return [p for p in self._blobs.tree() if p.endswith(LOADED) and os.path.splitext(p)[0] in stems
+        if self.only is None or st not in self.only:
+            return [st + ext for ext in LOADED if self._reads(st + ext)]
+        return [p for p in self._blobs.tree() if p.endswith(LOADED) and os.path.splitext(p)[0] in self.only
                 and self._reads(p)]
 
     def load(self, rel):

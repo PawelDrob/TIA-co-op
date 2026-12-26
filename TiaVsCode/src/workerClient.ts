@@ -59,6 +59,7 @@ export const TIMEOUTS: Readonly<Record<string, number>> = {
     diff_object: 60_000,
     xref_tag: 60_000,
     xref_manifest_tag: 60_000,
+    xref_manifest_index: 60_000,
     commits: 30_000,
     status_snapshot: 15_000,
     status_project: 15_000,
@@ -222,6 +223,10 @@ export class WorkerClient {
             manifest, key, side,
             ...blk ? { blk } : {}, ...dev ? { dev } : {},
         });
+    }
+
+    xrefManifestIndex(manifest: string): Promise<{ ready: boolean }> {
+        return this.request('xref_manifest_index', { manifest });
     }
 
     commits(repo: string, skip = 0, limit = 50, rev = 'HEAD', paths?: string[]): Promise<CommitPage> {

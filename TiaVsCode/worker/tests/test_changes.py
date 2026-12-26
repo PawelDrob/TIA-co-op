@@ -1061,5 +1061,68 @@ class Processes(Repo):
                           ['rev-parse']], self.processes(*ids))
 
 
+class OneAfterTheOther(Repo):
+    """The changes of a manifest opened one after the other: what a block is drawn with beside its own files, the
+    blocks it names and the PLC tags of every table, is read for the first of them (Manifest.callees)."""
+    TABLES = {'plc/tags/T%d.xml' % n: table('T%d' % n, tag('t%d' % n, '%%M%d.0' % n)) for n in range(6)}
+    BLOCKS = {'plc/blocks/S%d.s7dcl' % n: (
+        'FUNCTION "S%d" : Void\n    { S7_Language := "LAD" }\n    NETWORK\n        RUNG wire#powerrail\n'
+        '            Contact( "t%d" )\n            Coil( "t%d" )\n        END_RUNG\n    END_NETWORK\nEND_FUNCTION\n'
+        % (n, n, n + 1)) for n in range(3)}
+    CHECK = ['ls-files', 'hash-object']         # the working tree hashed again, before a draw and after it
+
+    def setUp(self):
+        super().setUp()
+        commit(self.repo, {**self.TABLES, **self.BLOCKS})
+        _put(self.repo, {p: s.replace('Coil(', 'S_Coil(') for p, s in self.BLOCKS.items()})
+
+    def drawn(self, m, *paths):
+        """The commands of git that drawing each block starts."""
+        return [[c[0] for c in asked(lambda: self.diff(m, p))] for p in paths]
+
+    def test_the_first_reads_every_table_in_one_process_and_the_next_only_its_own_file(self):
+        with kept_nothing():
+            m = self.manifest()
+            own = [*self.CHECK, 'cat-file', *self.CHECK]
+            self.assertEqual([[*self.CHECK, 'cat-file', 'grep', 'grep', *self.CHECK], own, own],
+                             self.drawn(m, *self.BLOCKS))
+        self.assertEqual(sections(cli_fragment(self.repo, self.tmp, 'HEAD')),
+                         {k: v for p in self.BLOCKS for k, v in sections(self.diff(m, p)['html']).items()})
+
+    def test_the_next_asks_for_no_table_again(self):
+        m = self.manifest()
+        with mock.patch.object(plctags, 'names_of', wraps=plctags.names_of) as asked_for:
+            for p, tables in zip(self.BLOCKS, (2 * (len(self.TABLES) + 1), 0, 0)):
+                asked_for.reset_mock()
+                self.diff(m, p)
+                self.assertEqual(tables, asked_for.call_count, p)
+
+    def test_a_table_is_parsed_once_whatever_manifest_asks_for_it(self):
+        """An agent writes and the change is drawn again: of a new manifest, whose tables are nearly all as they were."""
+        self.diff(self.manifest(), 'plc/blocks/S0.s7dcl')
+        changed = 'plc/tags/T1.xml'
+        _put(self.repo, {changed: table('T1', tag('t1', '%M9.0'))})
+        with mock.patch.object(plctags, '_table', wraps=plctags._table) as parsed:
+            m = self.manifest()
+            parsed.reset_mock()
+            html = self.diff(m, 'plc/blocks/S0.s7dcl')['html']
+        self.assertEqual(1, parsed.call_count)
+        self.assertEqual((1, 1), (html.count('>%M1.0<'), html.count('>%M9.0<')))
+
+    def test_what_a_draw_read_of_a_file_written_meanwhile_is_not_kept(self):
+        """A table written while the first block is drawn, then put back: the next is drawn with the table as it is."""
+        m, draw = self.manifest(), changes.compare_snapshots
+        _, second, _ = self.BLOCKS
+
+        def written_meanwhile(*args, **kwargs):
+            _put(self.repo, {'plc/tags/T1.xml': table('T1', tag('t1', '%M9.0'))})
+            return draw(*args, **kwargs)
+        with mock.patch.object(changes, 'compare_snapshots', written_meanwhile):
+            self.assert_stale(m, 'plc/blocks/S0.s7dcl')
+        _put(self.repo, {'plc/tags/T1.xml': self.TABLES['plc/tags/T1.xml']})
+        html = self.diff(m, second)['html']
+        self.assertEqual((2, 0), (html.count('>%M1.0<'), html.count('>%M9.0<')))
+
+
 if __name__ == '__main__':
     unittest.main()

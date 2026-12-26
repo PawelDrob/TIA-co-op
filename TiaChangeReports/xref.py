@@ -2477,7 +2477,8 @@ class _KeptBlock:
 
 
 class KeptIndex:
-    """The ProjectIndex of a folder agents write while a person browses it (kept.KeptFolder), the same as
+    """The ProjectIndex of a folder agents write while a person browses it (kept.KeptFolder), or of the sides of one
+    comparison after another (kept.Side), the same as
     ProjectIndex.from_snapshot of the folder gives, read again only where something changed: a tag table whose file
     changed; a block whose file changed; and a block that asked for one whose declaration changed, came or went, as a
     call's pins take their direction from it (one called by its DB is asked for by its own name too: instance_of). All
@@ -2485,14 +2486,20 @@ class KeptIndex:
 
     step(folder, until) reads for the look the folder last took, in part when until (a time.perf_counter()) comes first:
     True once all is read. It reads one block at least, so that calls again and again end. index(folder) reads the rest
-    and gives the index; tags(folder) reads the tag tables alone."""
+    and gives the index; tags(folder) reads the tag tables alone. copy() is one that holds what this one holds and goes
+    its own way from there."""
 
     def __init__(self):
         self._lang = None
         self._tables = {}                # path -> (stamp, [TagDef])
-        self._declared = {}              # path -> kept.Declared, of the last step
+        self._declared = {}              # path -> (stamp, kept.Declared), of the last step
         self._blocks = {}                # path -> _KeptBlock
         self._linked = None              # the ProjectIndex of them all, None once one changed
+
+    def copy(self):
+        other = copy.copy(self)
+        other._tables, other._blocks = dict(self._tables), dict(self._blocks)
+        return other
 
     def index(self, folder):
         self.step(folder)
@@ -2541,25 +2548,32 @@ class KeptIndex:
         for path in self._tables.keys() - set(paths):
             del self._tables[path]
             self._linked = None
-        for path in paths:
-            stamp = folder.stamp(path)
-            if path not in self._tables or self._tables[path][0] != stamp:
-                self._tables[path] = stamp, tag_defs(path, lambda: folder.read(path))
-                self._linked = None
+        for path, stamp in self._changed(folder, paths, self._tables):
+            self._tables[path] = stamp, tag_defs(path, lambda: folder.read(path))
+            self._linked = None
+
+    @staticmethod
+    def _changed(folder, paths, kept):
+        """[(path, stamp)] of those of paths whose stamp is another than in kept, {path: (stamp, ...)}, read together
+        where the folder can."""
+        stamps = [(path, folder.stamp(path)) for path in paths]
+        changed = [(path, stamp) for path, stamp in stamps if path not in kept or kept[path][0] != stamp]
+        if changed and hasattr(folder, 'fetch'):
+            folder.fetch([path for path, _ in changed])
+        return changed
 
     def _due(self, folder):
         """The paths to read, in the folder's order, those kept that no longer hold dropped."""
         from .source import stem
-        paths = folder.paths()
-        declared = {path: folder.declares(path) for path in paths}
-
-        def name(path):
-            return stem(path).rsplit('/', 1)[-1].lower()
-        renewed = {name(path) for path in declared.keys() | self._declared.keys()
-                   if declared.get(path) != self._declared.get(path)}
-        self._declared = declared
+        paths, before, none = folder.paths(), self._declared, (None, None)
+        declared = {path: before[path] for path in paths if path in before}
+        for path, stamp in self._changed(folder, paths, before):
+            declared[path] = stamp, folder.declares(path)
+        renewed = {stem(path).rsplit('/', 1)[-1].lower() for path in declared.keys() | before.keys()
+                   if declared.get(path, none)[1] != before.get(path, none)[1]}
+        self._declared = declared                # once all are read: a read that fails leaves the change to be seen
         for path, kept in list(self._blocks.items()):
-            if path not in declared or kept.stamp != folder.stamp(path) or not renewed.isdisjoint(kept.asked):
+            if path not in declared or kept.stamp != declared[path][0] or not renewed.isdisjoint(kept.asked):
                 del self._blocks[path]
                 self._linked = None
         return [path for path in paths if path not in self._blocks]

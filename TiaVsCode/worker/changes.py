@@ -14,7 +14,8 @@ While the index holds the bytes it held, on the same HEAD, that commit is not ma
 A manifest asks git in few processes, each a start of 10 to 20 ms: one git rev-parse for the repo's top and state and
 the commits (resolve), the working tree listed once with its untracked files marked, and one git cat-file --batch for
 every file the report and the HMI part read (source.batch); the HMI part takes its listing of a commit from the
-report's (hmipreview.sides.listed).
+report's (hmipreview.sides.listed). An object drawn asks one git cat-file too, beside the hashes of the working tree
+(below): what the blocks call and the PLC tags of both sides are read for the first of a manifest (Manifest.lookups).
 
 The manifest reads what the report reads (TiaChangeReports.__main__ for --git), without drawing: the blocks with a changed
 file (source.git_snapshots), paired as the report pairs them (source.pair_blocks), the PLC tag tables (plctags.compare)
@@ -61,7 +62,8 @@ import subprocess
 import uuid
 
 from TiaChangeReports import hmi, plctags, s7dcl
-from TiaChangeReports.compare import compare_snapshots
+from TiaChangeReports.compare import Callees, compare_snapshots
+from TiaChangeReports.kept import Side
 from TiaChangeReports.otherfiles import other_files
 from TiaChangeReports.page import _folders, across_names, render
 from TiaChangeReports.source import (_FULL_ID, GIT_CONTEXT, LOADED, REPO_STATE, _in_layout, batch, commit_tree,
@@ -243,7 +245,9 @@ class Manifest:
     commits (None: the working tree), the blob ids of their files (ids_b, ids_a), whether the pair is read as a project
     repo (laid_out, as git_snapshots decided it for both; before_laid_out the before side's own), the blocks as paired,
     the tag tables the sides list (tables), the HMI part's comparison (hmi_changes, None without), the files not
-    compared, and the objects: {id: (what the answer holds, what drawing it takes)}; once made, what it was read from
+    compared, and the objects: {id: (what the answer holds, what drawing it takes)}; once a block is drawn, what the
+    blocks call and the PLC tags of both sides, read once for all of them (lookups), and once a tag is clicked the
+    cross-references of both (indices, xref.XrefService); once made, what it was read from
     (reading: the top, the repo's state, the two commits, the language and the labels) and its answer but its id
     (answer). A manifest of two commits read before in a repo of the same state is a copy of the one kept, with an id
     of its own: all it is made from is kept under that state (source.repo_state), so nothing of it changes."""
@@ -256,7 +260,24 @@ class Manifest:
         self.laid_out, self.before_laid_out = before.laid_out(), _in_layout(before.found())
         self.blocks, self.tables, self.hmi_changes, self.not_compared = blocks, tables, hmi_changes, files_not_compared
         self.objects = {}
+        self._callees = self._sides = self.indices = None
         self._hashes = {}
+
+    def lookups(self):
+        """The compare.Callees of the before and the after side. Kept, so who reads with them and then finds a file
+        written since the manifest calls forget(), as they may hold it."""
+        if self._callees is None:
+            self._callees = Callees(self.before), Callees(self.after)
+        return self._callees
+
+    def sides(self):
+        """The two sides for the cross-references (kept.Side), on the lookups and kept with them."""
+        if self._sides is None:
+            self._sides = tuple(map(Side, self.lookups(), (self.ids_b, self.ids_a)))
+        return self._sides
+
+    def forget(self):
+        self._callees = self._sides = None
 
     def drawn_with(self, kind, path):
         """Is a file one that an object of kind is drawn with. A block: every file of a block export, where the calls'
@@ -454,11 +475,14 @@ class Changes:
         _same_working_tree(m, kind)                      # a write since the manifest, written back while it draws
         s7dcl.LANG = m.lang
         try:
-            html = getattr(self, '_draw_' + kind)(m, source)
-        except Exception:
-            _same_working_tree(m, kind)                  # a draw that failed on a file written since: STALE_MANIFEST
+            with batch(m.top) as blobs, hmi.sides.through(m.top, blobs.output):   # one git cat-file for all it reads
+                html = getattr(self, '_draw_' + kind)(m, source)
+            _same_working_tree(m, kind)                  # a write since the manifest, while it was drawn too
+        except Exception as ex:
+            m.forget()                                   # what was written meanwhile may be in the lookups
+            if not isinstance(ex, RequestError):
+                _same_working_tree(m, kind)              # a draw that failed on a file written since: STALE_MANIFEST
             raise
-        _same_working_tree(m, kind)                      # a write since the manifest, while it was drawn too
         self.cache.put_drawn(k, html)                    # the HMI part reads its scripts as it draws
         return {'html': html, 'cached': False}
 
@@ -478,7 +502,7 @@ class Changes:
         for side in (before, after):
             side.skipped = [x for x in side.skipped if stem(x[0]) in only]
         across = []
-        diffs = compare_snapshots(before, after, across=across, pairs=pairs)
+        diffs = compare_snapshots(before, after, across=across, pairs=pairs, callees=m.lookups())
         return self._render(m, diffs, not_compared=not_compared(before, after), across=across_names(across))
 
     def _draw_plcTags(self, m, d):

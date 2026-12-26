@@ -4,14 +4,17 @@
 import * as assert from 'node:assert/strict';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { DIFF_VIEW, diffPage, LAYOUT_MESSAGE, notes, RAW_MESSAGE, REV_SCHEME, revUri } from '../src/diffView';
+import {
+    DIFF_VIEW, diffPage, DiffPanel, LAYOUT_MESSAGE, notes, RAW_MESSAGE, REV_SCHEME, revUri,
+} from '../src/diffView';
+import { SaidOnce } from '../src/saidOnce';
 import { Shells } from '../src/shells';
 import type { Comparison } from '../src/tiaTree';
 import { STALE_MANIFEST, UNKNOWN_MANIFEST, WorkerError, type ManifestObject } from '../src/workerClient';
 import {
     BLOCK, DELAYS, git, give, GIVES, manifest, obj, OTHER, put, repo, until, views, type Asked, type T,
 } from './scmSupport';
-import { delay } from './support';
+import { delay, logs } from './support';
 import { stub, type Uri } from './vscodeStub';
 
 const A = obj('A', ['Program blocks'], BLOCK, BLOCK);
@@ -300,6 +303,78 @@ test("a raw diff's side is the text of its blob, empty for none; opened again af
         assert.deepEqual(await Promise.all([text(l1), text(r1), text(r2)]), ['a1\n', 'a1\n', 'a2\n']);
         assert.equal(await text(revUri(d.top, '', 'plc/x.s7dcl') as unknown as Uri), '');
     });
+
+const turn = () => new Promise((done) => setImmediate(done));
+
+// A tab whose worker draws each change at once and is ready with the cross-references of one after so many steps
+function ahead(t: T, steps: number) {
+    stub.reset();
+    const asked: string[] = [], l = logs();
+    const cmp = (n: string): Comparison => ({ top: 'C:\\Plant', rev1: 'HEAD', rev2: n,
+        manifest: { ...manifest([A, B]), manifest: n } });
+    const panel = new DiffPanel({
+        worker: {
+            diffObject: async () => ({ html: FRAGMENT, cached: false }), diffManifest: async () => manifest([A, B]),
+            xrefManifestIndex: async (m) => {
+                asked.push(m);
+                if (steps < 0) {
+                    throw new WorkerError(-32000, 'too late', 'xref_manifest_index');
+                }
+                await turn();
+                return { ready: asked.filter((x) => x === m).length === steps };
+            },
+        },
+        shells: { show: async () => undefined }, said: new SaidOnce(async () => undefined), log: l.log,
+    }, { notice: 40, ahead: 10 });
+    t.after(() => panel.dispose());
+    return { panel, asked, cmp, lines: l.lines };
+}
+
+test("a change's cross-references are read ahead while it is shown, a step at a time, until they are read", async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const d = ahead(t, 3);
+    d.panel.open(d.cmp('m1'), A);
+    await turn();
+    t.mock.timers.tick(9);
+    await turn();
+    assert.deepEqual(d.asked, [], 'not while a person clicks from one change to the next');
+    t.mock.timers.tick(1);
+    for (let i = 0; i < 9; i++) {
+        await turn();
+    }
+    assert.deepEqual(d.asked, ['m1', 'm1', 'm1']);
+});
+
+test('no further when another change is clicked or the tab is closed, and not of an HMI object', async (t) => {
+    const d = ahead(t, Infinity);
+    d.panel.open(d.cmp('m1'), A);
+    await until('begun', () => d.asked.length > 1);
+    d.panel.open(d.cmp('m2'), B);
+    await until('the other', () => d.asked.at(-1) === 'm2' && d.asked.at(-2) === 'm2');
+    const of = (m: string) => d.asked.filter((x) => x === m).length;
+    const n = of('m1');
+    await until('some steps later', () => of('m2') > 20);
+    assert.equal(of('m1'), n);
+    stub.panels[0].dispose();
+    await turn();
+    await turn();
+    const all = d.asked.length;
+    for (let i = 0; i < 9; i++) {
+        await turn();
+    }
+    assert.equal(d.asked.length, all);
+    d.panel.open(d.cmp('m3'), { ...A, kind: 'hmi' });
+    await delay(DELAYS.notice);
+    assert.equal(of('m3'), 0);
+});
+
+test('one that cannot be read ahead is logged, as a click asks again and says why', async (t) => {
+    const d = ahead(t, -1);
+    d.panel.open(d.cmp('m1'), A);
+    await until('logged', () => d.lines.some((l) => l.text === 'xref_manifest_index m1: too late'));
+    await turn();
+    assert.deepEqual(d.asked, ['m1']);
+});
 
 test("notes: the comparison's files not read, and those not compared but the object's own", () => {
     const m = manifest([A], {

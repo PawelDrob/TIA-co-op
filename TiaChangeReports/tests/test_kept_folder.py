@@ -2,6 +2,7 @@
 what ProjectIndex.from_snapshot of the folder gives after each kind of write, reading only what the write touches."""
 import builtins
 import contextlib
+import io
 import os
 import re
 import tempfile
@@ -9,9 +10,12 @@ import time
 import unittest
 from unittest import mock
 
-from TiaChangeReports import kept, plctags, s7dcl, xref
+from TiaChangeReports import compare, kept, plctags, s7dcl, source, xref
+from TiaChangeReports.__main__ import main as report
 from TiaChangeReports.source import FolderSnapshot
 from TiaChangeReports.tests import test_xref
+from TiaChangeReports.tests.test_change_reports import _git
+from TiaChangeReports.tests.test_plc_tags import table, tag
 
 MOTOR, LINE, MAIN = ('plc/blocks/FB_MotorCtrl.s7dcl', 'plc/blocks/FB_Line.s7dcl', 'plc/blocks/FC_Main.s7dcl')
 OB = ('<?xml version="1.0" encoding="utf-8"?><Document><DocumentInfo><Created>%s</Created></DocumentInfo>'
@@ -211,6 +215,106 @@ class AFileAnotherProgramHolds(Plant):
         self.assertEqual([], waited)
 
 
+class AReadThatFails(Plant):
+    def test_the_change_is_seen_the_next_time(self):
+        """An interface changed, and the reading of a block no other names, listed after it, fails in the same look, as
+        of a git that ended."""
+        last = 'plc/types/zLast.s7dcl'
+        self.write(last, 'TYPE "zLast" :\nSTRUCT\n    a : Int;\nEND_STRUCT;\nEND_TYPE\n')
+        self.look()
+        self.edit(MOTOR, 'VAR_OUTPUT\n        oFault', 'VAR_IN_OUT\n        oFault')
+        self.write(last, self.text(last) + '\n')
+        self.folder.look()
+        declares = self.folder.declares
+
+        def fails(path):
+            if path == last:
+                raise RuntimeError('ended')
+            return declares(path)
+        self.assertEqual(last, self.folder.paths()[-1])
+        with mock.patch.object(self.folder, 'declares', fails):
+            self.assertRaises(RuntimeError, self.index.index, self.folder)
+        self.look()
+
+
+class TheSidesOfAComparison(Plant):
+    """Of two revisions the index of each side is the whole one's too, and a file is read once where both have it."""
+
+    def setUp(self):
+        super().setUp()
+        _git(self.root, 'init', '-q')
+        _git(self.root, 'config', 'core.autocrlf', 'false')
+        self.commit()
+        self.before, self.after = xref.KeptIndex(), None
+
+    def commit(self):
+        _git(self.root, 'add', '-A')
+        _git(self.root, 'commit', '-q', '-m', 'as it is')
+
+    def ids(self, rev):
+        if rev is not None:
+            return source.commit_tree(self.root, rev)
+        files = source._working_files(self.root)
+        out = source._git(self.root, 'hash-object', '--stdin-paths', input='\n'.join(files).encode() + b'\n')
+        return dict(zip(files, out.decode().split()))
+
+    def compare(self, rev1='HEAD', rev2=None):
+        """The names of the blocks read for (the before side, the after side), each index held to the whole one."""
+        sides, out = source.git_snapshots(self.root, rev1, rev2), []
+        for n, (snap, rev) in enumerate(zip(sides, (rev1, rev2))):
+            if n and self.after is None:
+                self.after = self.before.copy()
+            side = kept.Side(compare.Callees(snap), self.ids(rev))
+            with mock.patch.object(xref, 'read_block', wraps=xref.read_block) as read:
+                now = (self.before, self.after)[n].index(side)
+            self.assertEqual(all_of(xref.ProjectIndex.from_snapshot(snap)), all_of(now), (rev1, rev2, n))
+            out.append([c.args[1].rsplit('/', 1)[-1] for c in read.call_args_list])
+        return tuple(out)
+
+    def test_what_both_sides_hold_is_read_once_and_the_next_time_what_was_written(self):
+        self.edit(MOTOR, '#iLimit := 0;', '#iLimit := 1;')
+        first, changed = self.compare()
+        self.assertEqual(len(self.folder.paths()), len(first))
+        self.assertEqual(['FB_MotorCtrl.s7dcl'], changed)
+        self.edit(MOTOR, '#iLimit := 1;', '#iLimit := 2;')
+        self.assertEqual(([], ['FB_MotorCtrl.s7dcl']), self.compare())
+        self.assertEqual(([], []), self.compare())
+
+    def test_the_files_of_a_commit_are_read_together(self):
+        """Not one by one, each asked of git and waited for."""
+        self.edit(MOTOR, '#iLimit := 0;', '#iLimit := 1;')
+        snap = source.git_snapshots(self.root, 'HEAD')[0]
+        with mock.patch.object(source, '_blob_contents', wraps=source._blob_contents) as read:
+            self.before.index(kept.Side(compare.Callees(snap), self.ids('HEAD')))
+        self.assertEqual([len(self.folder.tag_tables()), len(self.folder.paths())], [len(c.args[1]) for c in read.call_args_list])
+
+    def test_an_interface_a_new_block_a_table_and_one_that_is_gone(self):
+        self.compare()
+        self.edit(MOTOR, 'VAR_OUTPUT\n        oFault', 'VAR_IN_OUT\n        oFault')
+        _, changed = self.compare()
+        self.assertEqual({'FB_MotorCtrl.s7dcl', 'FB_Line.s7dcl'}, set(changed) - {'FC_Main.s7dcl', 'InstLine.s7dcl'})
+        table_ = self.folder.tag_tables()[0]
+        self.write(table_, re.sub(r'%I(\d+)\.', lambda m: '%%I%d.' % (int(m.group(1)) + 7), self.text(table_)))
+        self.assertEqual(([], []), self.compare(), 'a table reads no block')
+        self.write('plc/blocks/New.s7dcl', self.text(MAIN).replace('FC_Main', 'New'))
+        os.remove(os.path.join(self.root, *LINE.split('/')))
+        self.compare()
+        self.commit()
+        self.edit(MAIN, 'FC_Main', 'FC_Main')
+        self.compare()
+        self.compare('HEAD~1', 'HEAD')
+
+    def test_the_texts_beside_a_block_and_another_language(self):
+        self.edit(MAIN, '{ S7_Language := "SCL" }', '{\n        S7_Language := "SCL";\n        S7_NetworkTitle := "MLC_1"\n    }')
+        res = MAIN.replace('.s7dcl', '.s7res')
+        self.write(res, 'MultiLingualTexts:\n  - id: MLC_1\n    en-US: Run\n    de-DE: Lauf\n')
+        self.commit()
+        self.write(res, 'MultiLingualTexts:\n  - id: MLC_1\n    en-US: Start\n    de-DE: Lauf\n')
+        self.assertEqual(['FC_Main.s7dcl'], self.compare()[1])
+        with mock.patch.object(s7dcl, 'LANG', 'de-DE'):
+            self.compare()
+
+
 class TheFolder(Plant):
     def test_it_lists_as_a_snapshot_does_a_loose_folder_and_a_repo(self):
         self.write('notes/Stray.s7dcl', self.text(MAIN).replace('FC_Main', 'Stray'))
@@ -263,6 +367,39 @@ class TheFolder(Plant):
         self.assertEqual(before, kept.declared(OB % '2026-11-27T12:00:00', 'Main_Safety', xml=True))
 
 
+class AReportOfACommit(unittest.TestCase):
+    """What a report of git revisions starts and looks through, on the repo of test_xref's tag tables."""
+
+    setUp = test_xref.TagsOfTablesThatDidNotChange.setUp
+    BLOCK = test_xref.TagsOfTablesThatDidNotChange.BLOCK
+
+    def test_a_report_starts_no_git_process_for_each_table(self):
+        """A process is a start of 10 to 20 ms on Windows, and a project may have hundreds of tables."""
+        def started():
+            with mock.patch.object(source, '_run_git', wraps=source._run_git) as git, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, report(['--git', self.repo, 'HEAD', '-o', os.path.join(self.tmp, 'r.html'),
+                                            '--no-xref']))
+            return [c.args[1] for c in git.call_args_list].count('cat-file')
+        few = started()
+        test_xref._write_tree(self.repo, {'plc/tags/More%d.xml' % n: test_xref._tag_table_xml('More%d' % n) for n in range(9)})
+        _git(self.repo, 'add', 'plc/tags/More*')
+        _git(self.repo, 'commit', '-q', '-m', 'more')
+        self.assertEqual(few, started())
+
+    def test_a_file_of_a_commit_is_looked_up_in_its_listing_not_searched_for(self):
+        """The cross-references read every file of a project: a search through all of them for each took most of that."""
+        class Listing(dict):
+            def __iter__(self):
+                raise AssertionError('the listing is gone through')
+        snap = source.GitSnapshot(self.repo, 'HEAD')
+        snap.laid_out()                                         # that it goes through once
+        snap._blobs._tree = Listing(snap._blobs.tree())
+        self.assertIn('"Start"', snap.load('plc/blocks/Start.s7dcl').s7dcl)
+        self.assertIn('StartBtn', snap.read('plc/tags/IO.xml'))
+        self.assertIsNone(snap.read('plc/tags/None.xml'))
+
+
 class TheNamesOfATagTable(unittest.TestCase):
     def test_as_the_report_reads_them(self):
         text = test_xref._tag_table_xml('IO', [('Run', 'Bool', '%Q0.1', ''), ('Level', 'Int', '%IW4', '')], [('Max', 'Int', '7', '')])
@@ -273,6 +410,15 @@ class TheNamesOfATagTable(unittest.TestCase):
             return [(e.kind, e.name, e.type, e.where, e.boxes, e.comment) for e in es]
         self.assertEqual((whole.name, told(whole.entries)), (name, told(entries)))
         self.assertEqual(3, len(entries))
+
+    def test_kept_by_the_text_and_the_language(self):
+        def names(comment):
+            return plctags.names_of(table('IO', tag('Run', texts=[('en-US', comment), ('de-DE', 'Lauf')])))
+        first = names('Runs')
+        self.assertIs(first, names('Runs'))
+        self.assertEqual('Run on', names('Run on')[1][0].comment)
+        with mock.patch.object(s7dcl, 'LANG', 'de-DE'):
+            self.assertEqual('Lauf', names('Runs')[1][0].comment)
 
 
 if __name__ == '__main__':

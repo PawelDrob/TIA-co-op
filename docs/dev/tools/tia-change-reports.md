@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude/claude-opus-5-6, at: 2026-12-25T21:39:20-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-26T00:25:01-05:00 }
 ---
 
 # TiaChangeReports internals
@@ -102,7 +102,7 @@ Each cause prints with its kind: a reader that reads a format otherwise, a field
 | `render_lad.py`, `verify.py` | The drawing and its self-check |
 | `page.py` | The page or fragment: summary, block sections, project tree, script |
 | `xref.py`, `xref_ui.py` | Offline PLC tag cross-references (direct, child, parent, bit/slice/AT overlap, interface and instance propagation) and the shared focus-style overlay UI |
-| `kept.py` | A folder read again and again while agents write it, for the [VS Code extension's worker](tia-vscode.md#the-project-kept): what was read of a file until it changes; `xref.KeptIndex` keeps the cross-references so |
+| `kept.py` | A folder read again and again while agents write it, for the [VS Code extension's worker](tia-vscode.md#the-project-kept): what was read of a file until it changes; `xref.KeptIndex` keeps the cross-references so, of such a folder and of the two sides of a comparison (`Side`) |
 | `scl_colours.py` | The words of an SCL line in the colours of TIA's SCL editor |
 | `theme.py` | The palette, its pairs and its block for a page; the theme a page is drawn in |
 | `vscode_theme.py` | A VS Code color theme read onto the palette, and its pairs held readable |

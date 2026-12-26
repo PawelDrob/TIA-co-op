@@ -63,6 +63,7 @@ class Worker:
             'diff_object': self.changes.diff_object,
             'xref_tag': self.xref.xref_tag,
             'xref_manifest_tag': self.xref.xref_manifest_tag,
+            'xref_manifest_index': self.xref.xref_manifest_index,
             'commits': history.commits,
             SNAPSHOT: self._status_snapshot,
             PROJECT: self._status_project,
