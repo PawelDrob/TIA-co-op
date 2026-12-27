@@ -173,6 +173,91 @@ class RealFixtureExtraction(unittest.TestCase):
             self.assertEqual([(h.access, h.line) for h in r_out.hits], [('W', 2)])
 
 
+# Members whose names begin alike up to a space, a dot or a letter of another language, each with references of its own.
+# TIA's exports write a letter of any language without quotes in SCL, and in quotes where a member is declared so.
+NAMES_FB = '''FUNCTION_BLOCK "FB_Names"
+    VAR_INPUT
+        Motor : Bool;
+        "Motor 1" : Bool;
+        "Motor.1" : Bool;
+    END_VAR
+    VAR
+        stat\u00dcbung : Int;
+        stat\u00c4nderung : Int;
+        stat : Int;
+        "Gr\u00f6\u00dfe" : Int;
+        \u00dcbung : Int;
+        "2nd" : Int;
+        "Fall zur\u00fcck" : STRUCT
+            "x y" : Bool;
+            x : Bool;
+        END_STRUCT;
+    END_VAR
+    { S7_Language := "SCL" }
+    NETWORK
+        IF #Motor THEN #stat := 1; END_IF;
+        IF #"Motor 1" THEN #stat := 2; END_IF;
+        IF #"Motor 1" THEN #stat := 3; END_IF;
+        IF #"Motor.1" THEN #stat := 4; END_IF;
+        IF #"Motor.1" THEN #stat := 5; END_IF;
+        IF #"Motor.1" THEN #stat := 6; END_IF;
+        #stat\u00dcbung := #stat\u00c4nderung;
+        #stat\u00dcbung := 5;
+        #"Gr\u00f6\u00dfe" := 6;
+        #\u00dcbung := 7;
+        #"2nd" := 8;
+        #"Fall zur\u00fcck"."x y" := #"Fall zur\u00fcck".x;
+        "Gr\u00f6\u00dfe" := #"Gr\u00f6\u00dfe";
+    END_NETWORK
+    { S7_Language := "LAD" }
+    NETWORK
+        RUNG wire#powerrail
+            Contact( #"Fall zur\u00fcck"."x y" )
+            Coil( #\u00dcbung )
+        END_RUNG
+    END_NETWORK
+END_FUNCTION_BLOCK
+'''
+# Of each: its references in the block, and how it is shown
+NAMES = {
+    '#Motor': (1, '#Motor'), '#"Motor 1"': (2, '#"Motor 1"'), '#"Motor.1"': (3, '#"Motor.1"'), '#stat': (6, '#stat'),
+    '#stat\u00dcbung': (2, '#stat\u00dcbung'), '#stat\u00c4nderung': (1, '#stat\u00c4nderung'),
+    '#"Gr\u00f6\u00dfe"': (2, '#Gr\u00f6\u00dfe'), '#\u00dcbung': (2, '#\u00dcbung'), '#"2nd"': (1, '#"2nd"'),
+    '#"Fall zur\u00fcck"': (3, '#"Fall zur\u00fcck"'), '#"Fall zur\u00fcck"."x y"': (2, '#"Fall zur\u00fcck"."x y"'),
+    '#"Fall zur\u00fcck".x': (1, '#"Fall zur\u00fcck".x'), '"Gr\u00f6\u00dfe"': (1, '"Gr\u00f6\u00dfe"')}
+
+
+def make_names_project(root):
+    _write_tree(root, {'plc/blocks/FB_Names.s7dcl': NAMES_FB,
+                       'plc/tags/Default.xml': _tag_table_xml('Default', [('Gr\u00f6\u00dfe', 'Int', '%MW4', '')])})
+
+
+class NamesThatNeedQuotes(unittest.TestCase):
+    """A key names one member, whatever its name holds, and reads back as that member."""
+
+    def test_a_key_reads_back_as_the_same_operand(self):
+        for raw in [*NAMES, '"Db"."Fall zur\u00fcck".x', '#"a.b"."c[1]"[2].d', '#a.b', '#Inst.Cmd.%X0', '#"%odd"', '"Db"."say ""x"""']:
+            tag = xref.parse_operand(raw)[0]
+            again = xref.parse_operand(tag.key())[0]
+            self.assertEqual((again.scope, again.root, again.segs, again.slice, again.key()),
+                             (tag.scope, tag.root, tag.segs, tag.slice, tag.key()), raw)
+        self.assertEqual(len({xref.operand_key(raw) for raw in NAMES}), len(NAMES))
+        self.assertEqual(xref.operand_key('#"stat\u00dcbung"'), xref.operand_key('#stat\u00dcbung'))      # quotes or not
+        self.assertEqual(xref.operand_key('#"Motor"."Speed"'), '#motor.speed')
+
+    def test_each_member_has_its_own_references(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_names_project(d)
+            idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(d))
+            path = 'plc/blocks/FB_Names.s7dcl'
+            for raw, (count, shown) in NAMES.items():
+                res = idx.query(xref.operand_key(raw), block_path=path)
+                self.assertEqual((len(res.hits), res.display), (count, shown), raw)
+                self.assertIsNotNone(res.definition, raw)
+            keys = xref.collect_block_keys(idx.blocks[path], idx)
+            self.assertLessEqual({xref.operand_key(raw) for raw in NAMES}, keys)
+
+
 class InterfacePropagationAndOverlaps(unittest.TestCase):
     """End-to-end tests of child, bit-overlap, multi-hop interface, INPUT local-copy, instance-DB,
     upward caller, cycle-safe, and multi-PLC resolution."""

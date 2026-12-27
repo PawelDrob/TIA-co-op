@@ -129,6 +129,21 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(b.interface.constant('#C1').value, '1')
         self.assertEqual(list(b.interface.root.children['s'].children), ['x'])
 
+    def test_a_name_without_quotes_in_letters_of_any_language(self):
+        """TIA's exports write statÜbung without quotes: a member and a pin whose name starts with such a letter are read
+        as any other."""
+        text = SRC.replace('        b : Bool;\n', '        b : Bool;\n        \u00dcberlast : Bool;\n').replace(
+            '            x : Bool;\n', '            \u00d6l : ARRAY[0..1] of STRUCT\n                \u00c4 : Int;\n'
+            '            END_STRUCT := [(\u00c4 := 1), (\u00c4 := 2)];\n            x : Bool;\n').replace(
+            '            Contact( #a )\n', '            "FC_X"(\n                \u00d6ffnen := #\u00dcberlast\n            )\n')
+        b = parse_block(src(text))
+        self.assertEqual(list(b.interface.root.children), ['a', 'b', '\u00dcberlast', 's', 'C1'])
+        self.assertEqual(list(b.interface.root.children['s'].children), ['\u00d6l', 'x'])
+        self.assertEqual({k: v for k, (v, _) in b.interface.start.items()}, {'s.\u00d6l[0].\u00c4': '1', 's.\u00d6l[1].\u00c4': '2'})
+        self.assertEqual(b.networks[0].rungs[0].items[0].params, [('\u00d6ffnen', ':=', '#\u00dcberlast')])
+        changed = compare_blocks(src(text), src(text.replace('\u00dcberlast : Bool', '\u00dcberlast : Int')), all_=True)
+        self.assertIn('\u00dcberlast', re.sub(r'<[^>]+>', '', render([changed], 'b', 'a', fragment=True)))
+
     def test_rename_wires_is_no_change(self):
         t2 = SRC.replace('wire#w1', 'wire#w7')
         d = compare_blocks(src(), src(t2), all_=True)

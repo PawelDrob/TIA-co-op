@@ -93,6 +93,10 @@ def pragma_parts(text):
 
 # ---------------------------------------------------------------- interface
 
+# A member's or a pin's name without quotes: letters of any language, as TIA's exports write it (statÜbung)
+_BARE_NAME = r'[^\W\d]\w*'
+
+
 @dataclass
 class Member:
     name: str
@@ -206,7 +210,7 @@ class _Init:
     an element or member holds its comment -> ('list', [(n, mlc, x)]), ('struct', [(name, mlc, x)]), ('default',),
     ('scalar', text)."""
     _REPEAT = re.compile(r'\s*(\d+)\(')
-    _FIELD = re.compile(r'\s*("[^"]*"|[A-Za-z_]\w*)\s*:=')
+    _FIELD = re.compile(r'\s*("[^"]*"|%s)\s*:=' % _BARE_NAME)
 
     def __init__(self, text):
         self.s, self.i = text, 0
@@ -280,7 +284,7 @@ class _Init:
 
 
 def _seg(name):
-    return name if re.match(r'^[A-Za-z_]\w*$', name) else '"%s"' % name
+    return name if re.fullmatch(_BARE_NAME, name) else '"%s"' % name
 
 
 def _index(typ, k):
@@ -387,7 +391,7 @@ def parse_interface(text, res, db=False):
                 itf.start[m.group(1).strip()] = (m.group(2).strip(), res.get(mlc) if mlc else None)
             pending = {}
             continue
-        m = re.match(r'^("[^"]+"|[A-Za-z_]\w*)\s*:\s*(.*?)\s*;?\s*$', t)
+        m = re.match(r'^("[^"]+"|%s)\s*:\s*(.*?)\s*;?\s*$' % _BARE_NAME, t)
         if not m:
             pending = {}
             continue
@@ -763,7 +767,7 @@ def _without_templates(lines, gone):
     return [] if re.fullmatch(r'\s*\{\s*\}\s*', text) else text.split('\n')
 
 
-_NAMED_PIN = re.compile(r'^("[^"]+"|[A-Za-z_]\w*)\s*(:=|=>)\s*(.*)$')        # a quoted name: "iSq01/05"
+_NAMED_PIN = re.compile(r'^("[^"]+"|%s)\s*(:=|=>)\s*(.*)$' % _BARE_NAME)        # a quoted name: "iSq01/05"
 
 
 def _named_pin(line):
