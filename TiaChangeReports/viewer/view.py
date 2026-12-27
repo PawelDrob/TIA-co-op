@@ -8,6 +8,7 @@ of TIA's SCL editor (scl_colours). The title bar, comment field and text table a
 written here. A LAD network's SVG is the one the report draws for it unchanged (test_viewer holds them to the same
 bytes). Calls and types are read from the project the file is in (project_root), as the report reads them from the
 folder it compares."""
+import json
 import os
 import sys
 import xml.etree.ElementTree as ET
@@ -239,7 +240,8 @@ header.phead p{margin:2px 0 0;font-size:12.5px;color:var(--viewer-note)}
 main:has(>.ldiff>.rail){margin-left:260px}
 main:has(>.ldiff.rail-off){margin-left:28px}
 main:has(>.ldiff.flat){margin-left:0}
-.ldiff.prog .rail .mk,.ldiff.prog .lch .mk{display:none}
+.ldiff.prog .rail .mk{display:none}
+.ldiff.prog .lch .mk{visibility:hidden}
 @media print{main{margin-left:0!important}}
 @page{size:A4 landscape}
 """
@@ -317,6 +319,16 @@ def _program_tag_section(tbl, rel, key, multi):
     return '<section class="blk ptag">%s%s</section>' % (head, lists)
 
 
+def _program_index(snap):
+    """The cross-references of the program, None when they cannot be read: the page is made without them then."""
+    try:
+        return xref.ProjectIndex.from_snapshot(snap)
+    except Exception as ex:  # noqa: BLE001 - cross-reference never blocks program export
+        if sys.stderr:
+            print('warning: cross-references skipped: %s' % ex, file=sys.stderr)
+        return None
+
+
 def program_page(folder, theme=None, xref_enabled=True):
     """(html, title) of a single-column self-contained HTML export of every PLC block, UDT and PLC tag table under
     folder, with a collapsible TIA project tree sidebar and project-wide cross-references."""
@@ -355,19 +367,25 @@ def program_page(folder, theme=None, xref_enabled=True):
     seen, page_keys, sections = {}, {}, []
     top = {'dirs': {}, 'objs': [], 'order': ORDER}
 
-    for i, (folders, is_dev, note, rel, blk, src) in enumerate(blocks):
+    for _, _, _, rel, blk, _ in blocks:
         seen[blk.name] = seen.get(blk.name, 0) + 1
-        key = blk.name if seen[blk.name] == 1 else '%s~%d' % (blk.name, seen[blk.name])
-        page_keys[rel] = key
+        page_keys[rel] = blk.name if seen[blk.name] == 1 else '%s~%d' % (blk.name, seen[blk.name])
+    index = _program_index(snap) if xref_enabled and (blocks or tables) else None
+
+    for i, (folders, is_dev, note, rel, blk, src) in enumerate(blocks):
+        key = page_keys[rel]
         d = BlockDiff(None, None, blk, blk, [], False, 'same')
         kind = '[%s%s]%s' % (d.kind, blk.props.get('S7_BlockNumber') or '', ' ' + note if note else '')
         li = ('<li><a class="obj same" href="#%s" data-i="%d" data-key="%s" title="%s"><span class="mk"></span>'
               '<span class="nm">%s</span><span class="k">%s</span></a></li>'
               % (quote(key, safe=''), i, escape(key), escape(rel), escape(blk.name), escape(kind)))
         _node(top, folders, ORDER if is_dev else None)['objs'].append((blk.name, i, li))
-        xctx = ('<span class="xctx" hidden data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"></span>'
+        calls = index.called(rel) if index else {}
+        xctx = ('<span class="xctx" hidden data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"%s></span>'
                 % (escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True),
-                   escape(blk.name, True)))
+                   escape(blk.name, True), ' data-xcalls="%s"' % escape(json.dumps(
+                       {name: page_keys[path] for name, path in sorted(calls.items()) if path in page_keys},
+                       ensure_ascii=False), True) if calls else ''))
         sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx))
 
     multi_tags = len({plc_device(rel) for _, rel, _ in tables}) > 1
@@ -385,14 +403,7 @@ def program_page(folder, theme=None, xref_enabled=True):
         _node(top, folders, ORDER)['objs'].append((tbl.name, i, li))
         sections.append(_program_tag_section(tbl, rel, key, multi_tags))
 
-    xdata = None
-    if xref_enabled and (blocks or tables):
-        try:
-            xdata = xref.build_program_payload(snap, page_keys)
-        except Exception as ex:  # noqa: BLE001 - cross-reference never blocks program export
-            if sys.stderr:
-                print('warning: cross-references skipped: %s' % ex, file=sys.stderr)
-            xdata = None
+    xdata = xref.build_program_payload(index, page_keys) if index else None
 
     n = len(sections)
     title = name_of(root) or os.path.basename(root)

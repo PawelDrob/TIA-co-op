@@ -1788,6 +1788,16 @@ class ProjectIndex:
             seen[b.path] = b
         return sorted(seen.values(), key=lambda b: (b.is_library != prefer_library, b.is_released, b.path))[0]
 
+    def called(self, path):
+        """{name in lower case: path} of the FBs and FCs the block at path calls, an instance's by its FB's name."""
+        out, own = {}, self.blocks.get(path)
+        for cs in own.calls if own else ():
+            callee = self._resolve_block(cs.callee_name, own.device, own.is_library,
+                                         kinds=('FUNCTION_BLOCK', 'FUNCTION'))
+            if callee is not None and callee is not own:
+                out[callee.name.lower()] = callee.path
+        return out
+
     def finalize(self):
         """Link call sites to target blocks and expand single- and multi-instance DB chains."""
         self.callers_of.clear()
@@ -2670,9 +2680,9 @@ def build_viewer_payload(snap, block_path):
     return {'mode': 'viewer', 'self': block_path, 'entries': entries}
 
 
-def build_program_payload(snap, page_keys):
-    """Build compact gzipped xref payload for a whole-program HTML export (all blocks and PLC tag tables)."""
-    idx = ProjectIndex.from_snapshot(snap)
+def build_program_payload(idx, page_keys):
+    """Build compact gzipped xref payload for a whole-program HTML export (all blocks and PLC tag tables) from its
+    ProjectIndex."""
     entries = {}
     for bp, bx in idx.blocks.items():
         dev = bx.device

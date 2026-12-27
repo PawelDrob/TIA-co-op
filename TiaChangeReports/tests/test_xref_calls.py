@@ -105,6 +105,14 @@ class CallsATagIsPassedOnAt(unittest.TestCase):
             self.assertEqual(into, {'plc/%s/blocks/Outer.s7dcl' % own, 'plc/%s/blocks/Inner.s7dcl' % own,
                                     'library/types/Inner/Inner.s7dcl'})
 
+    def test_a_block_calls_those_of_its_own_plc_and_its_library(self):
+        idx = self._index(two_plcs_and_a_library)
+        for plc in ('PlcA', 'PlcB'):
+            self.assertEqual(idx.called('plc/%s/blocks/Main.s7dcl' % plc), {
+                name.lower(): 'plc/%s/blocks/%s.s7dcl' % (plc, name) for name in ('Outer', 'Inner')})
+        self.assertEqual(idx.called('library/types/Shared/Shared.s7dcl'), {'inner': 'library/types/Inner/Inner.s7dcl'})
+        self.assertEqual(idx.called('plc/PlcA/blocks/Inner.s7dcl'), {})
+
     def test_a_block_is_found_by_its_plc_its_library_and_its_kind(self):
         idx = self._index(two_plcs_and_a_library)
         asked = [(name, device, library, kinds) for kinds in (None, ('FUNCTION_BLOCK',), ('DATA_BLOCK',))
