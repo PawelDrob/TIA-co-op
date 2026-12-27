@@ -3,7 +3,7 @@ type: How-To
 title: "Changing HMI screens, tag tables and text lists"
 description: "The middle steps of a WinCC Comfort HMI change through TiaBridge: generate, look in the preview, stop for the user's yes, import, clean up, compile; imports that can end TIA, and what goes by hand."
 tags: [tia-portal, tia-bridge, agents, workflow]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:25:09-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-26T22:33:22-05:00 }
 ---
 
 # HMI screens, tag tables, text lists
@@ -11,6 +11,8 @@ generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T17:25:09-05:00 }
 The guides, read when the HMI part of the change starts, not at the start of the session: [wincc-comfort-openness.md](../wincc-comfort-openness.md); for screen objects, [wincc-screen-objects.md](../wincc-screen-objects.md); for a faceplate, [wincc-comfort-faceplates.md](../wincc-comfort-faceplates.md); for Openness HMI facts, [openness-hmi.md](../openness-hmi.md) (and [openness-plc-objects.md](../openness-plc-objects.md) when deleting a user folder).
 
 `<clone>` is the folder of this clone, the one that holds `docs`, and `<py>` is `<clone>\.venv\Scripts\python.exe -X utf8`.
+
+Before an HMI tag is renamed, removed or linked to another PLC tag: `cross_reference` on it names the screens, pop-ups and scripts that use it; on a PLC tag, the HMI tags on it.
 
 ## The middle
 

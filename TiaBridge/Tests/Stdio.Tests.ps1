@@ -95,20 +95,20 @@ Describe 'TiaBridge.ps1 with the bridge tools, without a connected project' {
 
     It 'offers every tool' {
         $names = @(($out[0] | ConvertFrom-Json).result.tools | ForEach-Object { $_.name }) | Sort-Object
-        ($names -join ',') | Should Be 'archive,background_close,background_open,change_report,compile,connect,delete,delete_folder,export,full_export,import,library_approve,library_create_type,library_discard_type,library_edit_type,library_left_behind,library_open,library_release_chain,library_release_type,library_review,library_update_usages,list,master_copy_from_project,master_copy_to_project,probe,project_close,project_open,safety_login,save,tia_status'
+        ($names -join ',') | Should Be 'archive,background_close,background_open,change_report,compile,connect,cross_reference,delete,delete_folder,export,full_export,import,library_approve,library_create_type,library_discard_type,library_edit_type,library_left_behind,library_open,library_release_chain,library_release_type,library_review,library_update_usages,list,master_copy_from_project,master_copy_to_project,probe,project_close,project_open,safety_login,save,tia_status'
     }
 
     # A client that loads every tool reads tools/list with every request. Before the tool texts were cut to what a tool
     # does and the rules code cannot hold (2026-11-21), the tools came to 67,217 characters as Python writes them and
     # the import description alone to 13,282. After the cut and its audits this line came to 45,320, with the clone's
     # path, which depends on where the clone lies, counted as <clone>, and the largest description to 2,979
-    # (full_export). Each limit leaves about 300 characters above that, a sentence or two: 45,650 and 3,300. A text that
-    # grows past them is cut, not the limit raised: what a tool refuses goes in its refusal, how to work well in the
-    # guides.
+    # (full_export). Each limit left about 300 characters above that, a sentence or two: 45,650 and 3,300; the first grew
+    # by 2,000 with a tool, cross_reference, which takes about 1,900. A text that grows past them is cut, not the limit
+    # raised: what a tool refuses goes in its refusal, how to work well in the guides.
     It 'keeps tools/list and its largest description under their limits' {
         $clone = (Resolve-Path (Join-Path $here '..\..')).Path
         $tools = @(($out[0] | ConvertFrom-Json).result.tools)
-        $out[0].Replace($clone.Replace('\', '\\'), '<clone>').Length | Should BeLessThan 45650
+        $out[0].Replace($clone.Replace('\', '\\'), '<clone>').Length | Should BeLessThan 47650
         ($tools | ForEach-Object { $_.description.Replace($clone, '<clone>').Length } | Measure-Object -Maximum).Maximum | Should BeLessThan 3300
     }
 

@@ -519,7 +519,7 @@ function Invoke-BackgroundOpenTool($a) {
     } else {
         $r.copy = $project.Path.FullName
         $r.next = $(if ($plain) { 'Export only into a plain folder, no git (list, export, full_export, probe, read-only library_open; compile and safety_login on the copy, never saved); background_close when done.' }
-                    else { 'Export only (list, export, full_export, probe, change_report, read-only library_open; compile and safety_login on the copy, never saved); background_close when done.' })
+                    else { 'Export only (list, export, full_export, probe, change_report, cross_reference, read-only library_open; compile and safety_login on the copy, never saved); background_close when done.' })
         if ($plain) { $r.plain = $true }
     }
     $r.steps = @($steps)
@@ -598,7 +598,7 @@ function Register-BackgroundTools {
         'Only when the user asks for it (it starts a TIA process and needs several GB of memory): open a TIA project (.ap20, copied first) or a project archive ' +
         '(.zap20, retrieved) in a TIA Portal without user interface that the bridge starts, from a copy under <projects root>\_bridge\background; an older ' +
         'version (.ap19, .zap19) is upgraded in the copy only. Export only: tia_status, list, ' +
-        'export, full_export, probe, change_report and read-only library_open work, every other tool is refused until background_close; compile (scope plc or blocks) and safety_login work on the copy, never saved. ' +
+        'export, full_export, probe, change_report, cross_reference and read-only library_open work, every other tool is refused until background_close; compile (scope plc or blocks) and safety_login work on the copy, never saved. ' +
         'Exports go to the project repo (named after the project), or to repo. plain=true is for tools, not for agent work. ' +
         'write=true, only when the user asks for changes in a background session: opens the .ap20 itself (V20, no copy, no upgrade), or retrieves a V20 .zap20 once to <projects root>\_bridge\retrieved\<name>, which stays, and makes the session ' +
         'archive as connect does (a project TIA marks modified on opening, with no write made, is saved first: savedBeforeArchive in the result), then import, delete, delete_folder, compile, save, archive and the library tools work as under connect, with the archive gate and the save ' +

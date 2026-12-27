@@ -11,7 +11,7 @@ Every tool is experimental: it works, and it may still change.
 
 | Tool | What it does |
 |---|---|
-| [TiaBridge](TiaBridge/README.md) | MCP server through which an agent reads and changes a TIA project: PLC blocks, library types, HMI screens. |
+| [TiaBridge](TiaBridge/README.md) | MCP server through which an agent reads and changes a TIA project: PLC blocks, library types, HMI screens. It also answers where a tag or a block is used. |
 | [TiaChangeReports](TiaChangeReports/README.md) | One HTML page of what changed between two exports: LAD drawn as TIA does, SCL line by line, HMI screens before and after. |
 | [Block viewer](TiaChangeReports/viewer/README.md) | Opens one `.s7dcl` file in your browser, drawn as the change report draws it, without TIA; on a double-click once registered. |
 | [TiaHmiGenerator](TiaHmiGenerator/README.md) | Writes WinCC Comfort screens from reference exports, checks them and previews them in a browser before the import. |
