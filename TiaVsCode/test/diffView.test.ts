@@ -194,9 +194,10 @@ test('Raw Text Diff: the before side at rev1, the after side the file on disk or
         await until('shown', () => d.shown.length === 1);
         stub.panels[0].send({ type: RAW_MESSAGE });
         await until('raw', () => stub.executed.length === 1);
-        const [command, left, , title] = stub.executed[0] as [string, Uri, Uri, string];
+        const [command, left, , title, options] = stub.executed[0] as [string, Uri, Uri, string, unknown];
         assert.deepEqual([command, left.scheme, JSON.parse(left.query).top, title],
             ['vscode.diff', REV_SCHEME, d.top, 'A.s7dcl (Plant @ HEAD (abc1234) \u2194 Plant (working tree))']);
+        assert.deepEqual(options, { override: false }, 'as text, not in the default editor of the file, the TIA Viewer');
         assert.deepEqual(sides(0), [`/${BLOCK[0]} ${id('')}`, path.join(d.top, ...BLOCK[0].split('/'))]);
 
         const commit: Comparison = { ...d.cmp, rev1: 'HEAD~1', rev2: 'HEAD' };
