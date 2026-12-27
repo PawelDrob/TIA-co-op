@@ -51,7 +51,10 @@ _SIZE_BITS = {'': 1, 'X': 1, 'B': 8, 'W': 16, 'D': 32, 'L': 64}
 _INT_RE = re.compile(r'^[+-]?\d+$')
 _NOT_PREFIX_RE = re.compile(r'^NOT(?:\s+|$)', re.I)
 _WIRE_RE = re.compile(r'^(?:NOT\s+)?wire#', re.I)
-_PLAIN_IDENT_RE = re.compile(r'^[A-Za-z_]\w*$')
+# A name an operand writes without quotes, with letters of any language, as TIA's exports write it in SCL
+# (scl_colours.py reads it so); and one part of an operand, which may be a slice (%X0)
+_PLAIN_IDENT_RE = re.compile(r'^[^\W\d]\w*$')
+_PART_RE = re.compile(r'(?:[^\W\d]|%)[\w%]*')
 
 _EDGE_CONTACTS = frozenset({'P_Contact', 'N_Contact'})
 _EDGE_COILS = frozenset({'P_Coil', 'N_Coil'})
@@ -82,7 +85,7 @@ _STL_SKIP = frozenset({
 
 # AT overlay declaration line in .s7dcl (not parsed by s7dcl.parse_interface).
 _AT_S7DCL_RE = re.compile(
-    r'^("[^"]+"|[A-Za-z_]\w*)\s+AT\s+("[^"]+"|[A-Za-z_]\w*)\s*:\s*(.*?)\s*;?\s*$',
+    r'^("[^"]+"|[^\W\d]\w*)\s+AT\s+("[^"]+"|[^\W\d]\w*)\s*:\s*(.*?)\s*;?\s*$',
     re.I,
 )
 
@@ -130,15 +133,15 @@ class TagPath:
     display: str = ''
 
     def key(self):
-        """Canonical block-relative key used in data-xr attributes and index lookups."""
+        """Canonical block-relative key used in data-xr attributes and index lookups. It reads back (parse_operand) as
+        the same tag: a name that needs quotes in an operand has them in the key."""
         if self.scope == 'address':
             return self.root
-        prefix = '#' if self.scope == 'local' else '"'
-        head = (prefix + self.root) if self.scope == 'local' else ('"%s"' % self.root)
+        head = '#' + _key_part(self.root) if self.scope == 'local' else '"%s"' % self.root
         parts = [head]
         for kind, val in self.segs:
             if kind == 'f':
-                parts.append('.' + val)
+                parts.append('.' + _key_part(val))
             else:
                 parts.append('[%s]' % ','.join(str(x) for x in val))
         if self.slice is not None:
@@ -150,6 +153,11 @@ class TagPath:
         segs = tuple(new_prefix_segs) + self.segs
         disp = format_display(new_scope, display_prefix or new_root, segs, self.slice)
         return TagPath(new_scope, new_root.casefold(), segs, self.slice, None, disp)
+
+
+def _key_part(name):
+    """A name in a key: in quotes where an operand cannot write it without, as normOp of xref_ui.JS does."""
+    return name if _PART_RE.fullmatch(name) else '"%s"' % name.replace('"', '""')
 
 
 def _fmt_part(name, global_root=False):
@@ -322,10 +330,8 @@ def parse_operand(raw):
                 buf.append(s[j])
                 j += 1
             return None, start
-        m = re.match(r'[A-Za-z_%][A-Za-z0-9_%]*', s[start:])
-        if not m:
-            return None, start
-        return m.group(0), start + len(m.group(0))
+        m = _PART_RE.match(s, start)
+        return (m.group(0), m.end()) if m else (None, start)
 
     root_raw, pos = read_ident(pos)
     if not root_raw:
@@ -1346,8 +1352,8 @@ def _cased_suffix(raw, skip_segs):
                     return s[start:j + 1], j + 1
                 j += 1
             return None, start
-        m = re.match(r'[A-Za-z_%][A-Za-z0-9_%]*', s[start:])
-        return (m.group(0), start + m.end()) if m else (None, start)
+        m = _PART_RE.match(s, start)
+        return (m.group(0), m.end()) if m else (None, start)
 
     root, pos = read_ident(pos)
     if root is None:
@@ -1760,7 +1766,7 @@ class ProjectIndex:
             if not s:
                 return ''
             # Upstream binding syntax: "param := actual" or "param => actual"
-            m = re.match(r'^[A-Za-z_]\w*\s*(?::=|=>)\s*(.+)$', s)
+            m = re.match(r'^[^\W\d]\w*\s*(?::=|=>)\s*(.+)$', s)
             if m:
                 s = m.group(1).strip()
             tag, _ = parse_operand(s)

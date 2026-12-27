@@ -102,6 +102,17 @@ var xrSid='xr-'+Math.random().toString(36).slice(2),inXrHist=false,xrDepth=0,ign
 var flt={acc:'all',origins:{},matches:{},state:'all',q:''};
 var shutBr={},shutBand={},allBranchKeys=[];
 
+// A name without quotes, letters of any language, or a slice (%X0): one part of an operand, as xref.parse_operand reads it
+var PART=/^[\p{L}\p{Nl}\p{No}_%][\p{L}\p{N}_%]*/u,
+  NAME='(?:"(?:[^"]|"")*"|'+PART.source.slice(1)+')',MORE='(?:\\s*(?:\\.\\s*'+NAME+'|\\[[^\\]]*\\]|\\^))*',
+  OPERAND=new RegExp('#'+NAME+MORE+'|"(?:[^"]|"")*"'+MORE+'|%[IQMEA](?:[XBWDL]\\d+(?:\\.\\d+)?|\\d+\\.\\d+)(?::P)?|%[TCZ]\\d+|'+
+    '%DB\\d+\\.DB[XBWD]\\d+(?:\\.\\d+)?','giu');
+// As Python's str.casefold for the letters lower case leaves apart
+function low(s){return s.toLowerCase().replace(/\u00df/g,'ss').replace(/\u03c2/g,'\u03c3')}
+function quoted(n){return '"'+n.replace(/"/g,'""')+'"'}
+// A name in a key, as xref.py's _key_part: in quotes where an operand cannot write it without
+function keyPart(n){var m=PART.exec(n=low(n));return m&&m[0]==n?n:quoted(n)}
+
 function normOp(raw){
   if(!raw)return null;
   var s=raw.trim().replace(/^not(?:\s+|$)/i,'').trim();
@@ -133,19 +144,19 @@ function normOp(raw){
       }
       return [null,st];
     }
-    var mr=/^[A-Za-z_%][A-Za-z0-9_%]*/.exec(s.slice(st));
+    var mr=PART.exec(s.slice(st));
     return mr?[mr[0],st+mr[0].length]:[null,st];
   }
   var rd=readId(pos),root=rd[0];pos=rd[1];
   if(!root)return null;
-  var out=(scope=='local'?'#'+root.toLowerCase():'"'+root.toLowerCase()+'"');
+  var out=(scope=='local'?'#'+keyPart(root):'"'+low(root)+'"');
   while(pos<n){
     var ch=s[pos];
     if(/\s/.test(ch)||ch=='^'){pos++;continue}
     if(ch=='.'){
       pos++;while(pos<n&&/\s/.test(s[pos]))pos++;
       var pr=readId(pos);if(!pr[0])break;
-      pos=pr[1];out+='.'+pr[0].toLowerCase();continue;
+      pos=pr[1];out+='.'+keyPart(pr[0]);continue;
     }
     if(ch=='['){
       var d=1,j=pos+1,qt=null;
@@ -183,7 +194,7 @@ function opSegments(raw){
       }
       return [null,st];
     }
-    var mr=/^[A-Za-z_%][A-Za-z0-9_%]*/.exec(s.slice(st));
+    var mr=PART.exec(s.slice(st));
     return mr?[mr[0],st+mr[0].length]:[null,st];
   }
   var rStart=0,rd=readId(s[0]=='#'?1:0);
@@ -278,11 +289,10 @@ function hydrateSclCell(td){
     if(!/[#"%]/.test(txt))return;
     var walker=document.createTreeWalker(td,NodeFilter.SHOW_TEXT,null),nodes=[],nd;
     while((nd=walker.nextNode()))nodes.push(nd);
-    var re=/#(?:"(?:[^"]|"")*"|[A-Za-z_]\w*)(?:\s*(?:\.\s*(?:"(?:[^"]|"")*"|[A-Za-z_%][A-Za-z0-9_%]*)|\[[^\]]*\]|\^))*|"(?:[^"]|"")*"(?:\s*(?:\.\s*(?:"(?:[^"]|"")*"|[A-Za-z_%][A-Za-z0-9_%]*)|\[[^\]]*\]|\^))*|%[IQMEA](?:[XBWDL]\d+(?:\.\d+)?|\d+\.\d+)(?::P)?|%[TCZ]\d+|%DB\d+\.DB[XBWD]\d+(?:\.\d+)?/gi;
     nodes.forEach(function(tn){
       var v=tn.nodeValue;if(!v||!/[#"%]/.test(v))return;
-      re.lastIndex=0;var m,last=0,frag=null;
-      while((m=re.exec(v))){
+      OPERAND.lastIndex=0;var m,last=0,frag=null;
+      while((m=OPERAND.exec(v))){
         var segs=opSegments(m[0]);if(!segs.length)continue;
         if(!frag)frag=document.createDocumentFragment();
         if(m.index>last)frag.appendChild(document.createTextNode(v.slice(last,m.index)));
@@ -370,7 +380,7 @@ function hydrateSection(sec){
       var td=tr.querySelector('td.tn');if(!td)return;
       var sp=td.querySelector(':scope>span');if(!sp)return;
       var nm=(sp.querySelector('.tx.ins')||sp.querySelector('.tx.del')||sp).textContent.trim();
-      var key=nm?'"'+nm.toLowerCase()+'"':null;
+      var key=nm?normOp(quoted(nm)):null;
       if(key){sp.classList.add('xr');sp.setAttribute('data-xr',key);tr.setAttribute('data-row-xr',key)}
     });
     return;
@@ -396,8 +406,9 @@ function hydrateSection(sec){
         rawNm=rawNm.trim();
       }
       if(!rawNm)return;
-      stack.length=depth;stack[depth]=rawNm;
-      var full=(isDb?'"'+bname+'"'+'.'+stack.join('.'):'#'+stack.join('.'));
+      // The table shows a name without quotes; an array's element as its index
+      stack.length=depth;stack[depth]=rawNm.replace(/^[^\[].*?(?=(?:\[[^\]]*\])*$)/,quoted);
+      var full=(isDb?quoted(bname)+'.':'#')+stack.join('.');
       var key=normOp(full);if(!key)return;
       tr.setAttribute('data-row-xr',key);
       // Wrap plain name text node in <span class="xrn xr"> so clicking name opens xref while .tw still folds

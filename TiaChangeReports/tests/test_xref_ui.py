@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from html import unescape
 
-from TiaChangeReports import __main__ as cli
+from TiaChangeReports import __main__ as cli, xref
 from TiaChangeReports.tests import host_styles, test_xref
 from TiaChangeReports.viewer import view
 
@@ -86,6 +86,37 @@ class XrefInBrowser(unittest.TestCase):
         self.assertIn('FC_Main', joined)
         self.assertTrue(got['closedAfterEsc'])
         self.assertTrue(got['zoomedAfterBgClick'])
+
+    def _names_page(self):
+        """The viewer's page of a block whose members begin alike up to a space, a dot or a letter of another language."""
+        proj = os.path.join(self.dir, 'names')
+        test_xref.make_names_project(proj)
+        return view.page(os.path.join(proj, 'plc', 'blocks', 'FB_Names.s7dcl'))[0]
+
+    def test_each_name_opens_its_own_references(self):
+        """The script's key of an operand is the index's (xref.operand_key), in the interface, in coloured text and in
+        text without colours, and its list is that member's."""
+        html = self._names_page()
+        plain = re.sub(r'<table class="scl">.*?</table>', lambda m: re.sub(r'</?span[^>]*>', '', m.group(0)), html, flags=re.S)
+        self.assertNotEqual(plain, html)
+        want = {xref.operand_key(raw): [shown, count] for raw, (count, shown) in test_xref.NAMES.items()}
+        for text in (html, plain):
+            got = self._run(text, """async function(){
+                var out={rows:[],ladder:[],code:[],lists:{}},ov=document.querySelector('.xrfs');
+                document.querySelectorAll('svg.lad .xr').forEach(function(x){out.ladder.push(x.getAttribute('data-xr'))});
+                document.querySelectorAll('table.itf .xr').forEach(function(x){out.rows.push(x.getAttribute('data-xr'))});
+                for(var x of document.querySelectorAll('table.scl .xr')){
+                  var key=x.getAttribute('data-xr'),raw=x.title.replace('Cross-reference ','');out.code.push([key,raw]);
+                  x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+                  await new Promise(function(f){setTimeout(f,30)});
+                  out.lists[key]=[ov.querySelector('.xrtit').textContent,+ov.querySelector('.xrcnt').textContent.split(' ')[0]];
+                  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))}
+                return out}""")
+            self.assertEqual([k for k, _ in got['code']], [xref.operand_key(raw) for _, raw in got['code']])
+            self.assertEqual(got['lists'], want)
+            self.assertEqual(sorted(got['rows']), sorted(k for k in want if k.startswith('#')))
+            self.assertEqual(got['ladder'], ['#"fall zur\u00fcck"."x y"', '#"fall zur\u00fcck"', '#"fall zur\u00fcck"."x y"',
+                                             '#\u00fcbung'])
 
     def test_report_scl_click_shows_local_copy_and_no_xref_flag(self):
         before = os.path.join(self.dir, 'b')
