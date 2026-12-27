@@ -1460,6 +1460,8 @@ class ProjectIndex:
         self.callers_of = {}             # callee_path -> [(caller_bx, CallSite)]
         self.idb_to_fb = {}              # (device, db_name_lower) -> (fb_path, db_bx)
         self.fb_instances = {}           # fb_path -> [(device, db_name, db_bx, prefix_segs, display_prefix)]
+        self._passed = {}                # name_lower of a PLC tag or DB -> [(caller_bx, CallSite)] it is passed on at
+        self._resolved = {}              # what _resolve_block was asked -> its answer, until a block is added
 
     @classmethod
     def from_snapshot(cls, snap):
@@ -1508,6 +1510,7 @@ class ProjectIndex:
         return idx
 
     def add_block(self, bx):
+        self._resolved.clear()
         self.blocks[bx.path] = bx
         for d in ({bx.device, None} if bx.device is not None else {None}):
             # Keep own device; library blocks register under None too
@@ -1527,6 +1530,12 @@ class ProjectIndex:
         """Find best matching BlockXref for name in device (falling back to library blocks at device=None)."""
         if not name:
             return None
+        asked = (name, device, prefer_library, kinds)
+        if asked not in self._resolved:
+            self._resolved[asked] = self._find_block(name, device, prefer_library, kinds)
+        return self._resolved[asked]
+
+    def _find_block(self, name, device, prefer_library, kinds):
         nl = name.strip('"').casefold()
         sl = file_safe(name.strip('"')).casefold()
         cands = []
@@ -1577,7 +1586,16 @@ class ProjectIndex:
                 self.fb_instances.setdefault(sub_fb.path, []).append(new_item)
                 queue.append((sub_fb.path, new_item, depth + 1))
 
-        # 3. Reverse call graph (caller -> callee)
+        # 3. Where each PLC tag and DB is passed on, whole, in part or in an expression: a query goes down these calls,
+        # not down every call of the project
+        self._passed = {}
+        for bx in self.blocks.values():
+            for cs in bx.calls:
+                tags = [t for b in cs.bindings for t in ([b.actual] if b.actual is not None else b.expr_tags)]
+                for name in dict.fromkeys(t.root for t in tags if t.scope == 'global'):
+                    self._passed.setdefault(name, []).append((bx, cs))
+
+        # 4. Reverse call graph (caller -> callee)
         for bx in self.blocks.values():
             for cs in bx.calls:
                 callee = self._resolve_block(cs.callee_name, bx.device, bx.is_library,
@@ -1857,10 +1875,8 @@ class ProjectIndex:
             ))
 
         # 2. Downward propagation through call sites passing this global (or an ancestor/child of it)
-        for bx in self.blocks.values():
-            if bx.device != device and not bx.is_library:
-                continue
-            for cs in bx.calls:
+        for bx, cs in self._passed.get(tag.root, ()):
+            if bx.device == device or bx.is_library:
                 self._propagate_call_site(bx, cs, tag, emit, chain=(), outer_match=outer_match,
                                           in_local_copy=False, visited=visited, depth=0, target_prefix=tp)
 
