@@ -173,6 +173,34 @@ class WholeProgramPage(OnThePage):
             await open('FC_Main');await open('FB_Line');t.click();has('fold');return out""")
         self.assertEqual(got, [True, False, True, False, False, True, True])
 
+    def test_a_block_with_networks_opens_at_them(self):
+        """Its interface is folded above them, until its header, Expand all or a jump to a member opens it. What has no
+        networks shows its table."""
+        got = self.do("""function itf(){var n=document.querySelector('section.blk.on .itff');
+              return n&&[!!n.querySelector('table.itf').offsetHeight,!!n.querySelector('.nwh').offsetHeight]}
+            function click(what){document.querySelector('section.blk.on '+what).click()}
+            var out=[];await open('FB_Line');
+            out.push(itf(),document.querySelector('section.blk.on .nwt').getBoundingClientRect().top<400);
+            click('.itff .nwh b');out.push(itf());click('.itff .nwh');out.push(itf());
+            key('e');out.push(itf());key('c');out.push(itf());
+            document.querySelector('section.blk.on svg.lad .xr[data-xr="#istart"]').dispatchEvent(
+              new MouseEvent('click',{bubbles:true,cancelable:true}));
+            await wait(function(){return !document.querySelector('.xrfs').hidden});document.querySelector('.xrdef').click();
+            await wait(function(){return document.querySelector('.xr-flash')});
+            out.push(itf(),document.querySelector('.xr-flash').cells[0].textContent.trim());
+            for(var o of ['PlantDb','typeMotor','plctags:Default']){await open(o);
+              out.push([itf(),!!document.querySelector('section.blk.on table.itf').offsetHeight])}
+            return out""")
+        self.assertEqual(got[:6], [[False, True], True, [True, True], [False, True], [True, True], [False, True]])
+        self.assertEqual(got[6:8], [[True, True], 'iStart'])
+        self.assertEqual(got[8:], [[None, True]] * 3)
+
+    def test_print_and_all_show_the_interface(self):
+        got = self.do("""return [].map.call(document.querySelectorAll('.itff'),function(n){
+            return !!n.querySelector('table.itf').offsetHeight})""", query='?all')
+        self.assertEqual(got, [True] * 3)                                       # FB_Line, FB_MotorCtrl, FC_Main
+        self.assertIn('@media print{.ldiff .nw.itff.fold>table.itf{display:table}}', self.html)
+
     def test_print_shows_every_object(self):
         got = self.do("""window.dispatchEvent(new Event('beforeprint'));
             var left=document.querySelectorAll('script.pk').length,empty=[].filter.call(

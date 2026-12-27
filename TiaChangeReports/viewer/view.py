@@ -142,10 +142,11 @@ def _type_html(name, itf, root, table):
             % (head, kind, table))
 
 
-def block_html(blk, src, rel, root, key=None, xctx='', put=str):
+def block_html(blk, src, rel, root, key=None, xctx='', put=str, networks_first=False):
     """The block drawn: header, properties, interface, every network. The report's Collapse all and Expand all when
     something folds. An instance DB or a DB of a UDT with the members of its FB or UDT (from root), and a line saying
-    from which file, or that they could not be read. put: what a page does with all below the header (packed.pack)."""
+    from which file, or that they could not be read. put: what a page does with all below the header (packed.pack).
+    networks_first: the interface of a block with networks is folded, a click on its header opens it."""
     name, base = iface.db_type(blk)
     db = None if name is None else base is not None and own_retain(blk, src, base)     # None: no DB of a type
     itf = iface.html(blk, blk, whole=True, db=db)
@@ -157,8 +158,8 @@ def block_html(blk, src, rel, root, key=None, xctx='', put=str):
     if name:
         itf = _type_html(name, base, root, itf)
     if itf:
-        parts.append('<div class="nw itfw"><div class="nwh"><b>Interface</b><span class="tag">DECLARATION</span></div>'
-                     '%s</div>' % itf)
+        parts.append('<div class="nw itfw%s"><div class="nwh"><b>Interface</b><span class="tag">DECLARATION</span></div>'
+                     '%s</div>' % (' itff fold' if networks_first and blk.networks else '', itf))
     parts += [network_html(n, blk) for n in blk.networks]
     if not blk.networks and not itf:
         parts.append('<div class="empty">No members and no networks.</div>')
@@ -234,6 +235,8 @@ DRAWING_CSS = """
 .ldiff .src .nwh b{font:13px Consolas,"Courier New",monospace}
 """
 
+# The page of a whole program. A block with networks opens at them: the interface above them starts folded (itff), its
+# header stays and opens it, and so do Expand all and a jump to a member (xref_ui.JS). Print and ?all show it.
 PROG_CSS = """
 header.phead{background:var(--page-head);border-bottom:1px solid var(--page-head-line);margin:0 -16px 8px;padding:8px 16px}
 header.phead h1{font-size:17px;margin:0}
@@ -243,8 +246,23 @@ main:has(>.ldiff.rail-off){margin-left:28px}
 main:has(>.ldiff.flat){margin-left:0}
 .ldiff.prog .rail .mk{display:none}
 .ldiff.prog .lch .mk{visibility:hidden}
+.ldiff .itff>.nwh{position:relative;padding-left:24px;cursor:pointer;user-select:none}
+.ldiff .itff>.nwh::before{content:'';position:absolute;left:8px;top:50%;margin-top:-3px;border:5px solid transparent;
+  border-top:6px solid var(--icon);border-bottom:0}
+.ldiff .itff.fold>.nwh::before{left:10px;margin-top:-5px;border:5px solid transparent;border-left:6px solid var(--icon);border-right:0}
+.ldiff .nw.itff.fold>.nwh{display:flex}
+.ldiff.flat .nw.itff.fold>table.itf{display:table}
+@media print{.ldiff .nw.itff.fold>table.itf{display:table}}
 @media print{main{margin-left:0!important}}
 @page{size:A4 landscape}
+"""
+
+PROG_JS = """
+(function(){var r=document.currentScript&&document.currentScript.closest('.ldiff');if(!r)return;
+r.addEventListener('click',function(e){var h=e.target.closest('.itff>.nwh'),b=e.target.closest('.bh .fa button');
+ if(h)h.parentNode.classList.toggle('fold');
+ else if(b)b.closest('section.blk').querySelectorAll('.itff').forEach(function(n){
+  n.classList.toggle('fold',!b.previousElementSibling)})})})();
 """
 
 # The switch: Drawing / Source, by its buttons or D and S. A file opens on its drawing, one that cannot be drawn on its
@@ -387,7 +405,7 @@ def program_page(folder, theme=None, xref_enabled=True):
                    escape(blk.name, True), ' data-xcalls="%s"' % escape(json.dumps(
                        {name: page_keys[path] for name, path in sorted(calls.items()) if path in page_keys},
                        ensure_ascii=False), True) if calls else ''))
-        sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx, put=packed.pack))
+        sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx, put=packed.pack, networks_first=True))
 
     multi_tags = len({plc_device(rel) for _, rel, _ in tables}) > 1
     t_seen = {}
@@ -428,7 +446,7 @@ def program_page(folder, theme=None, xref_enabled=True):
     finds = find.data_html([(rel, blk) for _, _, _, rel, blk, _ in blocks], [tbl for _, _, tbl in tables], index) if n else ''
     frag = '<div class="ldiff prog" data-page><style>%s</style>%s%s%s%s<script>%s</script></div>' % (
         themes.css(theme, page=True) + CSS + (RAIL_CSS + find.CSS if rail_html else '') + DRAWING_CSS,
-        rail_html, ''.join(body), entries or '', finds, packed.JS + JS + (find.JS + RAIL_JS if rail_html else ''),
+        rail_html, ''.join(body), entries or '', finds, packed.JS + JS + PROG_JS + (find.JS + RAIL_JS if rail_html else ''),
     )
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
             'initial-scale=1"><title>%s</title><style>%s</style></head><body><main><header class="phead"><h1>%s</h1>'
