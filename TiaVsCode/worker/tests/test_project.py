@@ -213,6 +213,12 @@ class Search(Browsed):
         self.assertEqual([], self.names('  '))
         self.assertNotIn('FillLevel', self.names('fi'), 'two letters are in nearly every member')
 
+    def test_a_function_that_returns_a_value_is_found_once(self):
+        """The value it returns is declared under the function's own name."""
+        made = fc('MakeSpeed', '7')['MakeSpeed.s7dcl'].replace(' : Void', ' : Int')
+        self.put(MARKS, {'plc/blocks/MakeSpeed.s7dcl': made})
+        self.assertEqual([(h['kind'], h['label']) for h in self.find('makespeed')], [('object', 'MakeSpeed')])
+
     def test_an_address_finds_the_tags_that_share_its_memory_the_same_first_and_the_networks_that_name_it(self):
         self.assertEqual(['Fill_Run', 'Fill_Word', 'Abs, network 1'], self.names('%Q0.1'))
         self.assertEqual(self.names('%Q0.1'), self.names('q0.1'))

@@ -6,24 +6,30 @@ blocks (.s7dcl and SimaticML .xml) and PLC tag tables (plc/[<device>/]tags/*.xml
 Querying a tag resolves:
 - exact, child (struct/array/slice descendants), and parent (whole-struct/whole-word) accesses
 - bit/byte/word/dword overlaps across %I/%Q/%M addresses, PLC tag table LogicalAddresses, slice accesses (.%X/.%B/.%W/.%D),
-  and AT overlays
+  ANY pointers (P#M10.0 BYTE 4), and AT overlays
+- of a whole DB, the accesses by its number too (%DB1.DBX0.0, P#DB1.DBX0.0 BYTE 4, "Db".DBX0.0); which member they are
+  is not told
 - propagation across block interfaces (CALL parameters: INPUT reads, INPUT local-copy writes flagged with local_copy=True,
   OUTPUT writes, IN_OUT reads & writes, recursively through nested calls) and across single-/multi-instance DBs
-- upward propagation when inspecting a local FB/FC interface parameter (caller wiring + external instance-DB accesses).
+- upward propagation when inspecting a local FB/FC interface parameter (caller wiring + external instance-DB accesses),
+  or a member of one instance (the wiring of the calls with that instance alone).
 
 Exports only: never touches TIA Portal. HMI links, know-how protected bodies, software units and hardware configuration
-are outside what PLC exports hold."""
+are outside what PLC exports hold. What an export holds and no reader here reads is told, not passed over: a block's
+unread (a GRAPH network, a line of a LAD network) and unplaced (a name in its text that is in nothing read of it),
+KeptIndex.unread (a file)."""
 import base64
 import copy
 import gzip
 import json
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from html import unescape
 from typing import Optional
 
 from . import instructions, s7dcl, scl_colours
-from .names import file_safe
+from .names import decl_name, decl_type, file_safe
 
 MAX_DEPTH = 16
 LIMITS_NOTE = ('From exported PLC blocks and tag tables; HMI links, know-how protected bodies, '
@@ -46,6 +52,7 @@ _ADDR_IO_RE = re.compile(r'^%([IQMEA])(?:([XBWDL])(\d+(?:\.\d+)?)|(\d+)\.(\d+))(
 _ADDR_TC_RE = re.compile(r'^%([TCZ])(\d+)$', re.I)
 _ADDR_DB_RE = re.compile(r'^%DB(\d+)\.DB([XBWD])(\d+)(?:\.(\d+))?$', re.I)
 _DB_PART_RE = re.compile(r'^DB([XBWD])(\d+)(?:\.(\d+))?$', re.I)
+_POINTER_RE = re.compile(r'^P#(?:DB(\d+)\.DBX|([IQMEA]))(\d+)\.([0-7])(?:\s+(\w+)\s+(\d+))?$', re.I)
 _AREA_ALIAS = {'E': 'I', 'A': 'Q', 'Z': 'C'}
 _SIZE_BITS = {'': 1, 'X': 1, 'B': 8, 'W': 16, 'D': 32, 'L': 64}
 
@@ -56,6 +63,23 @@ _WIRE_RE = re.compile(r'^(?:NOT\s+)?wire#', re.I)
 # (scl_colours.py reads it so); and one part of an operand, which may be a slice (%X0)
 _PLAIN_IDENT_RE = re.compile(r'^[^\W\d]\w*$')
 _PART_RE = re.compile(r'(?:[^\W\d]|%)[\w%]*')
+_ARRAY_RE = re.compile(r'\s*Array\s*\[(.*)\]\s*of\b', re.I)
+_REF_TO_RE = re.compile(r'\bREF_TO\s+', re.I)
+
+# A constant in an array's bounds or as a string's length, and one as a start value, as iface.tia_type writes them:
+# "MAX", of the PLC; #MAX, of the block; MAX, the block's where it has one of the name
+_CONSTANT_RE = re.compile(r'(?<![\w#"])(#)?(?:"([^"]+)"|([^\W\d]\w*))')
+
+# The names in a block's text where a tag, DB, constant, block or data type may stand: "X" and _.X of an .s7dcl, not in
+# a pragma, comment or string, nor after a # or a dot; of a SimaticML file the first name of a global access, a call's,
+# and a quoted one (a data type)
+_NAMES_RE = re.compile(r"""\{[^{}]*\}|//[^\n]*|\(\*.*?\*\)|/\*.*?\*/|'(?:[^'\n]|'')*'|"""
+                       r"""(?<![\w#.])(?:"([^"\n]+)"|_\.(?:"([^"\n]+)"|(\w+)))""", re.S)
+_DECLARED_RE = re.compile(r'^\s*"([^"\n]+)"\s*:(?!=)', re.M)     # a member whose name needs quotes
+_XML_NAMES_RE = re.compile(r'Scope="Global\w*"[^>]*>\s*(?:<Symbol[^>]*>\s*)?'
+                           r'<(?:Component|Constant)\b[^>]*?\bName="([^"]+)"|<CallInfo\b[^>]*?\bName="([^"]+)"|'
+                           r'&quot;((?:(?!&quot;)[^"<])+)&quot;|>"([^"<\n]+)"<')
+_XML_START_RE = re.compile(r'\bConstantName="([^"]+)"')
 
 _EDGE_CONTACTS = frozenset({'P_Contact', 'N_Contact'})
 _EDGE_COILS = frozenset({'P_Coil', 'N_Coil'})
@@ -241,6 +265,20 @@ def parse_address(raw, data_type=None):
         norm = '%%DB%d.DB%s%d%s' % (db_no, sz, byte_no, '.%d' % bit_no if sz == 'X' else '')
         return AddrInterval('DB%d' % db_no, start, bits, norm)
     return None
+
+
+def parse_pointer(raw):
+    """The TagPath of the memory an ANY pointer points to (P#DB10.DBX0.0 BYTE 4), the bit alone when it tells no length;
+    None for any other text. Only a reference has one: parse_operand reads none, so a page offers no click on it."""
+    m = _POINTER_RE.match((raw or '').strip())
+    if not m:
+        return None
+    db, area, byte_no, bit_no, dtype, count = m.groups()
+    bits = TYPE_BITS.get(dtype.lower(), 8) * int(count) if dtype else 1
+    area = 'DB' + db if db else _AREA_ALIAS.get(area.upper(), area.upper())
+    text = raw.strip()
+    return TagPath('address', text.casefold(), (), None,
+                   AddrInterval(area, int(byte_no) * 8 + int(bit_no), bits, text), text)
 
 
 def _scan_bracket_args(inner):
@@ -531,6 +569,16 @@ class CallSite:
 
 
 @dataclass
+class Unread:
+    """A network, or lines of one, that no reader reads for its references: tags are the operands it names, how it uses
+    them is not known."""
+    network: int
+    net_title: str
+    lang: str                            # GRAPH, ...; LAD for lines of a LAD network
+    tags: list
+
+
+@dataclass
 class BlockXref:
     path: str
     device: Optional[str]
@@ -544,7 +592,11 @@ class BlockXref:
     at_map: dict = field(default_factory=dict)        # member_lower -> set[related_lower]
     refs: list = field(default_factory=list)          # [DirectRef]
     calls: list = field(default_factory=list)         # [CallSite]
-    multi_insts: list = field(default_factory=list)   # [(segs_tuple, display, fb_type_name)]
+    multi_insts: list = field(default_factory=list)   # [(segs_tuple, display, fb_type_name)], [*] at an array's end
+    constants: list = field(default_factory=list)     # [(name_lower, its own?, member, how)] its declarations name
+    unplaced: frozenset = frozenset()                 # names in its text, in lower case, that are in nothing read of it
+    networks: int = 0                                 # 0 in an FB, FC or OB: know-how protected, or empty
+    unread: list = field(default_factory=list)        # [Unread]
     interface: object = None
 
 
@@ -749,6 +801,16 @@ def _section_to_access(section):
     return 'R'
 
 
+def _parse_reference(raw):
+    """parse_operand of an operand, and of a pointer the memory it points to."""
+    pointer = parse_pointer(raw)
+    return (pointer, []) if pointer is not None else parse_operand(raw)
+
+
+def _is_pointer(token):
+    return token[3] == 'constant' and token[4][:2] in ('P#', 'p#')
+
+
 def _lad_snippet(el):
     head = (el.instance + '.' + el.instr) if (el.instance and el.instr != 'CALL') else (
         el.instance or el.call or el.instr)
@@ -764,10 +826,20 @@ def _lad_snippet(el):
     return '%s(%s%s)' % (head, ', '.join(args), more) if args else head
 
 
+def _params_of(el):
+    """An element's (name, direction, operand)s. An export has a line for each; several on one line, as a person or an
+    agent may write them, s7dcl reads as one."""
+    out = []
+    for name, way, value in el.params:
+        first, *more = _scan_bracket_args(value) if ',' in (value or '') else [value]
+        out += [(name, way, first), *s7dcl._param_list(more)]
+    return out
+
+
 def _extract_rungs(rungs, net_index, net_title, blk, callees, xml_secs, refs, calls):
     """Extract DirectRefs and CallSites from LAD or FBD rungs."""
     def add_op(raw, access, snippet, is_call_arg=False, is_call_instance=False):
-        tag, nested = parse_operand(raw)
+        tag, nested = _parse_reference(raw)
         if tag is not None:
             refs.append(DirectRef(net_index, net_title, None, access, tag, raw.strip(), snippet,
                                   is_call_arg, is_call_instance))
@@ -782,10 +854,11 @@ def _extract_rungs(rungs, net_index, net_title, blk, callees, xml_secs, refs, ca
             el = item
             snip = _lad_snippet(el)
             kind = el.kind
+            params = _params_of(el)
 
             # ---- Contacts & Compares
             if kind in ('contact', 'compare'):
-                for k, (pn, pd, pv) in enumerate(el.params):
+                for k, (pn, pd, pv) in enumerate(params):
                     if el.instr in _EDGE_CONTACTS and (k == 1 or (pn or '').lower() == 'bit'):
                         add_op(pv, 'R/W', snip)
                     else:
@@ -797,12 +870,12 @@ def _extract_rungs(rungs, net_index, net_title, blk, callees, xml_secs, refs, ca
                 if el.instr in _LABEL_COILS or el.instr in _NO_OP_COILS:
                     continue
                 if el.instr == 'ReturnCoil':
-                    for _, _, pv in el.params:
+                    for _, _, pv in params:
                         add_op(pv, 'R', snip)
                     continue
                 if el.instance:
                     add_op(el.instance, 'R/W', snip)
-                for k, (pn, pd, pv) in enumerate(el.params):
+                for k, (pn, pd, pv) in enumerate(params):
                     pl = (pn or '').lower()
                     if el.instr in _TIMER_COUNTER_COILS:
                         acc = 'R/W' if (k == 0 or pl in ('timer', 'counter', 'operand')) else 'R'
@@ -841,7 +914,7 @@ def _extract_rungs(rungs, net_index, net_title, blk, callees, xml_secs, refs, ca
                         callee_itf = callees(callee_name) if callees else None
 
                 bindings = []
-                for pn, pd, pv in el.params:
+                for pn, pd, pv in params:
                     if not pv or _WIRE_RE.match(pv.strip()):
                         continue
                     sec = _resolve_param_section(callee_itf, callee_name, pn, pd, xml_secs)
@@ -857,7 +930,7 @@ def _extract_rungs(rungs, net_index, net_title, blk, callees, xml_secs, refs, ca
             if el.instance:
                 add_op(el.instance, 'R/W', snip)
             spec = instructions.lookup(el.instr)
-            for k, (pn, pd, pv) in enumerate(el.params):
+            for k, (pn, pd, pv) in enumerate(params):
                 if not pv or _WIRE_RE.match(pv.strip()):
                     continue
                 pl = (pn or '').lower()
@@ -968,7 +1041,7 @@ def _extract_scl(net, blk, callees, refs, calls):
 
     def add_op(raw, access, ln, is_call_arg=False, is_call_instance=False):
         snip = snippet_at(ln)
-        tag, nested = parse_operand(raw)
+        tag, nested = _parse_reference(raw)
         if tag is not None:
             refs.append(DirectRef(net.index, net.title, ln, access, tag, raw, snip, is_call_arg, is_call_instance))
         for nt in nested:
@@ -1040,7 +1113,9 @@ def _extract_scl(net, blk, callees, refs, calls):
 
             # Check if argument is a single operand (for OUTPUT / IN_OUT / call binding)
             acc = _section_to_access(sec)
-            if arg_start < arg_end and flat[arg_start][3] in ('operand', 'local constant') and flat[arg_start][4].startswith(('#', '"', '%')):
+            if arg_start < arg_end and (_is_pointer(flat[arg_start]) or
+                                        flat[arg_start][3] in ('operand', 'local constant')
+                                        and flat[arg_start][4].startswith(('#', '"', '%'))):
                 raw, op_ln, after_op, meth = read_chain(arg_start)
                 if after_op == arg_end and meth is None:
                     atag = add_op(raw, acc, op_ln, is_call_arg=bool(callee_name))
@@ -1132,6 +1207,8 @@ def _extract_scl(net, blk, callees, refs, calls):
                 i = nxt
                 continue
 
+            if _is_pointer(flat[i]):
+                add_op(t, 'R', ln)
             i += 1
 
     walk_range(0, len(flat))
@@ -1149,7 +1226,7 @@ def _extract_stl(net, blk, callees, xml_secs, refs, calls):
     lines = s7dcl.scl_lines(net.body)
 
     def add_op(raw, access, ln, snip, is_call_arg=False, is_call_instance=False):
-        tag, nested = parse_operand(raw)
+        tag, nested = _parse_reference(raw)
         if tag is not None:
             refs.append(DirectRef(net.index, net.title, ln, access, tag, raw.strip(), snip,
                                   is_call_arg, is_call_instance))
@@ -1241,6 +1318,17 @@ def _extract_at_overlays(src):
     return out
 
 
+def type_named(data_type):
+    """The UDT or FB a data type is of, an array's elements and what a reference points to included; '' for none."""
+    return s7dcl.type_name(_REF_TO_RE.sub('', data_type or ''))
+
+
+def _instance_display(display, segs):
+    """An instance of multi_insts as the path segs has it: Motors[*] is Motors[2] where segs end in [2]."""
+    kind, index = segs[-1]
+    return display if kind == 'f' else '%s[%s]' % (display[:display.rindex('[')], ', '.join(str(x) for x in index))
+
+
 def _collect_defs(blk, src, callees, bx):
     """Populate BlockXref.defs, at_map, and multi_insts from the block's interface."""
     def walk(node, segs, disp_parts, sec_override=None, depth=0):
@@ -1260,36 +1348,132 @@ def _collect_defs(blk, src, callees, bx):
                     target = callees(tname)
                     target_blk = getattr(target, 'block', None) if target else None
                     if target_blk and target_blk.kind == 'FUNCTION_BLOCK' and sec == 'STAT':
-                        bx.multi_insts.append((next_segs, disp, target_blk.name))
+                        array = _ARRAY_RE.match(m.type)
+                        dims = ('*',) * max(1, array.group(1).count('..')) if array else ()
+                        bx.multi_insts.append((next_segs + ((('i', dims),) if dims else ()),
+                                               disp + '[%s]' % ', '.join(dims) * bool(dims), target_blk.name))
 
     walk(blk.interface.root, (), ())
+    if blk.kind == 'DATA_BLOCK' and _ARRAY_RE.match(decl_type(blk.decl)):
+        segs = (('f', 'this'),)
+        bx.defs.setdefault(segs, MemberDef(segs, 'THIS', 'STAT', decl_type(blk.decl), '', ''))
     for ov, tgt, dtype in _extract_at_overlays(src):
         ov_l, tgt_l = ov.casefold(), tgt.casefold()
         bx.at_map.setdefault(ov_l, set()).add(tgt_l)
         bx.at_map.setdefault(tgt_l, set()).add(ov_l)
         if (('f', ov_l),) not in bx.defs:
             bx.defs[(('f', ov_l),)] = MemberDef((('f', ov_l),), ov, 'STAT', dtype, '', '', at_target=tgt_l)
+    _collect_constants(blk, src, bx)
+
+
+def _collect_returned(blk, bx):
+    """What a function returns, as a member of it: Ret_Val where its code names it so, else named as the function."""
+    returned = decl_type(blk.decl) if blk.kind == 'FUNCTION' else ''
+    if returned and returned.lower() != 'void':
+        named_so = any(ref.tag.scope == 'local' and ref.tag.root == 'ret_val' for ref in bx.refs)
+        name = 'Ret_Val' if named_so else blk.name
+        segs = (('f', name.casefold()),)
+        bx.defs.setdefault(segs, MemberDef(segs, _fmt_part(name), 'RETURN', returned, '', ''))
+
+
+def _collect_constants(blk, src, bx):
+    """Populate BlockXref.constants: an array's bounds, a string's length, a start value."""
+    from .iface import tia_type
+    own = {segs[0][1] for segs, md in bx.defs.items() if md.section == 'CONSTANT' and len(segs) == 1}
+
+    def add(m, member, how):
+        name = (m.group(2) or m.group(3)).casefold()
+        for mine in {bool(m.group(1)) or m.group(2) is None and name in own, name in own}:
+            bx.constants.append((name, mine, member, how))
+
+    for md in bx.defs.values():
+        if '[' in md.data_type:
+            shown = tia_type(md.data_type)
+            for inner in re.findall(r'\[([^\]]*)\]', shown):
+                for m in _CONSTANT_RE.finditer(inner):
+                    add(m, md.display, shown)
+    values = [(md.display, md.value) for md in bx.defs.values() if md.value]
+    for member, value in values + [(member, value) for member, (value, _) in blk.interface.start.items() if value]:
+        if value[0] in '"#_' or value.casefold() in own:
+            m = _CONSTANT_RE.fullmatch(tia_type(value))
+            if m:
+                add(m, member, 'start value %s' % tia_type(value))
+    for name in dict.fromkeys(_XML_START_RE.findall(src.xml or '')):
+        m = _CONSTANT_RE.fullmatch(unescape(name))
+        if m:
+            add(m, '', 'a start value')
+
+
+def names_in(src):
+    """(name in lower case, where it stands) of each name in a block's text that may be a tag's, a DB's, a constant's, a
+    block's or a data type's."""
+    text, pattern = (src.xml, _XML_NAMES_RE) if src.xml is not None else (src.s7dcl or '', _NAMES_RE)
+    for m in pattern.finditer(text):
+        if m.lastindex:
+            yield unescape(m.group(m.lastindex)).casefold(), m.start(m.lastindex)
+
+
+def _unplaced(blk, src, bx):
+    """BlockXref.unplaced: what a question about a name would not find in the block, though its text has it. Of a DB of
+    a type nothing: its SimaticML export repeats the type's interface."""
+    names = {name for name, _ in names_in(src)} if not bx.decl_type else set()
+    names -= {bx.name.casefold(), decl_name(blk.decl).casefold()}
+    declarations = re.split(r'^\s*NETWORK\b', src.s7dcl or '', maxsplit=1, flags=re.M)[0] if names else ''
+    names -= {name.casefold() for name in _DECLARED_RE.findall(declarations)}
+    read = [ref.tag for ref in bx.refs] + [t for part in bx.unread for t in part.tags]
+    names -= {t.root for t in read if t.scope == 'global'}
+    names -= {cs.callee_name.strip('"').casefold() for cs in bx.calls}
+    names -= {b.formal_lower for cs in bx.calls for b in cs.bindings}
+    names -= {name for name, *_ in bx.constants} | {type_named(md.data_type).casefold() for md in bx.defs.values()}
+    return frozenset(names)
+
+
+def _named_in(net):
+    """The operands a network's part of a SimaticML file names, and the blocks it calls, whatever stands round them."""
+    from . import simaticml
+    if not (net.raw and net.raw[0] == 'xml'):
+        return _operands_of(net.body.splitlines())
+    named = []
+    for el in net.raw[1].iter():
+        kind = simaticml._local(el.tag)
+        if kind == 'CallInfo' and el.get('Name'):
+            named.append(TagPath('global', el.get('Name').casefold(), display='"%s"' % el.get('Name')))
+        elif kind == 'Access' and el.get('Scope') != 'Call':
+            named.append(_parse_reference(simaticml.operand(el))[0])
+    return [t for t in named if t is not None]
+
+
+def _operands_of(lines):
+    """The operands of lines of text, those of a comment line and of a pragma aside."""
+    return [t for line in lines if not line.startswith(('//', '{')) for t in _extract_expr_operands(line)]
 
 
 def extract_block(blk, src, path, device, callees):
     """Extract all declarations, direct references, call sites, and multi-instances of one Block."""
     from . import simaticml
-    from .compare import decl_type
     from .source import _is_library
     number = blk.props.get('S7_BlockNumber') or blk.auto_number or ''
     dtype = decl_type(blk.decl) if blk.kind == 'DATA_BLOCK' else None
+    if dtype and _ARRAY_RE.match(dtype):                     # an array DB is of no type: its member THIS is
+        dtype = None
     bx = BlockXref(
         path=path, device=device, name=blk.name, kind=blk.kind, number=str(number),
         decl_type=dtype.strip('"') if dtype else None,
         is_library=_is_library(path), is_released='.released/' in path,
-        interface=blk.interface,
+        interface=blk.interface, networks=len(blk.networks),
     )
     _collect_defs(blk, src, callees, bx)
+
+    def unread(net, tags):
+        bx.unread.append(Unread(net.index, net.title, net.lang, tags))
 
     for net in blk.networks:
         xml_secs = _xml_call_sections(net.raw[1]) if (net.raw and net.raw[0] == 'xml') else None
         if net.lang == 'LAD' and net.rungs is not None:
             _extract_rungs(net.rungs, net.index, net.title, blk, callees, xml_secs, bx.refs, bx.calls)
+            left = _operands_of(net.unread)
+            if left:
+                unread(net, left)
         elif net.lang == 'FBD' and net.raw and net.raw[0] == 'xml':
             flg = next((c for c in net.raw[1].iter() if simaticml._local(c.tag) == 'FlgNet'), None)
             if flg is not None:
@@ -1297,21 +1481,33 @@ def extract_block(blk, src, path, device, callees):
                     rungs = simaticml.lad_rungs(flg, 'n%d_' % net.index, net.raw[2])
                     _extract_rungs(rungs, net.index, net.title, blk, callees, xml_secs, bx.refs, bx.calls)
                 except Exception:  # noqa: BLE001
-                    pass
+                    unread(net, _named_in(net))
         elif net.lang == 'SCL':
             _extract_scl(net, blk, callees, bx.refs, bx.calls)
-        elif net.lang == 'STL':
+        elif net.lang == 'STL' and net.raw and net.raw[0] == 'xml':
             _extract_stl(net, blk, callees, xml_secs, bx.refs, bx.calls)
+        else:
+            unread(net, _named_in(net))
+    _collect_returned(blk, bx)
+    bx.unplaced = _unplaced(blk, src, bx)
     return bx
 
 
-def tag_defs(path, read):
-    """The TagDefs of a PLC tag table, its text from read(); [] for one that does not read."""
+def _why(ex):
+    """One line on why a file does not read, of what its reader raised."""
+    return ' '.join(str(ex).split()) or type(ex).__name__
+
+
+def tag_defs(path, read, unread=None):
+    """The TagDefs of a PLC tag table, its text from read(); [] for one that does not read: unread, a list, then gets
+    why."""
     from . import plctags
     from .source import plc_device, stem
     try:
         table, entries = plctags.names_of(read())
-    except Exception:  # noqa: BLE001
+    except Exception as ex:  # noqa: BLE001
+        if unread is not None:
+            unread.append(_why(ex))
         return []
     dev = plc_device(path)
     name = table or stem(path).rsplit('/', 1)[-1]
@@ -1319,13 +1515,15 @@ def tag_defs(path, read):
                    parse_address(e.where, e.type) if e.kind == plctags.TAG else None) for e in entries]
 
 
-def read_block(snap, path, callees):
-    """The BlockXref of a block export of snap, None for one that does not read."""
+def read_block(snap, path, callees, unread=None):
+    """The BlockXref of a block export of snap, None for one that does not read: unread, a list, then gets why."""
     from .source import plc_device
     try:
         src = snap.load(path)
         blk = s7dcl.parse_block(src)
-    except Exception:  # noqa: BLE001
+    except Exception as ex:  # noqa: BLE001
+        if unread is not None:
+            unread.append(_why(ex))
         return None
     return extract_block(blk, src, path, plc_device(path), callees)
 
@@ -1353,6 +1551,11 @@ class ChainHop:
         if self.line is not None:
             d['line'] = self.line
         return d
+
+
+def _holders(way, device):
+    """_collect_upward's instances of _instance_path's way."""
+    return [(holder.path, device, inst) for holder, inst, _ in way]
 
 
 def _cased_suffix(raw, skip_segs):
@@ -1490,6 +1693,7 @@ class ProjectIndex:
         self.addr_tags = {}              # (device, area) -> [TagDef]
         self.global_refs = {}            # (device, root_lower) -> [(BlockXref, DirectRef)]
         self.addr_refs = {}              # (device, area) -> [(BlockXref, DirectRef)]
+        self.part_refs = {}              # the same of a DB's parts by its name and an offset
         self.callers_of = {}             # callee_path -> [(caller_bx, CallSite)]
         self.idb_to_fb = {}              # (device, db_name_lower) -> (fb_path, db_bx)
         self.fb_instances = {}           # fb_path -> [(device, db_name, db_bx, prefix_segs, display_prefix)]
@@ -1577,6 +1781,7 @@ class ProjectIndex:
         self.callers_of.clear()
         self.idb_to_fb.clear()
         self.fb_instances.clear()
+        self._link_parts()
 
         # 1. Single-instance DBs
         for bx in self.blocks.values():
@@ -1614,6 +1819,18 @@ class ProjectIndex:
                 if callee is not None:
                     self.callers_of.setdefault(callee.path, []).append((bx, cs))
 
+    def _link_parts(self):
+        """Parts of a DB by its name and an offset ("Db".DBW0), as what they are: accesses of its memory."""
+        self.part_refs.clear()
+        for (device, root), refs in self.global_refs.items():
+            parts = [(bx, ref) for bx, ref in refs if ref.tag.segs and _DB_PART_RE.match(str(ref.tag.segs[0][1]))]
+            db = self._resolve_block(root, device, kinds=('DATA_BLOCK',)) if parts else None
+            for bx, ref in parts if db is not None and db.number else ():
+                addr = parse_address('%%DB%s.%s' % (db.number, ref.operand_text.rpartition('"')[2].lstrip('. ')))
+                if addr is not None and ref.tag.segs[:1] not in db.defs:
+                    tag = TagPath('address', addr.raw.casefold(), addr=addr, display=ref.operand_text)
+                    self.part_refs.setdefault((device, addr.area), []).append((bx, replace(ref, tag=tag)))
+
     def callee(self, bx, call):
         """The BlockXref a call site of block bx calls, None for one no export holds."""
         return self._resolve_block(call.callee_name, bx.device, bx.is_library, kinds=('FUNCTION_BLOCK', 'FUNCTION'))
@@ -1622,12 +1839,42 @@ class ProjectIndex:
         """The BlockXref of the FB or data type a DB is of, None for one no export holds."""
         return self._resolve_block(bx.decl_type, bx.device, bx.is_library, kinds=('FUNCTION_BLOCK', 'TYPE'))
 
+    def declared_with(self, tag, device, block_path=None):
+        """[(BlockXref, member, how)] of the declarations that name a constant: a PLC's ("MAX") or a block's own (#MAX).
+        """
+        mine = tag.scope == 'local'
+        blocks = [bx for bx in self.blocks.values() if (bx.path == block_path if mine else bx.device in (device, None))]
+        return [(bx, member, how) for bx in blocks for name, own, member, how in bx.constants
+                if own == mine and name == tag.root]
+
+    def naming(self, names, device):
+        """[(BlockXref, name)] of the blocks whose text has one of names, a set in lower case, and nothing read of it.
+        """
+        return [(bx, name) for bx in self.blocks.values() if bx.device in (device, None)
+                for name in sorted(names & bx.unplaced)]
+
+    def typed_as(self, name, device):
+        """[(BlockXref, MemberDef; None for a DB)] of what is of a data type or FB by its name: one no export declares.
+        """
+        name, out = name.casefold(), []
+        for bx in self.blocks.values():
+            if bx.device in (device, None):
+                out += [(bx, None)] if bx.decl_type and bx.decl_type.casefold() == name else []
+                out += [(bx, md) for md in bx.defs.values() if type_named(md.data_type).casefold() == name]
+        return out
+
+    def calls_of(self, name, device):
+        """[(BlockXref, CallSite)] of the calls of a block by its name: one no export declares."""
+        return [(bx, cs) for bx in self.blocks.values() if bx.device in (device, None)
+                for cs in bx.calls if cs.callee_name.strip('"').casefold() == name.casefold()]
+
     def typed_by(self, path):
-        """[(BlockXref, MemberDef)] of the members whose type is the FB or data type of path, or an array of it."""
+        """[(BlockXref, MemberDef)] of the members whose type is the FB or data type of path, an array of it or a
+        reference to it; the value a function returns too."""
         target, out = self.blocks[path], []
         for bx in self.blocks.values():
             for md in bx.defs.values():
-                name = s7dcl.type_name(md.data_type) if md.data_type else ''
+                name = type_named(md.data_type)
                 if name and name.casefold() == target.name.casefold() and self._resolve_block(
                         name, bx.device, bx.is_library, kinds=('TYPE', 'FUNCTION_BLOCK')) is target:
                     out.append((bx, md))
@@ -1862,6 +2109,11 @@ class ProjectIndex:
                 self._collect_upward(bx, tag, emit, chain=(), visited={(bx.path, tag.key())},
                                      depth=0, target_prefix=tp0)
                 self._collect_external_instances(bx, tag, emit, target_prefix=tp0)
+                fb, rest, way = self._instance_path(bx, (('f', tag.root),) + tag.segs, bx.device)
+                if way and rest[0][0] == 'f':
+                    member = TagPath('local', rest[0][1], rest[1:], tag.slice)
+                    self._collect_upward(fb, member, emit, chain=(), visited={(fb.path, member.key())}, depth=0,
+                                         target_prefix=tp0, instances=_holders(way, bx.device))
             sh = _sort_hits(hits)
             disp = self._format_cased_display(tag, block_path, device, sh)
             return XrefResult(tag.key(), disp, defn, sh, address=res_addr)
@@ -1915,6 +2167,24 @@ class ProjectIndex:
         # 3. Downward expansion into FB when tag targets a single-instance DB or multi-instance DB member
         self._expand_instance_db(tag, device, emit, outer_match, visited, target_prefix=tp)
 
+        # 4. A whole DB: where its number stands for it
+        if not tag.segs:
+            for bx, ref in self.by_number(tag.root, device):
+                emit(XrefHit(
+                    bx.path, bx.name, bx.kind, bx.number, bx.device,
+                    ref.network, ref.net_title, ref.line, ref.access, False,
+                    _combine_match(outer_match, 'child'), 'direct', ref.operand_text, ref.snippet, (), ref.operand_text,
+                ))
+
+    def by_number(self, name, device):
+        """[(BlockXref, DirectRef)] of the accesses of a DB by an offset, as %DB1.DBX0.0, "Db".DBX0.0 or a pointer: the
+        exports do not tell which member stands there. [] for a DB that TIA numbers itself, and for any other name."""
+        db = self._resolve_block(name, device, kinds=('DATA_BLOCK',))
+        return self._accesses(device, 'DB' + db.number) if db is not None and db.number else []
+
+    def _accesses(self, device, area):
+        return [*self.addr_refs.get((device, area), ()), *self.part_refs.get((device, area), ())]
+
     def _expand_instance_db(self, tag, device, emit, outer_match, visited, target_prefix=None):
         """If tag is '"InstDb".member' or '"InstLine".instM1.member', carry into the implementing FB."""
         entry = self.idb_to_fb.get((device, tag.root))
@@ -1930,26 +2200,10 @@ class ProjectIndex:
         if not tag.segs:
             return
 
-        # Walk through any multi-instance hops only when targeting a member inside the sub-FB
-        # (e.g. "InstLine".instM1.statSpeed -> FB_Motor.#statSpeed; bare "InstLine".instM1 stops at FB_Line.#instM1).
-        cur_fb = fb
-        rem_segs = tag.segs
-        hops = [ChainHop(db_bx.path, db_bx.name, None, cur_fb.name, 'INSTANCE', '"%s"' % db_bx.name, callee=cur_fb.name)]
-
-        while rem_segs:
-            moved = False
-            for m_segs, m_disp, sub_fb_name in cur_fb.multi_insts:
-                if len(rem_segs) > len(m_segs) and _is_prefix(m_segs, rem_segs):
-                    sub_fb = self._resolve_block(sub_fb_name, device, cur_fb.is_library, kinds=('FUNCTION_BLOCK',))
-                    if sub_fb is not None:
-                        hops.append(ChainHop(cur_fb.path, cur_fb.name, None, sub_fb.name, 'INSTANCE', '#' + m_disp,
-                                             callee=sub_fb.name))
-                        cur_fb = sub_fb
-                        rem_segs = rem_segs[len(m_segs):]
-                        moved = True
-                        break
-            if not moved:
-                break
+        cur_fb, rem_segs, way = self._instance_path(fb, tag.segs, device)
+        hops = [ChainHop(db_bx.path, db_bx.name, None, fb.name, 'INSTANCE', '"%s"' % db_bx.name, callee=fb.name)]
+        hops += [ChainHop(holder.path, holder.name, None, callee.name, 'INSTANCE', inst.display, callee=callee.name)
+                 for holder, inst, callee in way]
 
         chain = tuple(hops)
         # Concrete member inside cur_fb: must be in INSTANCE_SECTIONS (not TEMP/CONSTANT)
@@ -1967,6 +2221,26 @@ class ProjectIndex:
         self._collect_local(cur_fb, local_tag, emit, chain=chain, outer_match=outer_match,
                             in_local_copy=False, origin='via_instance',
                             visited=visited | {vk}, depth=len(chain), target_prefix=target_prefix or tag.display)
+        self._collect_upward(cur_fb, local_tag, emit, chain=(), visited={(cur_fb.path, local_tag.key())}, depth=0,
+                             target_prefix=target_prefix or tag.display,
+                             instances=[(None, device, TagPath('global', tag.root)), *_holders(way, device)])
+
+    def _instance_path(self, fb, segs, device):
+        """(the FB a member path ends in, the rest of the path there, [(FB that holds it, TagPath, FB it is one of)] of
+        the instances on the way): instM1.statSpeed of FB_Line ends in FB_Motor at statSpeed, instM1 alone in FB_Line."""
+        way, moved = [], True
+        while segs and moved:
+            moved = False
+            for m_segs, m_disp, sub_fb_name in fb.multi_insts:
+                if len(segs) > len(m_segs) and _is_prefix(m_segs, segs):
+                    sub_fb = self._resolve_block(sub_fb_name, device, fb.is_library, kinds=('FUNCTION_BLOCK',))
+                    if sub_fb is not None:
+                        own = segs[:len(m_segs)]
+                        inst = TagPath('local', own[0][1], own[1:], display='#' + _instance_display(m_disp, own))
+                        way.append((fb, inst, sub_fb))
+                        fb, segs, moved = sub_fb, segs[len(m_segs):], True
+                        break
+        return fb, segs, way
 
     def _collect_local(self, bx, tag, emit, chain, outer_match, in_local_copy, origin, visited, depth,
                        target_prefix=None):
@@ -2008,7 +2282,8 @@ class ProjectIndex:
                 if sub_fb is None:
                     continue
                 rem = full_segs[len(m_segs):]
-                hop = ChainHop(bx.path, bx.name, None, sub_fb.name, 'INSTANCE', '#' + m_disp, callee=sub_fb.name)
+                hop = ChainHop(bx.path, bx.name, None, sub_fb.name, 'INSTANCE',
+                               '#' + _instance_display(m_disp, full_segs[:len(m_segs)]), callee=sub_fb.name)
                 if rem and rem[0][0] == 'f':
                     sub_md = sub_fb.defs.get((rem[0],))
                     if sub_md is not None and sub_md.section not in INSTANCE_SECTIONS:
@@ -2093,17 +2368,30 @@ class ProjectIndex:
                                 in_local_copy=next_lc, origin='via_interface',
                                 visited=visited | {vk}, depth=depth + 1, target_prefix=next_tp)
 
-    def _collect_upward(self, callee_bx, local_tag, emit, chain, visited, depth, target_prefix=None):
-        """When inspecting an FB/FC local interface parameter, show callers supplying/binding that parameter."""
+    def _collect_upward(self, callee_bx, local_tag, emit, chain, visited, depth, target_prefix=None, instances=()):
+        """When inspecting an FB/FC local interface parameter, show callers supplying/binding that parameter: of one
+        instance its own calls alone. instances: [(path of the FB that holds it, None for a DB, its PLC, its TagPath)],
+        each in the one before it."""
         if depth >= MAX_DEPTH:
             return
         md = callee_bx.defs.get((('f', local_tag.root),))
         if md is not None and md.section not in PARAM_SECTIONS:
             return
         tp = target_prefix or local_tag.display
-        for caller_bx, cs in self.callers_of.get(callee_bx.path, ()):
+        calls = self.callers_of.get(callee_bx.path, ())
+        if instances:
+            holder, device, inst = instances[-1]
+            calls = [(bx, cs) for bx, cs in calls if cs.instance_tag is not None
+                     and (bx.path == holder if holder else bx.device == device)
+                     and match_tags(inst, cs.instance_tag) == 'exact']
+        below = {hop.section for hop in chain}
+        for caller_bx, cs in calls:
             for b in cs.bindings:
                 if b.formal_lower != local_tag.root:
+                    continue
+                # What takes the caller's output does not read the input that this output feeds, nor the other way round
+                sections = below | {b.section}
+                if 'INPUT' in sections and not sections.isdisjoint({'OUTPUT', 'RETURN'}):
                     continue
                 hop = ChainHop(caller_bx.path, caller_bx.name, cs.network, b.formal, b.section, b.actual_text,
                                callee=callee_bx.name, line=cs.line)
@@ -2126,7 +2414,8 @@ class ProjectIndex:
                     vk = (caller_bx.path, up_tag.key())
                     if vk not in visited:
                         self._collect_upward(caller_bx, up_tag, emit, chain=(hop,) + chain,
-                                             visited=visited | {vk}, depth=depth + 1, target_prefix=tp)
+                                             visited=visited | {vk}, depth=depth + 1, target_prefix=tp,
+                                             instances=instances[:-1])
 
     def _collect_external_instances(self, fb_bx, local_tag, emit, target_prefix=None):
         """When inspecting an FB member (INPUT/OUTPUT/IN_OUT/STAT), show external accesses via its instance DBs."""
@@ -2155,7 +2444,7 @@ class ProjectIndex:
     def _collect_address(self, tag, device, emit, target_prefix=None):
         """Collect direct & bit-overlapping absolute address accesses plus overlapping symbolic PLC tags."""
         tp = target_prefix or tag.display
-        for bx, ref in self.addr_refs.get((device, tag.addr.area), ()):
+        for bx, ref in self._accesses(device, tag.addr.area):
             m = match_tags(tag, ref.tag)
             if m is None:
                 continue
@@ -2335,6 +2624,8 @@ def collect_block_keys(bx, idx=None):
                 if md.data_type:
                     add_nested_members(segs, md.data_type, False)
     for ref in bx.refs:
+        if ref.tag.scope == 'address' and parse_pointer(ref.operand_text) is not None:
+            continue
         keys.add(ref.tag.key())
         # Include all ancestor prefixes so clicking any segment ("PlantDb", Conv1, #ioDrive) resolves!
         if ref.tag.scope in ('local', 'global'):
@@ -2486,6 +2777,7 @@ class _Asked:
 class _KeptBlock:
     stamp: tuple
     block: Optional[BlockXref]           # None: it does not read
+    why: str                             # why it does not, '' when it does
     asked: frozenset                     # the names its cross-reference was read with
 
 
@@ -2504,7 +2796,7 @@ class KeptIndex:
 
     def __init__(self):
         self._lang = None
-        self._tables = {}                # path -> (stamp, [TagDef])
+        self._tables = {}                # path -> (stamp, [TagDef], why it does not read or '')
         self._declared = {}              # path -> (stamp, kept.Declared), of the last step
         self._blocks = {}                # path -> _KeptBlock
         self._linked = None              # the ProjectIndex of them all, None once one changed
@@ -2534,6 +2826,13 @@ class KeptIndex:
         self._read_tables(folder)
         return [td for path in folder.tag_tables() for td in self._tables[path][1]]
 
+    def unread(self):
+        """{path: why} of the tag tables and blocks that did not read when they were last read: what they hold is in no
+        answer of the index."""
+        read = [(path, why) for path, (_, _, why) in self._tables.items()]
+        read += [(path, kept.why) for path, kept in self._blocks.items()]
+        return {path: why for path, why in read if why}
+
     def progress(self, folder):
         """(blocks read, blocks there are) as of the last step."""
         return len(self._blocks), len(folder.paths())
@@ -2552,7 +2851,9 @@ class KeptIndex:
                 return False
             asked = _Asked(folder.callees().at(path))
             stamp = folder.stamp(path)
-            self._blocks[path] = _KeptBlock(stamp, read_block(folder, path, asked), frozenset(asked.names))
+            why = []
+            block = read_block(folder, path, asked, why)
+            self._blocks[path] = _KeptBlock(stamp, block, ''.join(why), frozenset(asked.names))
             self._linked = None
         return True
 
@@ -2562,7 +2863,8 @@ class KeptIndex:
             del self._tables[path]
             self._linked = None
         for path, stamp in self._changed(folder, paths, self._tables):
-            self._tables[path] = stamp, tag_defs(path, lambda: folder.read(path))
+            why = []
+            self._tables[path] = stamp, tag_defs(path, lambda: folder.read(path), why), ''.join(why)
             self._linked = None
 
     @staticmethod

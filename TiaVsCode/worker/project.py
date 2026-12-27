@@ -389,9 +389,10 @@ def _by_words(p, words, ready):
         return out
     for bx in p.index().blocks.values():
         for md in bx.defs.values():
-            add(_rank(words, md.display, md.comment),
-                _hit('member', md.display, iface.tia_type(md.data_type),
-                     ' \u00b7 '.join(x for x in (md.comment, bx.name) if x), bx.path, None, _member_key(bx, md)))
+            if md.section != 'RETURN':                  # named as the function, which is found by its name
+                add(_rank(words, md.display, md.comment),
+                    _hit('member', md.display, iface.tia_type(md.data_type),
+                         ' \u00b7 '.join(x for x in (md.comment, bx.name) if x), bx.path, None, _member_key(bx, md)))
         for net, title in dict.fromkeys((r.network, r.net_title) for r in [*bx.refs, *bx.calls]):
             if title:
                 add(_rank(words, title), _network_hit(bx, net, title, _block_text(bx.kind, bx.number)))
