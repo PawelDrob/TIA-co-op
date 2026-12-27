@@ -35,7 +35,7 @@ JUMPS = os.path.join(HERE, 'fixtures', 'Jumps.s7dcl')
 # The files whose colours the palette holds: each must keep none of its own.
 SOURCES = ['TiaChangeReports/render_lad.py', 'TiaChangeReports/scl_colours.py', 'TiaChangeReports/page.py',
            'TiaChangeReports/xref_ui.py', 'TiaChangeReports/packed.py', 'TiaChangeReports/viewer/view.py',
-           'TiaChangeReports/hmi.css',
+           'TiaChangeReports/viewer/find.py', 'TiaChangeReports/hmi.css',
            'TiaHmiGenerator/hmipreview/static/ldiff.css', 'TiaHmiGenerator/hmipreview/static/rail.css',
            'TiaHmiGenerator/hmipreview/static/rail.js']
 ROOT = os.path.dirname(os.path.dirname(HERE))

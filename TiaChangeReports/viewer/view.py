@@ -28,6 +28,7 @@ from TiaChangeReports.render_lad import Layout
 from TiaChangeReports.s7dcl import LANG, parse_block, scl_lines
 from TiaChangeReports.simaticml import parse_interface
 from TiaChangeReports.source import REPO_MARKS, FolderSnapshot, from_file, name_of, plc_device
+from TiaChangeReports.viewer import find
 
 EXTENSIONS = ('.s7dcl', '.xml')
 NO_MARKS = SimpleNamespace(status={}, other={})   # a network's diff with nothing changed
@@ -423,9 +424,10 @@ def program_page(folder, theme=None, xref_enabled=True):
     body.append('<button type="button" class="top" title="Back to top" aria-label="Back to top"></button>')
 
     rail_html = (rail.nav_html(top) + LAUNCHER + LOADING % n + '<script>%s</script>' % WAIT_JS) if n else ''
-    frag = '<div class="ldiff prog" data-page><style>%s</style>%s%s%s<script>%s</script></div>' % (
-        themes.css(theme, page=True) + CSS + (RAIL_CSS if rail_html else '') + DRAWING_CSS,
-        rail_html, ''.join(body), entries or '', packed.JS + JS + (RAIL_JS if rail_html else ''),
+    finds = find.data_html([(rel, blk) for _, _, _, rel, blk, _ in blocks], [tbl for _, _, tbl in tables], index) if n else ''
+    frag = '<div class="ldiff prog" data-page><style>%s</style>%s%s%s%s<script>%s</script></div>' % (
+        themes.css(theme, page=True) + CSS + (RAIL_CSS + find.CSS if rail_html else '') + DRAWING_CSS,
+        rail_html, ''.join(body), entries or '', finds, packed.JS + JS + (find.JS + RAIL_JS if rail_html else ''),
     )
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
             'initial-scale=1"><title>%s</title><style>%s</style></head><body><main><header class="phead"><h1>%s</h1>'
