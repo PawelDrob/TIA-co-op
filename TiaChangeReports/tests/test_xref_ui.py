@@ -118,6 +118,15 @@ class XrefInBrowser(unittest.TestCase):
             self.assertEqual(got['ladder'], ['#"fall zur\u00fcck"."x y"', '#"fall zur\u00fcck"', '#"fall zur\u00fcck"."x y"',
                                              '#\u00fcbung'])
 
+    def test_declared_in_shows_the_row_of_a_member_in_a_struct(self):
+        got = self._run(self._names_page(), """async function(){
+            var x=[].filter.call(document.querySelectorAll('table.scl .xr'),function(e){return e.textContent=='x'})[0];
+            x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+            await new Promise(function(f){setTimeout(f,60)});document.querySelector('.xrdef').click();
+            await new Promise(function(f){setTimeout(f,60)});var row=document.querySelector('.xr-flash');
+            return [row.cells[0].textContent.trim(),row.offsetHeight>0]}""")
+        self.assertEqual(got, ['x', True])
+
     def test_report_scl_click_shows_local_copy_and_no_xref_flag(self):
         before = os.path.join(self.dir, 'b')
         after = os.path.join(self.dir, 'a')
