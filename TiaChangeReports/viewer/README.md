@@ -25,7 +25,8 @@ Opens one PLC block export — or exports an entire PLC program folder — into 
 - **Whole-program HTML export:** Give an exported project or PLC folder instead of a single file to export every PLC
   block, UDT, and PLC tag table into one self-contained HTML page with a collapsible TIA project tree sidebar, a search,
   and clickable project-wide cross-references that jump directly across blocks and tag tables. A click on the name of a
-  called FB or FC opens it, in a ladder and in text.
+  called FB or FC opens it, in a ladder and in text. A block with networks opens at them: its interface is folded above
+  them until you click its header or press E. Print, and `?all` at the end of the address, show everything.
 - Searches that page, in the box above the tree or with `Ctrl+K` or `/`: an object by letters of its name in order, its
   number (`FB120`), its title or its comment; a PLC tag, a user constant or a member by its name, address or value, and
   comment; a network by its title. An address (`%IW10`, `M3.4`) finds every tag that shares its memory and every network
