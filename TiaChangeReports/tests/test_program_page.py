@@ -89,16 +89,8 @@ class Parts(unittest.TestCase):
         self.assertEqual(xref_ui.parts_html(iter(())), '')
 
 
-class WholeProgramPage(InBrowser):
-    """What a person does on the page."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls._tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls._tmp.cleanup)
-        plant = make_plant(cls._tmp.name)
-        cls.plant, cls.html = plant, view.program_page(plant)[0]
+class OnThePage(InBrowser):
+    """What a script does on a page of a whole program (html), what it returns."""
 
     # Opens an object, and waits until it shows
     OPEN = """function open(key){location.hash='#'+encodeURIComponent(key);return wait(function(){
@@ -115,6 +107,18 @@ class WholeProgramPage(InBrowser):
                         % (self.OPEN, body), query)
         self.assertFalse(isinstance(got, dict) and 'err' in got, got)
         return got
+
+
+class WholeProgramPage(OnThePage):
+    """What a person does on the page."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        plant = make_plant(cls._tmp.name)
+        cls.plant, cls.html = plant, view.program_page(plant)[0]
 
     def test_the_lookup_and_the_list_of_keys_show_whole_names(self):
         cut = """[].filter.call(document.querySelectorAll('.lch li .nm'),function(n){return n.scrollWidth>n.clientWidth})

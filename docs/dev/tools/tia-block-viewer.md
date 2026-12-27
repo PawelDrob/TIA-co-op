@@ -4,7 +4,7 @@ title: Block viewer internals
 description: How the block viewer draws one .s7dcl or exports a whole PLC program folder into a self-contained HTML with the change report's code, opens it in the default browser with no console, registers for a double-click and, on its own, for Open with on .xml, and what its tests cover.
 tags: [dev, change-reports, plc]
 status: draft
-generated: { by: claude/claude-opus-5-6, at: 2026-12-26T19:56:55-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-26T20:18:48-05:00 }
 ---
 
 # Block viewer internals
@@ -45,6 +45,7 @@ When the CLI receives a directory (`os.path.isdir`), it calls `view.program_page
 - Renders each block in single-column layout (`block_html(..., key=key, xctx=...)`) and each PLC tag table via `_program_tag_section`, ordered in TIA's project tree (`page._folders` + `hmipreview/rail.py` + `RAIL_CSS`/`RAIL_JS`/`WAIT_JS`).
 - Packs what is below each object's header (`packed.py`: raw deflate in base64, unpacked by its own script, as a page about to print cannot wait for the browser's). An object is drawn when it is first shown, all of them for print and with `?all`. `page.JS` sets up what is put in later through `ldiffSetUp`; what does not unpack is said in its place.
 - Embeds the project-wide cross-references unless `--no-xref` is given, so clicking any operand, dotted segment, interface member, or PLC tag jumps directly across blocks and tag tables: the entries of one `xref.ProjectIndex` in the order of their keys (`xref.program_entries`), in packed parts (`xref_ui.parts_html`, `script.xrefpart`), of which a click unpacks the one that holds its tag. A block's `.xctx` holds the keys of the FBs and FCs it calls (`data-xcalls`, from `ProjectIndex.called`): their names in a call open them.
+- Adds what the search finds beside the objects' names (`find.py`): one packed list of tags, constants, members and network titles, read on the first letter. `find.JS` sets `r.ldiffFind`, which `rail.js` asks for the tree's box and for the lookup window; an address is read as `xref.parse_address` reads it.
 
 ## Opening the page
 
@@ -77,6 +78,7 @@ In the report's suite, so a change to the drawing runs them:
 
 - `test_viewer.py`: the drawing against the report, a UDT member's members from the UDT's file (and the report's table without them), an instance DB's and a DB of a UDT's members from both formats, the source and the files it cannot draw, the opening with a stand-in for `os.startfile`, and the registration in a key of the test's own under `HKEY_CURRENT_USER`, removed after. That key comes from `registry_guard.py`, which every test calling the registration uses, the setup window's too: a key opened to write, made or deleted outside it fails the test before it is written.
 - `test_program_page.py`: the page of a whole program in headless Edge or Chrome, skipped without one: the packed objects against the drawings, folds and zoom on them, print, `?all`, a damaged one, every tag's entry against the index, the lookup, and a click on a called block.
+- `test_find.py`: the page's search, in the browser too: what a text finds and in which order, an address against `xref.parse_address`, and what each kind of hit opens.
 - `test_interface_fold.py`: the interface fold of the viewer and of the report, one section or member at a time and all at once by Collapse all, Expand all, C and E, in headless Edge or Chrome, skipped without one.
 
 No test opens a window or the default browser.

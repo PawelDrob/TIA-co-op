@@ -1001,6 +1001,14 @@ function askXref(ctx){
   });
 }
 
+// For a search over the page (viewer/find.py): the cross-references of an operand, written as in the object of a section,
+// and the jump to a place {pageKey, net, line, memberKey}
+r.ldiffAsk=function(sec,op){
+  var h=xhost(sec),k=normOp(op);
+  if(k)askXref({key:k,blk:h.getAttribute('data-xblk')||'',dev:h.getAttribute('data-xdev')||'',side:'a'});
+};
+r.ldiffJump=jumpTo;
+
 bCls.onclick=closeOverlay;
 bBack.onclick=goBack;
 bFwd.onclick=goFwd;
