@@ -505,7 +505,7 @@ function revealInSection(sec,net,line,member){
     var tr=sec.querySelector('tr[data-row-xr="'+CSS.escape(member)+'"]');
     if(tr){
       var nw=tr.closest('.nw');if(nw){nw.classList.remove('fold');nw.classList.add('all')}
-      var tbl=tr.closest('table.itf');if(tbl&&tbl.ldiffFold)tbl.ldiffFold(true);
+      var tbl=tr.closest('table.itf');if(tbl&&tbl.ldiffFold)tbl.ldiffFold(false);
       flashEl(tr);return true;
     }
   }
