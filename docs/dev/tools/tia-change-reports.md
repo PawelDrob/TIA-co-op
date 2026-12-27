@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude/claude-opus-5-6, at: 2026-12-26T00:25:01-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-26T23:01:45-05:00 }
 ---
 
 # TiaChangeReports internals
@@ -101,8 +101,9 @@ Each cause prints with its kind: a reader that reads a format otherwise, a field
 | `beside.py` | What a network's file holds and the report does not read, beside a change it shows |
 | `render_lad.py`, `verify.py` | The drawing and its self-check |
 | `page.py` | The page or fragment: summary, block sections, project tree, script |
-| `xref.py`, `xref_ui.py` | Offline PLC tag cross-references (direct, child, parent, bit/slice/AT overlap, interface and instance propagation) and the shared focus-style overlay UI |
-| `kept.py` | A folder read again and again while agents write it, for the [VS Code extension's worker](tia-vscode.md#the-project-kept): what was read of a file until it changes; `xref.KeptIndex` keeps the cross-references so, of such a folder and of the two sides of a comparison (`Side`) |
+| `xref.py`, `xref_ui.py` | Offline PLC tag cross-references (direct, child, parent, bit/slice/AT/pointer overlap, interface and instance propagation), what of a block they do not cover, and the shared focus-style overlay UI |
+| `crossref\` | [Cross-references for an agent](#cross-references-for-an-agent) |
+| `kept.py` | A folder read again and again while agents write it, for the [VS Code extension's worker](tia-vscode.md#the-project-kept) and `crossref\`: what was read of a file until it changes; `xref.KeptIndex` keeps the cross-references so, of such a folder and of the two sides of a comparison (`Side`) |
 | `scl_colours.py` | The words of an SCL line in the colours of TIA's SCL editor |
 | `theme.py` | The palette, its pairs and its block for a page; the theme a page is drawn in |
 | `vscode_theme.py` | A VS Code color theme read onto the palette, and its pairs held readable |
@@ -281,9 +282,37 @@ What the VS Code extension that shows the report, `TiaVsCode\`, builds on:
 - **A cache of fragments free of the theme:** the extension draws fragments in `--theme tia` and lays a theme's block over them, in the page's head, before the fragment's own styles. `python -m TiaChangeReports.vscode_theme <file>` writes that block, `@media screen{.ldiff{...}}` (`theme.block`), every name, specificity 0,1,0, so that it wins wherever it stands. `test_theme.ATrialPalette.test_the_block_over_a_fragment_in_tias_theme` holds that a fragment so drawn follows the theme in Edge.
 - **Its own stylesheet** may instead set the names from `var(--vscode-...)` (*A host gives a theme*); that takes no token colours, which a webview is not given.
 
+## Cross-references for an agent
+
+`TiaChangeReports\crossref\` answers where a name is used in a project repo, for the bridge's `cross_reference` ([its process](tia-bridge.md#tools)) or at a prompt: `python -m TiaChangeReports.crossref <project repo> <name>...`. It reads the working tree on a kept index (`kept.py`, `xref.KeptIndex`), so an answer holds what was written a moment before.
+
+| File | What |
+|---|---|
+| `names.py` | What a name stands for, quoted as in the code or not: a tag, an address, a member of a DB, block or data type, a block by its name or number, an HMI tag; a pattern; names like one nothing has |
+| `uses.py` | Its uses, sorted from the hits of `xref.py` into what gives it its value, what hands it on in-out, and what reads it; of a block its calls and instances, of a data type everything of it |
+| `hmi.py` | The HMI tags that link a PLC tag, and what uses those: a property, an animation, a function of an event, a field in a text, a script |
+| `project.py` | The project kept between questions, the line of a network in its file, and what no reader reads |
+| `say.py` | The answer: short for a conversation, whole a line for each place |
+| `__main__.py` | The prompt, and `--serve` for the bridge |
+
+**What an agent rests on.** It may delete what an answer calls unused, so an answer never passes over what it does not know:
+
+- **No answer knows less than a text search.** A name in a block's text that is in nothing read of that block (`BlockXref.unplaced`), as the data type in `TypeOf(#v) = "typeX"`, is in `named` with its line, so a construct no reader knows yet is told too. Comments, strings and a block's own quoted members are no such name.
+- **A name that no export declares any more,** as the old one after a rename, is answered with whatever still has it: code, a call, a declaration. `found: false` is then the proof that nothing does.
+- **A declaration is a use:** of a constant in an array's bounds, a string's length or a start value; of a data type by a member, an array DB, a `REF_TO` or a function's return value.
+- **What no reader reads is told.** `xref.py` keeps, of each block, the networks in a language without a reader (GRAPH) and the lines of a LAD network it reads nothing from, with the operands they name (`BlockXref.unread`); a block with no network at all is know-how protected; a file that does not read keeps why (`KeptIndex.unread`). Watch and force tables, technology objects, a PLC's alarm texts and the files that do not read are searched as text. A use found so is in `named`, not in `writes` or `reads`, as how it is used is not known; `notRead` names what no answer covers: those blocks and files, the objects the last `full_export` failed on (`.tiabridge-export.json`), and the HMI where the exports hold no tag table of one, as a WinCC Unified panel is never exported. `exported` is when that `full_export` was, or that none is recorded.
+- **An access by address counts.** A pointer (`P#DB10.DBX0.0 BYTE 4`) is an access of the memory it points to. A DB is used where its number is, or an offset (`"Data".DBW4`), and by an HMI tag on its address; asked for one member, the answer names those, as no export tells the offsets. Nor does one tell how long a PLC tag of a data type is: of an address behind one it says so.
+- **An instance is not its FB.** A member of an instance takes its value from the calls with that instance, and only those (`xref._collect_upward`, `instances`); an element of an array of instances is one too.
+- **Nothing is cut in silence.** A list says how many places it leaves out, and the file in `all` has every one.
+- **What no export can tell stays with the user,** and the tool's description says to tell them: software units, HMI alarms, recipes, faceplates, alarm and trend views, what a SCADA or another PLC accesses. An address computed at run time (`PEEK`, `POKE`, indirect in STL) is found only where it names the DB; what is done through a reference (`REF()`) is not followed, and told as passed on.
+- **What is no use is left out:** a library type's released version, exported beside it to compare, and the places a library type has in common with its block in the project, told once.
+
+`tests\test_crossref.py` holds each kind of name and use on one made-up line, with the lines read back from the files; `tests\test_xref_unread.py` what the engine tells of what it does not read.
+
 ## Who calls it
 
 - **TiaBridge's `change_report`:** `--git <repo> REV1 REV2 --json`.
+- **TiaBridge's `cross_reference`:** `python -m TiaChangeReports.crossref --serve` (above).
 - **TiaArchiveCompare's runner:** two export folders, through junctions named after the inputs, as the report names a side by its folder.
 
 `--json` prints one object: `page`, `before`, `after` and `blocks`, and where they apply `plcTags`, `hmi`, `skipped`, `unmatched` and `png`.
