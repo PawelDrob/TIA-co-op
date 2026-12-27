@@ -182,6 +182,17 @@ def object_what(bx):
                                  'library type' if bx.is_library else '') if x)
 
 
+def numbers(them):
+    """1, 2, 5-7"""
+    runs = []
+    for n in sorted(set(them)):
+        if runs and runs[-1][1] == n - 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ', '.join('%d' % a if a == b else '%d-%d' % (a, b) for a, b in runs)
+
+
 def said(comment):
     return '"%s"' % ' '.join(comment.split()) if comment else ''
 

@@ -20,7 +20,7 @@ from typing import Optional
 
 from .. import s7dcl, xref
 from ..iface import tia_type
-from .names import block_label, does_not_read, object_what, quoted, said, tag_what
+from .names import block_label, does_not_read, numbers, object_what, quoted, said, tag_what
 
 CODE = 160                                          # characters of a line of code given
 TITLES = {'tags': 'tag', 'writes': 'write', 'passed': 'passed on', 'reads': 'read', 'calledWith': 'called with it',
@@ -414,7 +414,7 @@ def _block(project, s):
         callee = idx.callee(bx, cs)
         name = block_label(callee) if callee is not None else '%s (no such block in the exports)' % cs.callee_name
         callees.setdefault(name, []).append(cs.network)
-    out.lists['calls'] = [Line('%s, network%s %s' % (name, 's' * (len(set(nets)) > 1), _numbers(nets)))
+    out.lists['calls'] = [Line('%s, network%s %s' % (name, 's' * (len(set(nets)) > 1), numbers(nets)))
                           for name, nets in callees.items()]
     out.note = '' if bx.networks else 'its export holds no network: know-how protected, or empty'
     out.named = _named(project, s.device, [xref.TagPath('global', bx.name.casefold())], {}, bx.name)
@@ -430,17 +430,6 @@ def _calls(sites, name):
             text = 'with ' + instance if instance else 'calls it'
             _add(rows, caller, Place(cs.network, cs.net_title, cs.line, text, instance or name))
     return _merged(rows)
-
-
-def _numbers(nets):
-    """1, 2, 5-7"""
-    runs = []
-    for n in sorted(set(nets)):
-        if runs and runs[-1][1] == n - 1:
-            runs[-1][1] = n
-        else:
-            runs.append([n, n])
-    return ', '.join('%d' % a if a == b else '%d-%d' % (a, b) for a, b in runs)
 
 
 def _of_type(idx, target):

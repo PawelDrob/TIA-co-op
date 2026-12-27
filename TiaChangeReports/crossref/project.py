@@ -9,21 +9,24 @@
                   alarm texts, and the blocks and tag tables that do not read. They are searched as text
   Lines           a network's line in its block's file, which an agent opens there
 """
+import bisect
 import datetime
 import json
 import os
 import re
 from html import unescape
+from itertools import accumulate
 
 from .. import s7dcl, xref
 from ..kept import KeptFolder
 from .hmi import Hmi
-from .names import block_label
+from .names import block_label, numbers
 
 EXPORT_RECORD = '.tiabridge-export.json'            # TiaBridge writes it at the end of a full export; git ignores it
 NOT_RECORDED = 'no full_export recorded here: an object never exported is in no answer'
 NO_HMI = 'no tag table in the exports, so no use on a panel is told (WinCC Unified is never exported)'
 OTHER_FOLDERS = ('watchtables', 'forcetables', 'technology', 'alarms', 'supervisions')      # under plc\[<device>\]
+_WORD = re.compile(r'\w+')
 _XML_NETWORK = re.compile(r'<SW\.Blocks\.CompileUnit\b')
 
 
@@ -95,7 +98,7 @@ class Record:
 class Others:
     def __init__(self, project):
         self._project = project
-        self._texts = {}                            # path -> (stamp, text)
+        self._texts = {}            # path -> (stamp, text, where each line of the file begins in it, its words)
 
     def _paths(self):
         for path in self._project.folder.found():
@@ -109,25 +112,51 @@ class Others:
         stamp = self._project.folder.stamp(path)
         if self._texts.get(path, (None,))[0] != stamp:
             try:
-                text = unescape(self._project.folder.read(path) or '')
+                lines = [unescape(x) for x in (self._project.folder.read(path) or '').split('\n')]
             except (OSError, ValueError):
-                text = ''
-            self._texts[path] = stamp, text
-        return self._texts[path][1]
+                lines = []
+            text = '\n'.join(lines)
+            self._texts[path] = (stamp, text, [0, *accumulate(len(x) + 1 for x in lines)],
+                                 {x.casefold() for x in _WORD.findall(text)})
+        return self._texts[path][1:]
 
     def naming(self, asked, of=None):
-        """[str]: the files whose text names one of asked, TagPaths; a block that does not read, where it names the DB
-        or tag at least, as what follows the name there is not read, or of, the block or data type itself."""
-        whole = [_pattern(t) for t in asked]
-        roots = [_pattern(xref.TagPath(t.scope, t.root, addr=t.addr)) for t in asked]
-        roots += [re.compile(r'(?<!\w)%s(?!\w)' % re.escape(of), re.I)] if of else []
+        """[str]: each text in these files that names one of asked, TagPaths, with its lines; of a block that does not
+        read the first place that names the DB or tag at least, as what follows the name there is not read, or of, the
+        block or data type itself."""
+        whole = [_Sought(t.root, _pattern, t) for t in asked]
+        names = dict.fromkeys(xref.TagPath(t.scope, t.root, addr=t.addr) for t in asked)
+        roots = [_Sought(t.root, _pattern, t) for t in names]
+        roots += [_Sought(of, _word, of)] if of else []
         out = []
         for path, unread in self._paths():
-            text = self._text(path)
-            found = next((m for p in (roots if unread else whole) for m in [p.search(text)] if m), None)
-            if found:
-                out.append('%s%s: %s' % (path, ' (does not read)' if unread else '', ' '.join(found.group(0).split())))
+            text, begins, words = self._text(path)
+            found = sorted((m.start(), ' '.join(m.group(0).split())) for x in (roots if unread else whole)
+                           for m in x.places(text, words))
+            lines = {}                              # what is written -> the lines it stands on
+            for at, name in found[:1] if unread else found:
+                lines.setdefault(name, set()).add(bisect.bisect_right(begins, at))
+            where = path + ' (does not read)' * unread
+            out += ['%s, line%s %s: %s' % (where, 's' * (len(on) > 1), numbers(on), name) for name, on in lines.items()]
         return out
+
+
+class _Sought:
+    """What finds a name, made only for a text that has its words: thousands may be asked for."""
+
+    def __init__(self, name, make, of):
+        self._words, self._make, self._of = {x.casefold() for x in _WORD.findall(name)}, make, of
+        self._pattern = None
+
+    def places(self, text, words):
+        if not self._words <= words:
+            return ()
+        self._pattern = self._pattern or self._make(self._of)
+        return self._pattern.finditer(text)
+
+
+def _word(name):
+    return re.compile(r'(?<!\w)%s(?!\w)' % re.escape(name), re.I)
 
 
 def _pattern(tag):
