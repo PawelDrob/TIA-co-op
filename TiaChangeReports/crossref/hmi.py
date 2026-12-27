@@ -160,9 +160,11 @@ class Hmi:
         return [t for t in self.tags if t.name.casefold() == name.casefold()]
 
     def linked(self, asked):
-        out = []
+        out, by_name = [], {}                       # not every tag is compared with every one asked
+        for want in asked:
+            by_name.setdefault(want.scope == 'address' or want.root, []).append(want)
         for t in self.tags:
-            for want in asked if t.plc is not None else ():
+            for want in by_name.get(t.plc.scope == 'address' or t.plc.root, ()) if t.plc is not None else ():
                 match = xref.match_tags(want, t.plc)
                 if match:
                     rest = want.segs[len(t.plc.segs):] if match == 'parent' and want.scope == 'global' else ()

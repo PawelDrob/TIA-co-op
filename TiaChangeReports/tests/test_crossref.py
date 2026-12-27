@@ -400,9 +400,9 @@ class Uses(Project):
                   'plc/watchtables/Other.xml': '<Document><Name>"LineData".Totals</Name><Text>see LineData.Total</Text></Document>'})
         answer = self.answer('LineData.Total', 'Belt_K')
         self.assertEqual(answer['items'][0]['named'], [
-            'Sequence [FB], network 1 (GRAPH, not read here): "LineData".Total', 'plc/technology/Axis.xml: LineData.Total',
-            'plc/watchtables/Start-up.xml: "LineData".Total', 'plc/blocks/Cut.s7dcl (does not read): "LineData"'])
-        self.assertEqual(answer['items'][1]['named'], ['plc/blocks/Cut.s7dcl (does not read): "Belt_K"'])
+            'Sequence [FB], network 1 (GRAPH, not read here): "LineData".Total', 'plc/technology/Axis.xml, line 1: LineData.Total',
+            'plc/watchtables/Start-up.xml, line 1: "LineData".Total', 'plc/blocks/Cut.s7dcl (does not read), line 11: "LineData"'])
+        self.assertEqual(answer['items'][1]['named'], ['plc/blocks/Cut.s7dcl (does not read), line 10: "Belt_K"'])
         self.assertEqual(answer['notRead'], ['does not read: plc/blocks/Cut.s7dcl', 'logic in GRAPH: Sequence [FB]', NO_HMI])
 
     def test_a_block_a_type_and_a_member_of_one_that_no_reader_reads_names(self):
@@ -413,11 +413,24 @@ class Uses(Project):
             'statStep : Int', 'instDrive : _.Drive').split('    END_NETWORK')[0]})
         named = {name: self.ask(name).get('named') for name in ('Drive', 'typeDrive', 'typeDrive.Speed', 'typeDrive.Run')}
         self.assertEqual(named, {
-            'Drive': ['Sequence [FB], network 1 (GRAPH, not read here): "Drive"', 'plc/blocks/Cut.s7dcl (does not read): Drive'],
-            'typeDrive': ['plc/blocks/Cut.s7dcl (does not read): typeDrive'],
+            'Drive': ['Sequence [FB], network 1 (GRAPH, not read here): "Drive"', 'plc/blocks/Cut.s7dcl (does not read), line 15: Drive'],
+            'typeDrive': ['plc/blocks/Cut.s7dcl (does not read), line 12: typeDrive'],
             'typeDrive.Speed': ['Sequence [FB], network 1 (GRAPH, not read here): "LineData".Infeed.Speed',
-                                'plc/blocks/Cut.s7dcl (does not read): typeDrive'],
-            'typeDrive.Run': ['plc/blocks/Cut.s7dcl (does not read): typeDrive']})
+                                'plc/blocks/Cut.s7dcl (does not read), line 12: typeDrive'],
+            'typeDrive.Run': ['plc/blocks/Cut.s7dcl (does not read), line 12: typeDrive']})
+
+    def test_every_place_a_watch_table_names(self):
+        names = ['"LineData".Lanes[2].Speed', '"LineData".Total', '"LineData".Infeed.Speed', '"LineData".Infeed.Run',
+                 '"LineData".Lanes[2].Speed', '"LineData".Total', '"LineData".Total', 'LineData.Total', '"start PB-1"']
+        table = ['<Document>', '<Comment>start&#xD;&#xA;up</Comment>', *('<Name>%s</Name>' % x.replace('"', '&quot;') for x in names),
+                 '<Comment>', '"LineData".Total</Comment>', '</Document>']
+        self.put({'plc/watchtables/Start-up.xml': '\n'.join(table),
+                  'plc/tags/Desk.xml': _tag_table_xml('Desk', [('Start PB-1', 'Bool', '%I9.0', '')], [])})
+        file = 'plc/watchtables/Start-up.xml, line'
+        self.assertEqual({x: self.ask(x)['named'] for x in ('typeDrive.Speed', 'LineData.Total', 'LineData.Infeed.Speed', 'Start PB-1')}, {
+            'typeDrive.Speed': [file + 's 3, 7: "LineData".Lanes[2].Speed', file + ' 5: "LineData".Infeed.Speed'],
+            'LineData.Total': [file + 's 4, 8-9, 13: "LineData".Total', file + ' 10: LineData.Total'],
+            'LineData.Infeed.Speed': [file + ' 5: "LineData".Infeed.Speed'], 'Start PB-1': [file + ' 11: "start PB-1"']})
 
     def test_a_constant_in_a_declaration(self):
         self.put({'plc/tags/Const.xml': _tag_table_xml('Const', [], [('MAX_LANES', 'Int', '2', ''), ('SPARE', 'Int', '1', '')]),
