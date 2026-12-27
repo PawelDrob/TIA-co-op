@@ -3,6 +3,9 @@ the standalone Block Viewer, VS Code TIA Viewer, and VS Code TIA Diff tab.
 
 Every colour comes from TiaHmiGenerator/hmipreview/static/tia-theme.css (checked by test_theme.py).
 No inline event handlers and no fetch() calls (compatible with VS Code webview CSP)."""
+import json
+
+from . import packed
 from .xref import encode_payload
 
 # Focus-style full-viewport overlay (z-index 36: stacks cleanly over Network Focus .fcs at 35).
@@ -89,14 +92,16 @@ CSS = """
 @media print{.ldiff .xrfs{display:none!important}}
 """
 
-# Shared JS: lazy hydration of SCL/STL/FBD/interface/PLC-tag operands, gzipped .xrefdata decoding or VS Code RPC,
+# Shared JS: lazy hydration of SCL/STL/FBD/interface/PLC-tag operands, the entries of .xrefdata (gzip), of the
+# .xrefpart of a large page (parts_html) or by VS Code RPC,
 # Focus-style overlay with history, access/scope/diff/text filtering, keyboard nav, and jump-to-location reveal.
 JS = r"""
 (function(){
 var r=document.currentScript&&document.currentScript.closest('.ldiff');
 if(!r)return;
-var dataEl=r.querySelector('script.xrefdata'),hasHost=!!window.tiaVsCode;
-if(!dataEl&&!hasHost)return;
+var dataEl=r.querySelector('script.xrefdata'),hasHost=!!window.tiaVsCode,
+ parts=[].slice.call(r.querySelectorAll('script.xrefpart')),read=[];
+if(!dataEl&&!parts.length&&!hasHost)return;
 var de=document.documentElement,store=null,decoding=null,reqSeq=0,pending=null;
 var hist=[],hPos=-1,curData=null,curCtx=null,curSel=-1,visibleHits=[],prevOv='',prevFocus=null,originY=0;
 var xrSid='xr-'+Math.random().toString(36).slice(2),inXrHist=false,xrDepth=0,ignorePop=false;
@@ -437,6 +442,16 @@ function hydrateSection(sec){
       }
     });
   });
+}
+
+// The entry of a key in a page that holds them in parts, in the order of their keys: a part begins with data-from. The
+// parts read last are kept, not all, as those of a large program are 100 MB and more
+function partEntry(k){
+  var a=0,b=parts.length-1;
+  while(a<b){var m=(a+b+1)>>1;if(parts[m].getAttribute('data-from')<=k)a=m;else b=m-1}
+  var p=read.filter(function(x){return x.at==a})[0];
+  if(!p){p={at:a,entries:JSON.parse(r.ldiffUnpack(parts[a]))};read=[p].concat(read.slice(0,7))}
+  return p.entries[k];
 }
 
 function loadStore(){
@@ -957,10 +972,11 @@ function askXref(ctx){
     window.tiaVsCode.postMessage({type:'tia-xref',id:id,key:ctx.key,blk:ctx.blk,dev:ctx.dev,side:ctx.side});
     return;
   }
-  loadStore().then(function(st){
-    if(!st||!st.entries)return;
+  (parts.length?Promise.resolve():loadStore()).then(function(st){
+    if(!parts.length&&(!st||!st.entries))return;
+    function find(k){return parts.length?partEntry(k):st.entries[k]}
     var ek=(ctx.key[0]=='#'?ctx.blk+'|'+ctx.key:(ctx.dev||'')+'|'+ctx.key);
-    var entry=st.entries[ek]||st.entries['|'+ctx.key];
+    var entry=find(ek)||find('|'+ctx.key);
     if(!entry){
       entry={key:ctx.key,display:ctx.key,def:null,hits:[],limits:'No cross-reference entry recorded for this operand.'};
     }
@@ -1041,6 +1057,30 @@ if(r.querySelector('.rail')&&!r.classList.contains('flat')){
 }
 })();
 """
+
+
+PART = 1 << 18              # characters of JSON a part holds: read in some ms on the first click that asks for one
+
+
+def parts_html(entries):
+    """The entries of a large page, (key, entry) in the order of their keys by UTF-16 (xref.program_entries), in packed
+    parts: a click unpacks the part that holds its tag, not all of them."""
+    out, held, size, first = [], [], 0, None
+
+    def close():
+        out.append(packed.pack('{%s}' % ','.join(held), 'xrefpart', **{'from': first}))
+    for key, entry in entries:
+        text = '%s:%s' % (json.dumps(key, ensure_ascii=False), json.dumps(entry, separators=(',', ':'), ensure_ascii=False))
+        if held and size + len(text) > PART:
+            close()
+            held, size = [], 0
+        if not held:
+            first = key
+        held.append(text)
+        size += len(text)
+    if held:
+        close()
+    return ''.join(out)
 
 
 def data_html(payload):

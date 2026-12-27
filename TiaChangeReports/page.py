@@ -143,9 +143,12 @@ CSS += """
 # (a tall ladder in focus); on the page nothing scrolls at fit. n.ldiffFit goes back to the start.
 # n.ldiffHalves: a text network's two tables, made in focus, take the place of the drawings for the scroll sync, the
 # lead and the way back to the start; a text has no zoom.
+# What a script does to each drawing goes through ldiffSetUp(r, f): f on the report's root now, and on the section of an
+# object whose drawing is put in later (r.ldiffSet: the page of a whole program, packed.py).
 JS = """
+function ldiffSetUp(r,f){f(r);(r.ldiffSet=r.ldiffSet||[]).push(f)}
 (function(){var r=document.currentScript&&document.currentScript.closest('.ldiff');if(!r)return;
-r.querySelectorAll('.nw').forEach(function(n){
+ldiffSetUp(r,function(o){o.querySelectorAll('.nw').forEach(function(n){
  var ss=[].slice.call(n.querySelectorAll('.pb svg.lad')),pb=n.querySelectorAll('.pb'),z=0,wide=1,tall=1,lead=null;
  ss.forEach(function(s){wide=Math.max(wide,+s.getAttribute('width'));tall=Math.max(tall,+s.getAttribute('height'))});
  ss.forEach(function(s){var g=tall-s.getAttribute('height');if(g)s.style.setProperty('--mb','min('+g+'px,'+100*g/wide+'%)')});
@@ -186,7 +189,7 @@ r.querySelectorAll('.nw').forEach(function(n){
   p.onscroll=function(){if(lead&&lead!=p)return;
    pb.forEach(function(q){if(q!=p){q.scrollLeft=p.scrollLeft;q.scrollTop=p.scrollTop}})}})}
  inStep();n.ldiffHalves=function(t){ss=t;pb=t.map(function(x){return x.closest('.pb')});inStep()};
- n.querySelectorAll('tr.skip').forEach(function(t){t.onclick=function(){n.classList.add('all')}})});
+ n.querySelectorAll('tr.skip').forEach(function(t){t.onclick=function(){n.classList.add('all')}})})});
 })();
 """
 
@@ -270,7 +273,7 @@ function minimaps(n){var zm=n.classList.contains('zoom');
   function go(e){var b=m.getBoundingClientRect();p.scrollLeft=(e.clientX-b.left)/k-p.clientWidth/2;
    p.scrollTop=(e.clientY-b.top)/k-p.clientHeight/2}
   m.addEventListener('mousedown',function(e){if(e.button)return;e.preventDefault();go(e);drag={go:go}})})}
-r.querySelectorAll('.nw').forEach(function(n){
+ldiffSetUp(r,function(o){o.querySelectorAll('.nw').forEach(function(n){
  var t=n.querySelector('.nwt');if(t)t.addEventListener('click',function(){n.classList.toggle('fold')});
  n.querySelectorAll('.pb').forEach(function(p){
   p.addEventListener('scroll',function(){if(p._mm)p._mm()});
@@ -278,7 +281,7 @@ r.querySelectorAll('.nw').forEach(function(n){
    if(e.clientX>=o.left+p.clientLeft+p.clientWidth||e.clientY>=o.top+p.clientTop+p.clientHeight)return;e.preventDefault();p._moved=false;
    drag={p:p,x:e.clientX,y:e.clientY,l:p.scrollLeft,t:p.scrollTop,moved:false}});
   p.addEventListener('click',function(e){if(p._moved){p._moved=false;e.stopPropagation()}},true)});
- n.addEventListener('ldiffzoom',function(){minimaps(n)})});
+ n.addEventListener('ldiffzoom',function(){minimaps(n)})})});
 r.querySelectorAll('section.blk').forEach(function(s){var f=s.querySelector('.bh .fa');if(!f)return;
  f.querySelectorAll('button').forEach(function(b,k){b.onclick=function(){s.querySelectorAll('.nw').forEach(function(n){
   if(n.querySelector('.nwt'))n.classList.toggle('fold',!k)});
@@ -317,12 +320,12 @@ function lay(t){var rows=[].slice.call(t.rows),shut=[];
   x.classList.toggle('mf-pa',n<rows.length&&lvl(rows[n])>v);if(!x.classList.contains('mf-pa'))return;
   w=x.cells[0].querySelector('.tw');if(w)w.textContent=x.classList.contains('mf-shut')?'\\u25b6':'\\u25bc';
   if(x.classList.contains('mf-shut'))shut.push({v:v,x:x})})}
-r.querySelectorAll('table.itf').forEach(function(t){lay(t);
+ldiffSetUp(r,function(o){o.querySelectorAll('table.itf').forEach(function(t){lay(t);
  t.ldiffFold=function(shut){[].forEach.call(t.rows,function(x){x.classList.toggle('mf-shut',shut&&x.classList.contains('mf-pa'))});
   lay(t)};
  t.addEventListener('click',function(e){
  var c=e.target.closest('td'),x=c&&c.parentNode;if(!x||c!=x.cells[0]||!x.classList.contains('mf-pa')||String(getSelection()))return;
- x.classList.toggle('mf-shut');lay(t)})})})();
+ x.classList.toggle('mf-shut');lay(t)})})})})();
 """
 
 # Back to the top: bottom right, shown once the report's top is half a window above the view and the
