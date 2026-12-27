@@ -1051,6 +1051,18 @@ def layered(name, layers, number=1):
     return doc[:start] + body + doc[doc.index('</Hmi.Screen.ScreenLayer>') + len('</Hmi.Screen.ScreenLayer>'):]
 
 
+def button_event(function, parameter, name):
+    """A button whose press calls a system function, a parameter of it a link, as an export writes one."""
+    return ('<Hmi.Screen.Button ID="7" CompositionName="ScreenItems"><AttributeList><ObjectName>btn</ObjectName></AttributeList>'
+            '<ObjectList><Hmi.Event.Event ID="8" CompositionName="Events"><AttributeList><Name>Press</Name></AttributeList><ObjectList>'
+            '<Hmi.Event.FunctionListEventHandler ID="9" CompositionName="EventHandler"><ObjectList><Hmi.Event.FunctionListEntry ID="A" '
+            'CompositionName="FunctionListEntries"><AttributeList><Name>%s</Name></AttributeList><ObjectList>'
+            '<Hmi.Event.FunctionListEntryParameter ID="B" CompositionName="Parameters"><AttributeList><Name>%s</Name></AttributeList>'
+            '<LinkList><Value TargetID="@OpenLink"><Name>%s</Name></Value></LinkList></Hmi.Event.FunctionListEntryParameter></ObjectList>'
+            '</Hmi.Event.FunctionListEntry></ObjectList></Hmi.Event.FunctionListEventHandler></ObjectList></Hmi.Event.Event></ObjectList>'
+            '</Hmi.Screen.Button>' % (function, parameter, name))
+
+
 class FieldUsesTest(RepoCase):
     """A tag or list named only in a text field is used: by "Used by" and "still used" as by any other link."""
     SILO = [{'kind': 'screen', 'name': 'Silo'}]
@@ -1072,6 +1084,18 @@ class FieldUsesTest(RepoCase):
         by = self.table_without('modeNow', lambda: self.on_screen(fieldinfo()))
 
         self.assertEqual((self.SILO, True), (by['modeNow']['usedAfter'], by['modeNow']['stillUsed']))
+
+    def test_a_tag_only_in_a_button_s_event_is_still_used(self):
+        """A function names its tag in a Value link, as it does the screen it opens: a tag of a screen's name is not used
+        by that."""
+        def on_a_button(function, parameter, name):
+            return lambda: self.repo.export('screen', 'Silo', document('screen', 'Silo', [button_event(function, parameter, name)], Number=1))
+        by = self.table_without('Start', on_a_button('SetBitWhileKeyPressed', 'Tag', 'Start.cmd'))
+        self.assertEqual((self.SILO, True), (by['Start']['usedAfter'], by['Start']['stillUsed']))
+        for function, parameter in (('ActivateScreen', 'Screen name'), ('ShowPopupScreen', 'Name of the screen')):
+            self.fresh()
+            by = self.table_without('Door', on_a_button(function, parameter, 'Door'))
+            self.assertEqual([], by['Door']['usedAfter'])
 
     def test_a_tag_only_in_a_field_is_told_by_its_base_name(self):
         for named, base in (('Motor.speed', 'Motor'), ('Lanes[3].mode', 'Lanes'), ('"Lane[3]".mode', 'Lane[3]')):

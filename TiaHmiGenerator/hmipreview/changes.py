@@ -23,8 +23,8 @@ group an item stands in (diff.GROUP_ROWS) never, as empty there means no group. 
 (diff.TYPE_ROW) nothing folds as an export difference: absent may be an attribute that type does not hold, which no
 export leaves out, and the document does not say which. The object lists the export differences in exportNoise
 [{name, missing: 'before' | 'after', count}] and the export settings when they differ (exportSetting {before, after}).
-Where used: a changed tag lists the drawn documents that link it and the documents with a text field naming it, on
-each side (usedBefore, usedAfter; a deleted tag still used after: stillUsed), a text or graphic list and a template
+Where used: a changed tag lists the drawn documents that link it, a function of an event too, and the documents with a
+text field naming it, on each side (usedBefore, usedAfter; a deleted tag still used after: stillUsed), a text or graphic list and a template
 list theirs (usedBy).
 
 Graphics (project/graphics, sides.graphics): every graphic is an object of kind 'graphic' (device ''), 'same' when
@@ -58,6 +58,7 @@ from dataclasses import dataclass, field
 
 from . import diff as hdiff
 from .kept import Kept
+from .links import SCREEN_LINKS
 from .model import attribute
 from .rules.text import told_lines
 from .sides import DRAWN, GRAPHICS, KIND_DIRS, FolderStamps, data_files, documents, graphic_folder, graphics
@@ -317,9 +318,16 @@ def field_uses(tree):
     return out
 
 
+def function_tags(tree):
+    """[tag] each function of an event names, as written: in a Value link, as it does the screen it opens."""
+    return [n for f in tree.iter('Hmi.Event.FunctionListEntry') for p in f.iter('Hmi.Event.FunctionListEntryParameter')
+            for n in [p.findtext('LinkList/Value/Name')]
+            if n and (attribute(f, 'Name'), attribute(p, 'Name')) not in SCREEN_LINKS]
+
+
 def uses(tree):
-    """{(link kind, name)} a drawn document links, its text fields too: 'Tag' by its HMI tag, 'TextList',
-    'PictureList' (a graphic list), 'Template', 'Picture' (Picture, PictureOff, PictureOn, ...)."""
+    """{(link kind, name)} a drawn document links, its text fields and the functions of its events too: 'Tag' by its HMI
+    tag, 'TextList', 'PictureList' (a graphic list), 'Template', 'Picture' (Picture, PictureOff, PictureOn, ...)."""
     out = set()
     for e in tree.iter():
         if e.get('TargetID') == '@OpenLink':
@@ -332,7 +340,7 @@ def uses(tree):
                 out.add((e.tag, n))
             elif e.tag.startswith('Picture'):
                 out.add(('Picture', n))
-    return out | field_uses(tree)
+    return out | field_uses(tree) | {('Tag', tag_base(n)) for n in function_tags(tree)}
 
 
 # --- compare --------------------------------------------------------------------------------------------------
