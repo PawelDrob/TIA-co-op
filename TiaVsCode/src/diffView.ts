@@ -10,7 +10,9 @@
 //                   is the working tree and it is there. A side at a revision is a resource of REV_SCHEME naming the
 //                   file's blob there (git.blob), its text from git; a side that has no such file is empty. As the
 //                   resource names the blob, not the revision, a raw diff opened after a stage or a commit shows the
-//                   text as it is then, not a document VS Code keeps of an earlier one
+//                   text as it is then, not a document VS Code keeps of an earlier one. It asks for the text editor
+//                   (override: false): VS Code opens a diff in the default editor of its files too, which for an
+//                   export is the TIA Viewer
 //   diffPage(fragment, layout, notes) -> the page's body: the bar, the notes, the fragment and the bar's script
 //   notes(manifest, object)     -> the notes of the comparison the fragment does not hold: the files it changed that
 //                   the report does not read (otherFiles), and those it does not compare (notCompared) but the
@@ -272,7 +274,7 @@ export class DiffPanel implements vscode.Disposable {
             ? vscode.Uri.file(file) : revUri(cmp.top, await blob(cmp.top, cmp.rev2, after), after);
         const left = revUri(cmp.top, await blob(cmp.top, cmp.rev1, before), before);
         return vscode.commands.executeCommand('vscode.diff', left, right,
-            `${path.posix.basename(after)} (${cmp.manifest.before} ↔ ${cmp.manifest.after})`);
+            `${path.posix.basename(after)} (${cmp.manifest.before} ↔ ${cmp.manifest.after})`, { override: false });
     }
 
     dispose(): void {
