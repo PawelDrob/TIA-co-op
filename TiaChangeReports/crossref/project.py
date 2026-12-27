@@ -214,7 +214,6 @@ class Lines:
         start, end = text.rfind('\n', 0, at) + 1, text.find('\n', at)
         return text.count('\n', 0, at) + 1, text[start:end if end >= 0 else len(text)].strip()
 
-
     def start(self, path, member):
         """The line of the file that gives a member, by its path as the file has it, a start value: a line of its own,
         or the declaration that initializes it. None in SimaticML."""

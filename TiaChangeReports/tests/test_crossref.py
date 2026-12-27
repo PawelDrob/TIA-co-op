@@ -400,7 +400,7 @@ class Uses(Project):
                   'plc/watchtables/Other.xml': '<Document><Name>"LineData".Totals</Name><Text>see LineData.Total</Text></Document>'})
         answer = self.answer('LineData.Total', 'Belt_K')
         self.assertEqual(answer['items'][0]['named'], [
-            'Sequence [FB], network 1 (GRAPH, not read here): "LineData".Total', 'plc/technology/Axis.xml, line 1: LineData.Total',
+            'Sequence [FB], network 1 (GRAPH, not read here): "LineData".Total (plc/blocks/Sequence.xml)', 'plc/technology/Axis.xml, line 1: LineData.Total',
             'plc/watchtables/Start-up.xml, line 1: "LineData".Total', 'plc/blocks/Cut.s7dcl (does not read), line 11: "LineData"'])
         self.assertEqual(answer['items'][1]['named'], ['plc/blocks/Cut.s7dcl (does not read), line 10: "Belt_K"'])
         self.assertEqual(answer['notRead'], ['does not read: plc/blocks/Cut.s7dcl', 'logic in GRAPH: Sequence [FB]', NO_HMI])
@@ -413,11 +413,18 @@ class Uses(Project):
             'statStep : Int', 'instDrive : _.Drive').split('    END_NETWORK')[0]})
         named = {name: self.ask(name).get('named') for name in ('Drive', 'typeDrive', 'typeDrive.Speed', 'typeDrive.Run')}
         self.assertEqual(named, {
-            'Drive': ['Sequence [FB], network 1 (GRAPH, not read here): "Drive"', 'plc/blocks/Cut.s7dcl (does not read), line 15: Drive'],
+            'Drive': ['Sequence [FB], network 1 (GRAPH, not read here): "Drive" (plc/blocks/Sequence.xml)', 'plc/blocks/Cut.s7dcl (does not read), line 15: Drive'],
             'typeDrive': ['plc/blocks/Cut.s7dcl (does not read), line 12: typeDrive'],
-            'typeDrive.Speed': ['Sequence [FB], network 1 (GRAPH, not read here): "LineData".Infeed.Speed',
+            'typeDrive.Speed': ['Sequence [FB], network 1 (GRAPH, not read here): "LineData".Infeed.Speed (plc/blocks/Sequence.xml)',
                                 'plc/blocks/Cut.s7dcl (does not read), line 12: typeDrive'],
             'typeDrive.Run': ['plc/blocks/Cut.s7dcl (does not read), line 12: typeDrive']})
+
+    def test_how_often_a_network_no_reader_reads_names_it(self):
+        step = re.search(r'<Step>.*</Step>', GRAPH).group(0).replace('"Recipe"', '"LineData"')
+        self.put({'plc/blocks/Sequence.xml': GRAPH.replace(re.search(r'<Step>.*</Step>', GRAPH).group(0), ''.join(
+            step.replace('"Weight"', '"%s"' % x) for x in ('Total', 'Count', 'Total', 'Total')))})
+        where = 'Sequence [FB], network 1 (GRAPH, not read here): '
+        self.assertEqual(self.ask('LineData.Total')['named'], [where + '"LineData".Total, 3 times (plc/blocks/Sequence.xml)'])
 
     def test_every_place_a_watch_table_names(self):
         names = ['"LineData".Lanes[2].Speed', '"LineData".Total', '"LineData".Infeed.Speed', '"LineData".Infeed.Run',
@@ -576,7 +583,7 @@ class Uses(Project):
                                                         ' // "SPARE"\n        END_IF;\n        #t := \'"SPARE"\'; #x."SPARE" := 1'),
                   'plc/tags/Const.xml': _tag_table_xml('Const', [], [('SPARE', 'Int', '1', '')]),
                   'plc/types/typeOther.s7dcl': TYPE.replace('typeDrive', 'typeOther')})
-        named = ['Line [FC30], line 14: IF TypeOf(#v) = "typeOther" THEN (names it, and no use is read there)']
+        named = ['Line [FC30], line 14: IF TypeOf(#v) = "typeOther" THEN (names it, and no use is read there; plc/blocks/Line.s7dcl)']
         self.assertEqual([self.ask(x).get('named') for x in ('typeOther', 'typeOther.Speed', 'SPARE')], [named, named, None])
         os.remove(os.path.join(self.root, 'plc/types/typeOther.s7dcl'))
         self.assertEqual((self.ask('typeOther')['what'], self.ask('typeOther')['named']), ('declared in no export', named))
@@ -592,7 +599,7 @@ class Uses(Project):
     def test_one_block_is_named_too_where_it_does_not_read_whole(self):
         self.put({'plc/blocks/Sequence.xml': GRAPH.replace('"Recipe"', '"LineData"').replace('"Weight"', '"Total"')})
         self.assertEqual(self.ask('LineData.Total', block='Sequence')['named'],
-                         ['Sequence [FB], network 1 (GRAPH, not read here): "LineData".Total'])
+                         ['Sequence [FB], network 1 (GRAPH, not read here): "LineData".Total (plc/blocks/Sequence.xml)'])
         self.assertNotIn('named', self.ask('LineData.Total', block='Line'))
 
     def test_a_tag_of_a_data_type_that_begins_before_an_address(self):
@@ -609,11 +616,11 @@ class Uses(Project):
         self.put({'plc/blocks/Send.s7dcl': LINE.replace('"Line"', '"Send"').replace('S7_BlockNumber := "30"', 'S7_BlockNumber := "31"')
                   .replace('"Lamp_H" := "Start_PB"', '"Lamp_H" := %DB10.DBX4.0')})
         self.assertEqual(self.ask('LineData.Lanes')['named'], [
-            'Send [FC31], network 1: %DB10.DBX4.0 (by address: which member it is is not told)'])
+            'Send [FC31], network 1: %DB10.DBX4.0 (by address: which member it is is not told; plc/blocks/Send.s7dcl)'])
         self.put({'plc/blocks/Send.s7dcl': LINE.replace('"Line"', '"Send"').replace('"30"', '"31"').replace(
             '"Lamp_H" := "Start_PB"', '"LineData".DBW4 := 5')})
         self.assertEqual(self.ask('LineData.Lanes')['named'], [
-            'Send [FC31], network 1: "LineData".DBW4 (by address: which member it is is not told)'])
+            'Send [FC31], network 1: "LineData".DBW4 (by address: which member it is is not told; plc/blocks/Send.s7dcl)'])
         self.assertIn(('Send [FC31]', 'network 1, line 14: "LineData".DBW4 := 5;'), self.places(self.ask('LineData'), 'writes'))
 
 
@@ -724,7 +731,8 @@ class TheHmi(Project):
         self.assertIn('HMI tag Raw (table Old): screen Old, barRaw (Bar) ProcessValue', self.hmi('LineData'))
         got = self.ask('LineData.Total')
         self.assertNotIn('Raw', str(got['hmi']))
-        self.assertEqual(got['named'], ['HMI tag Raw (table Old): %DB10.DBW12 (by address: which member it is is not told)'])
+        self.assertEqual(got['named'], [
+            'HMI tag Raw (table Old): %DB10.DBW12 (by address: which member it is is not told; hmi/tags/Old.xml)'])
 
     def test_a_link_no_reader_knows(self):
         """Of a kind not seen in an export yet, and one to a PLC tag outside a tag table, as an area pointer's may
