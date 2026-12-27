@@ -25,6 +25,7 @@ Opens one PLC block export — or exports an entire PLC program folder — into 
 - **Whole-program HTML export:** Give an exported project or PLC folder instead of a single file to export every PLC
   block, UDT, and PLC tag table into one self-contained HTML page with a collapsible TIA project tree sidebar, fuzzy
   search (`Ctrl+K` or `/`), and clickable project-wide cross-references that jump directly across blocks and tag tables.
+  A click on the name of a called FB or FC opens it, in a ladder and in text.
 - Shows PLC tag cross-references in a full-window overlay when you click any operand label (or individual dotted segment
   such as `#ioDrive` vs. `Fault`), interface member, or PLC tag: layered directional bands (Upstream / Direct & inside
   calls / Bit & AT overlaps), resolved operand + local alias columns, absolute addresses (`%M10.4`, `%DB10`, ...), and

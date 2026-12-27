@@ -4,7 +4,7 @@ title: Block viewer internals
 description: How the block viewer draws one .s7dcl or exports a whole PLC program folder into a self-contained HTML with the change report's code, opens it in the default browser with no console, registers for a double-click and, on its own, for Open with on .xml, and what its tests cover.
 tags: [dev, change-reports, plc]
 status: draft
-generated: { by: antigravity/gemini-4-neon, at: 2026-12-10T23:55:00-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-26T19:44:10-05:00 }
 ---
 
 # Block viewer internals
@@ -43,7 +43,7 @@ When the CLI receives a directory (`os.path.isdir`), it calls `view.program_page
 
 - Reads every block/UDT via `FolderSnapshot(folder)` and every PLC tag table via `plctags.read_table`, with one shared `compare.Callees` lookup.
 - Renders each block in single-column layout (`block_html(..., key=key, xctx=...)`) and each PLC tag table via `_program_tag_section`, ordered in TIA's project tree (`page._folders` + `hmipreview/rail.py` + `RAIL_CSS`/`RAIL_JS`/`WAIT_JS`).
-- Embeds a single project-wide `.xrefdata` payload (`xref.build_program_payload(snap, page_keys)`) unless `--no-xref` is given, so clicking any operand, dotted segment, interface member, or PLC tag jumps directly across blocks and tag tables.
+- Embeds a single project-wide `.xrefdata` payload (`xref.build_program_payload(index, page_keys)`, of one `xref.ProjectIndex`) unless `--no-xref` is given, so clicking any operand, dotted segment, interface member, or PLC tag jumps directly across blocks and tag tables. A block's `.xctx` holds the keys of the FBs and FCs it calls (`data-xcalls`, from `ProjectIndex.called`): their names in a call open them. `--no-xref` leaves both out.
 
 ## Opening the page
 

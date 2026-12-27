@@ -23,7 +23,7 @@ def _probe(body):
     )
 
 
-class XrefInBrowser(unittest.TestCase):
+class InBrowser(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.edge = host_styles.browser()
@@ -48,6 +48,8 @@ class XrefInBrowser(unittest.TestCase):
         self.assertIsNotNone(m, 'probe did not finish')
         return json.loads(unescape(m.group(1)))
 
+
+class XrefInBrowser(InBrowser):
     def test_viewer_lad_click_opens_xref_without_zooming_and_esc_closes(self):
         proj = os.path.join(self.dir, 'plant')
         test_xref.InterfacePropagationAndOverlaps()._make_plant_project(proj)
@@ -362,6 +364,62 @@ class XrefInBrowser(unittest.TestCase):
         self.assertFalse(got['hasChangeCol'])
         self.assertEqual(got['jumpedTo'], 'FB_MotorCtrl')
         self.assertTrue(got['closedAfterJump'])
+
+
+class WholeProgramPage(InBrowser):
+    """The page of a whole program (view.program_page): what a person does on it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        plant = os.path.join(cls._tmp.name, 'plant')
+        for mark in ('plc', 'hmi', 'library'):
+            os.makedirs(os.path.join(plant, mark), exist_ok=True)
+        test_xref.InterfacePropagationAndOverlaps()._make_plant_project(plant)
+        test_xref._write_tree(plant, {
+            'plc/blocks/FC_Text.s7dcl': (
+                'FUNCTION "FC_Text" : Void\n    { S7_Language := "SCL" }\n    NETWORK\n'
+                '        "FC_Main"();\n        "FC_Elsewhere"();\n    END_NETWORK\nEND_FUNCTION\n')})
+        cls.plant, cls.html = plant, view.program_page(plant)[0]
+
+    # Opens an object, and waits until it shows
+    OPEN = """function open(key){location.hash='#'+encodeURIComponent(key);return wait(function(){
+        var s=document.querySelector('section.blk.on .bh');return s&&s.id=='blk-'+key})}
+      function wait(ok){return new Promise(function(res,rej){var n=0,t=setInterval(function(){
+        if(ok()){clearInterval(t);res()}else if(++n>200){clearInterval(t);rej(new Error('waited for '+ok))}},10)})}
+      function shown(){return document.querySelector('.rail a.obj.sel').getAttribute('data-key')}
+      function key(k,ctrl){document.dispatchEvent(new KeyboardEvent('keydown',{key:k,ctrlKey:!!ctrl,bubbles:true,cancelable:true}))}
+      function type(box,text){box.value=text;box.dispatchEvent(new Event('input',{bubbles:true}))}
+      """
+
+    def do(self, body, html=None):
+        return self._run(html or self.html, 'async function(){%s try{%s}catch(e){return {err:String(e)}}}' % (self.OPEN, body))
+
+    def test_the_lookup_and_the_list_of_keys_show_whole_names(self):
+        cut = """[].filter.call(document.querySelectorAll('.lch li .nm'),function(n){return n.scrollWidth>n.clientWidth})
+                 .map(function(n){return n.textContent})"""
+        got = self.do("""key('k',true);type(document.querySelector('.lch input'),'fb');
+            var found=[].map.call(document.querySelectorAll('.lch li .nm'),function(n){return n.textContent}),blocks=%s;
+            key('Escape');document.querySelector('.rq').click();
+            return {found:found,blocks:blocks,keys:document.querySelectorAll('.lch li').length,cut:%s}""" % (cut, cut))
+        self.assertEqual(got['found'], ['FB_Line', 'FB_MotorCtrl'])
+        self.assertGreater(got['keys'], 5)
+        self.assertEqual((got['blocks'], got['cut']), ([], []))
+
+    def test_a_called_block_opens_from_a_ladder_and_from_text(self):
+        got = self.do("""await open('FB_Line');
+            var sec=document.querySelector('section.blk.on'),name=[].find.call(sec.querySelectorAll('svg.lad text'),
+              function(t){return t.textContent=='"FB_MotorCtrl"'});
+            name.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+            await wait(function(){return shown()=='FB_MotorCtrl'});var ladder=shown();
+            history.back();await wait(function(){return shown()=='FB_Line'});
+            await open('FC_Text');sec=document.querySelector('section.blk.on');
+            var names=[].map.call(sec.querySelectorAll('.xcall'),function(x){return x.textContent});
+            sec.querySelector('.xcall').click();await wait(function(){return shown()=='FC_Main'});
+            return {ladder:ladder,names:names,text:shown(),list:document.querySelector('.xrfs').hidden}""")
+        self.assertEqual(got, {'ladder': 'FB_MotorCtrl', 'names': ['"FC_Main"'], 'text': 'FC_Main', 'list': True})
 
 
 if __name__ == '__main__':
