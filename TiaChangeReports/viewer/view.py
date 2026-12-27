@@ -17,7 +17,7 @@ from html import escape
 from types import SimpleNamespace
 from urllib.parse import quote
 
-from TiaChangeReports import iface, plctags, theme as themes, xref, xref_ui
+from TiaChangeReports import iface, packed, plctags, theme as themes, xref, xref_ui
 from TiaChangeReports.compare import BlockDiff, Callees
 from TiaChangeReports.page import (
     CSS, FOLD_ALL, JS, LAUNCHER, LOADING, ORDER, RAIL_CSS, RAIL_JS, WAIT_JS,
@@ -141,18 +141,18 @@ def _type_html(name, itf, root, table):
             % (head, kind, table))
 
 
-def block_html(blk, src, rel, root, key=None, xctx=''):
+def block_html(blk, src, rel, root, key=None, xctx='', put=str):
     """The block drawn: header, properties, interface, every network. The report's Collapse all and Expand all when
     something folds. An instance DB or a DB of a UDT with the members of its FB or UDT (from root), and a line saying
-    from which file, or that they could not be read."""
+    from which file, or that they could not be read. put: what a page does with all below the header (packed.pack)."""
     name, base = iface.db_type(blk)
     db = None if name is None else base is not None and own_retain(blk, src, base)     # None: no DB of a type
     itf = iface.html(blk, blk, whole=True, db=db)
     bh_id = ' id="blk-%s"' % escape(key) if key else ''
-    parts = ['<div class="bh"%s><b>%s</b>%s<span class="paths">%s</span>%s%s</div>'
-             % (bh_id, escape(heading(blk)), version_html(src.version, src.version), escape(rel),
-                xctx, FOLD_ALL if blk.networks or folds(itf) else ''),
-             _props_html(blk)]
+    head = ('<div class="bh"%s><b>%s</b>%s<span class="paths">%s</span>%s%s</div>'
+            % (bh_id, escape(heading(blk)), version_html(src.version, src.version), escape(rel),
+               xctx, FOLD_ALL if blk.networks or folds(itf) else ''))
+    parts = [_props_html(blk)]
     if name:
         itf = _type_html(name, base, root, itf)
     if itf:
@@ -161,7 +161,7 @@ def block_html(blk, src, rel, root, key=None, xctx=''):
     parts += [network_html(n, blk) for n in blk.networks]
     if not blk.networks and not itf:
         parts.append('<div class="empty">No members and no networks.</div>')
-    return '<section class="blk">%s</section>' % ''.join(parts)
+    return '<section class="blk">%s%s</section>' % (head, put(''.join(parts)))
 
 
 def _read_text(path):
@@ -316,13 +316,13 @@ def _program_tag_section(tbl, rel, key, multi):
                     for kind, title, word in plctags.LISTS)
     if not lists:
         lists = '<div class="empty">No tags or user constants.</div>'
-    return '<section class="blk ptag">%s%s</section>' % (head, lists)
+    return '<section class="blk ptag">%s%s</section>' % (head, packed.pack(lists))
 
 
-def _program_index(snap):
-    """The cross-references of the program, None when they cannot be read: the page is made without them then."""
+def _xrefs_or_none(make):
+    """What make() gives of the program's cross-references, None when it fails: the page is made without them then."""
     try:
-        return xref.ProjectIndex.from_snapshot(snap)
+        return make()
     except Exception as ex:  # noqa: BLE001 - cross-reference never blocks program export
         if sys.stderr:
             print('warning: cross-references skipped: %s' % ex, file=sys.stderr)
@@ -370,7 +370,7 @@ def program_page(folder, theme=None, xref_enabled=True):
     for _, _, _, rel, blk, _ in blocks:
         seen[blk.name] = seen.get(blk.name, 0) + 1
         page_keys[rel] = blk.name if seen[blk.name] == 1 else '%s~%d' % (blk.name, seen[blk.name])
-    index = _program_index(snap) if xref_enabled and (blocks or tables) else None
+    index = _xrefs_or_none(lambda: xref.ProjectIndex.from_snapshot(snap)) if xref_enabled and (blocks or tables) else None
 
     for i, (folders, is_dev, note, rel, blk, src) in enumerate(blocks):
         key = page_keys[rel]
@@ -386,7 +386,7 @@ def program_page(folder, theme=None, xref_enabled=True):
                    escape(blk.name, True), ' data-xcalls="%s"' % escape(json.dumps(
                        {name: page_keys[path] for name, path in sorted(calls.items()) if path in page_keys},
                        ensure_ascii=False), True) if calls else ''))
-        sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx))
+        sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx, put=packed.pack))
 
     multi_tags = len({plc_device(rel) for _, rel, _ in tables}) > 1
     t_seen = {}
@@ -403,7 +403,7 @@ def program_page(folder, theme=None, xref_enabled=True):
         _node(top, folders, ORDER)['objs'].append((tbl.name, i, li))
         sections.append(_program_tag_section(tbl, rel, key, multi_tags))
 
-    xdata = xref.build_program_payload(index, page_keys) if index else None
+    entries = _xrefs_or_none(lambda: xref_ui.parts_html(xref.program_entries(index, page_keys))) if index else None
 
     n = len(sections)
     title = name_of(root) or os.path.basename(root)
@@ -426,7 +426,7 @@ def program_page(folder, theme=None, xref_enabled=True):
     rail_html = (rail.nav_html(top) + LAUNCHER + LOADING % n + '<script>%s</script>' % WAIT_JS) if n else ''
     frag = '<div class="ldiff prog" data-page><style>%s</style>%s%s%s<script>%s</script></div>' % (
         themes.css(theme, page=True) + CSS + (RAIL_CSS if rail_html else '') + DRAWING_CSS,
-        rail_html, ''.join(body), xref_ui.data_html(xdata), JS + (RAIL_JS if rail_html else ''),
+        rail_html, ''.join(body), entries or '', packed.JS + JS + (RAIL_JS if rail_html else ''),
     )
     html = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, '
             'initial-scale=1"><title>%s</title><style>%s</style></head><body><main><header class="phead"><h1>%s</h1>'

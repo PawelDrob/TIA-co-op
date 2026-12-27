@@ -2680,26 +2680,20 @@ def build_viewer_payload(snap, block_path):
     return {'mode': 'viewer', 'self': block_path, 'entries': entries}
 
 
-def build_program_payload(idx, page_keys):
-    """Build compact gzipped xref payload for a whole-program HTML export (all blocks and PLC tag tables) from its
-    ProjectIndex."""
-    entries = {}
+def program_entries(idx, page_keys):
+    """(key, entry) of every tag, DB and member of a whole program (idx, its ProjectIndex), one after another in the
+    order a script compares strings in, by UTF-16: what a page holds in parts is found by it (xref_ui.parts_html)."""
+    asked = {}
     for bp, bx in idx.blocks.items():
-        dev = bx.device
-        for key in sorted(collect_block_keys(bx, idx)):
-            ek = ('%s|%s' % (bp, key)) if key.startswith('#') else ('%s|%s' % (dev or '', key))
-            if ek in entries:
-                continue
-            res = idx.query(key, block_path=bp if key.startswith('#') else None, device=dev)
-            entries[ek] = serialize_result(res, page_keys=page_keys)
-    for (dev, name_lower), td in idx.plc_tags.items():
+        for key in collect_block_keys(bx, idx):
+            own = key.startswith('#')
+            asked.setdefault('%s|%s' % (bp if own else bx.device or '', key), (key, bp if own else None, bx.device))
+    for dev, name_lower in idx.plc_tags:
         key = '"%s"' % name_lower
-        ek = '%s|%s' % (dev or '', key)
-        if ek in entries:
-            continue
-        res = idx.query(key, block_path=None, device=dev)
-        entries[ek] = serialize_result(res, page_keys=page_keys)
-    return {'mode': 'program', 'entries': entries}
+        asked.setdefault('%s|%s' % (dev or '', key), (key, None, dev))
+    for ek in sorted(asked, key=lambda k: k.encode('utf-16-be', 'surrogatepass')):
+        key, bp, dev = asked[ek]
+        yield ek, serialize_result(idx.query(key, block_path=bp, device=dev), page_keys=page_keys)
 
 
 def build_report_payload(before_snap, after_snap, diffs, plc_tag_diffs=(), page_keys_b=None, page_keys_a=None):

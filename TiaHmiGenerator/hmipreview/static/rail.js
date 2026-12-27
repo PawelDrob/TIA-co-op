@@ -55,6 +55,7 @@ function list(a){var m=a.classList.contains('moved');return objs.filter(function
 function first(){return objs.filter(function(x){return !x.classList.contains('moved')})[0]||objs[0]}
 function step(d){var l=list(sel);go(l[l.indexOf(sel)+d])}
 function show(a){if(!a||a==sel)return;var i=+a.getAttribute('data-i');
+ if(r.ldiffFill)r.ldiffFill(secs[i]);            // a page that keeps its objects packed (TiaChangeReports packed.py)
  if(sel)pos[sel.getAttribute('data-key')]=window.scrollY;
  [].forEach.call(secs,function(s,k){s.classList.toggle('on',k==i)});
  if(sel)sel.classList.remove('sel');a.classList.add('sel');sel=a;
