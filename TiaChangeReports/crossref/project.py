@@ -186,6 +186,19 @@ class Lines:
         return text.count('\n', 0, at) + 1, text[start:end if end >= 0 else len(text)].strip()
 
 
+    def start(self, path, member):
+        """The line of the file that gives a member, by its path as the file has it, a start value: a line of its own,
+        or the declaration that initializes it. None in SimaticML."""
+        try:
+            text = self._folder.load(path).s7dcl or ''
+        except Exception:                           # noqa: BLE001 - gone since the index read it
+            return None
+        first = re.match(r'"[^"]*"|[^.\[]*', member).group(0)
+        m = re.search(r'^[ \t]*%s\s*:=' % re.escape(member), text, re.M)
+        m = m or re.search(r'^[ \t]*%s\s*:[^=]' % re.escape(first), text, re.M)
+        return text.count('\n', 0, m.start()) + 1 if m else None
+
+
 def _networks(src):
     if src.xml is not None:
         return [(n, None, None) for n in _line_numbers(src.xml, [m.start() for m in _XML_NETWORK.finditer(src.xml)])]

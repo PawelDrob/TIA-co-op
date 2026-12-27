@@ -8,7 +8,8 @@ The lists of a tag, a member or an address:
               reads
   reads       the rest; a block that is passed it by value (an input) reads its own copy
   calledWith  of an instance (DB or member) the calls of its FB with it
-  usedIn      of a constant the declarations that name it: an array's bounds, a string's length, a start value
+  usedIn      of a constant the declarations that name it: an array's bounds, a string's length, a start value; of a
+              member the start values and comments that a DB, or an initializer, gives it by its path
 Of a block: calledBy, instances, calls. Of a data type: usedIn, the members and DBs of it. Of a member of a data type:
 writes and reads of it in anything of the type, each place once, not followed further. Of a name that no export
 declares, as the old one after a rename: whatever still has it.
@@ -90,17 +91,23 @@ def _operand(project, s):
     idx = project.index
     res = idx.query(s.tag.key(), block_path=s.block.path if s.block else None, device=s.device)
     d = res.definition
-    out = Item(res.display, _what(project, s, d), d.path if d else None, declared=_declared(s, d))
+    missing = _missing(idx, s)
+    out = Item(res.display, _what(project, s, d, missing), d.path if d else None,
+               declared=d is not None and missing is None)
     lists = {'writes': [], 'passed': [], 'reads': [], 'calledWith': []}
     sites = _Sites(idx)
     for h in res.hits:
         if any(idx.blocks[p].is_released for p in (h.block_path, *(hop.block_path for hop in h.chain))):
             continue                                # a type's released version, exported beside it to compare
+        if h.match == 'parent' and missing not in (None, UNTOLD):
+            continue                                # what holds it is no use of a member it has not
         kind, place = _place(idx, sites, h)
         if kind:
             _add(lists[kind], idx.blocks[h.block_path], place, _through(h))
     out.lists = {k: _merged(v) for k, v in lists.items() if v or k in ('writes', 'reads')}
     out.lists.update(_declaring(idx, s, d))
+    if s.kind == 'member' or s.tag.scope == 'global' and s.tag.segs:
+        _add_starts(project, out, _set_in(idx, s))
     asked = _on_the_plc(idx, s)
     out.hmi = _hmi(project, asked)
     out.named = _named(project, s.device, asked, {s.block.path: [s.tag]} if s.kind == 'member' else {})
@@ -173,17 +180,35 @@ def _tags_at(idx, s):
     return [Line('%s: %s (%s)%s' % (quoted(td.name), tag_what(td), td.table_path, told)) for td in at]
 
 
-def _declared(s, d):
-    """Do the exports declare what is asked: a DB that holds no such member does not, an address needs no declaring."""
-    return d is not None and not (d.kind in ('db', 'idb') and bool(s.tag.segs))
+UNTOLD = ', as far as the exports tell'
 
 
-def _what(project, s, d):
+def _missing(idx, s):
+    """None where the exports declare a member to its last name, and where none is asked for. Else what to say behind
+    "not declared in ...": what has none of the name, or UNTOLD where a type on the way is in no export."""
+    bx = s.block if s.kind == 'member' else idx._resolve_block(s.tag.root, s.device, kinds=('DATA_BLOCK',))
+    path = ((('f', s.tag.root),) if s.kind == 'member' else ()) + s.tag.segs
+    if bx is None or s.tag.scope == 'address' or not path:
+        return None
+    md, cased = idx._lookup_member_path(bx, path)   # the declaration as far as the exports have one
+    names = [name for kind, name in path if kind == 'f']
+    if len(cased) >= len(names):
+        return None
+    if md is not None:
+        return ': %s has no %s' % (tia_type(md.data_type), names[len(cased)])
+    of = idx.db_block(bx) if bx.decl_type else bx
+    if cased or of is None or not of.defs:
+        return UNTOLD
+    return ': %s has no %s' % (of.name, names[0]) if of is not bx else ''
+
+
+def _what(project, s, d, missing):
+    """What is asked is, in a few words. missing: as _missing tells it."""
     idx = project.index
     if s.kind == 'member':
         own = block_label(s.block)
-        if d is None:
-            return 'not declared in %s' % own
+        if missing is not None:
+            return 'not declared in %s%s' % (own, missing)
         section = 'member' if d.section in ('UDT', '') else d.section
         return _joined('%s of %s' % (section, own), tia_type(d.data_type), _value(d.where), said(d.comment))
     if d is None:
@@ -198,8 +223,8 @@ def _what(project, s, d):
     db = idx.blocks[d.path]
     if not s.tag.segs:
         return object_what(db)
-    if not _declared(s, d):
-        return 'not declared in %s, as far as the exports tell' % block_label(db)
+    if missing is not None:
+        return 'not declared in %s%s' % (block_label(db), missing)
     return _joined('member of %s' % block_label(db), tia_type(d.data_type), _value(d.where), said(d.comment))
 
 
@@ -447,15 +472,64 @@ def _type(project, s):
 
 
 def _carriers(idx, target, seen=()):
-    """[(BlockXref, segments)]: the members of a block, and the DBs, whose value is of a data type, at any depth."""
+    """[(BlockXref, segments)]: the members of a block or data type, and the DBs, whose value is of a data type or FB,
+    at any depth."""
     out = [(bx, ()) for bx in idx.blocks.values()
            if bx.kind == 'DATA_BLOCK' and bx.decl_type and idx.db_block(bx) is target]
     for bx, md in idx.typed_by(target.path):
-        if bx.kind != 'TYPE':
-            out.append((bx, _indexed(bx, md.segs)))
-        elif bx.path not in seen:
+        out.append((bx, _indexed(bx, md.segs)))
+        if bx.kind == 'TYPE' and bx.path not in seen:
             out += [(outer, segs + _indexed(bx, md.segs)) for outer, segs in _carriers(idx, bx, (*seen, target.path))]
     return out
+
+
+def _held(idx, target, member):
+    """What a member of a data type or an FB is elsewhere: ({path of a block or data type: its own members}, {(PLC, DB):
+    members of the DB}), the members as segments."""
+    own, outside = {}, {}
+    for holder, segs in _carriers(idx, target):
+        way = segs + member
+        if holder.kind == 'DATA_BLOCK':
+            outside.setdefault((holder.device, holder.name.casefold()), []).append(way)
+        else:
+            own.setdefault(holder.path, []).append(way)
+            for _, db, db_bx, before, _ in idx.fb_instances.get(holder.path, ()):
+                outside.setdefault((db_bx.device, db.casefold()), []).append(before + way)
+    return own, outside
+
+
+def _set_in(idx, s):
+    """{path of a block: the members of it that may give what is asked a start value}, as segments."""
+    if s.kind != 'member':
+        db = idx._resolve_block(s.tag.root, s.device, kinds=('DATA_BLOCK',))
+        return {db.path: [s.tag.segs]} if db is not None else {}
+    member = (('f', s.tag.root),) + s.tag.segs
+    own, outside = _held(idx, s.block, member) if s.block.kind == 'FUNCTION_BLOCK' else ({}, {})
+    own.setdefault(s.block.path, []).append(member)
+    return {**own, **_dbs_of(idx, outside)}
+
+
+def _dbs_of(idx, outside):
+    dbs = {at: idx._resolve_block(at[1], at[0], kinds=('DATA_BLOCK',)) for at in outside}
+    return {db.path: outside[at] for at, db in dbs.items() if db is not None}
+
+
+def _add_starts(project, out, holders):
+    """Add to usedIn the start values, and the comments, that a member gets by its path. holders: as _set_in gives
+    them."""
+    rows = []
+    for path, ways in holders.items():
+        bx, last = project.index.blocks[path], {way[k][1] for way in ways for k in range(len(way)) if way[k][0] == 'f'}
+        tags = [xref.TagPath('local', way[0][1], way[1:]) for way in ways]
+        for at, value in () if bx.is_released else bx.starts:
+            tag = xref.parse_operand('#' + at)[0] if any(name in at.casefold() for name in last) else None
+            if tag is not None and _names_one(tags, tag):
+                line = project.lines.start(path, at)
+                rows.append(('%s in %s%s: %s (%s)' % (
+                    'start value' if value else 'comment', block_label(bx), ', line %d' % line if line else '',
+                    code('%s := %s' % (at, value) if value else at), path), bx))
+    if rows:
+        out.lists['usedIn'] = out.lists.get('usedIn', []) + _parts(sorted(rows, key=lambda row: row[1].path))
 
 
 def _indexed(bx, names):
@@ -481,16 +555,10 @@ def _type_member(project, s):
     out = Item('%s.%s' % (quoted(bx.name), md.display if md else '.'.join(x for _, x in names)), what, bx.path,
                declared=md is not None)
     member = _indexed(bx, names[:-1]) + names[-1:]
-    own, outside = {}, {}                           # block's path -> its members; (PLC, DB or tag) -> its value's
-    for holder, segs in _carriers(idx, bx):
-        way = segs + member
-        if holder.kind == 'DATA_BLOCK':
-            outside.setdefault((holder.device, holder.name.casefold()), []).append(way)
-        else:
-            own.setdefault(holder.path, []).append(xref.TagPath('local', way[0][1], way[1:]))
-            for _, db, db_bx, before, _ in idx.fb_instances.get(holder.path, ()):
-                outside.setdefault((db_bx.device, db.casefold()), []).append(before + way)
-    for at, td in idx.plc_tags.items():
+    own, outside = _held(idx, bx, member)
+    holders = {**own, **_dbs_of(idx, outside), bx.path: [member]}
+    own = {path: [xref.TagPath('local', way[0][1], way[1:]) for way in ways] for path, ways in own.items()}
+    for at, td in idx.plc_tags.items():             # a tag of the type is one of its places too
         if xref.type_named(td.data_type).casefold() == bx.name.casefold():
             outside.setdefault(at, []).append(member)
     outside = {(device, name): [xref.TagPath('global', name, way) for way in ways]
@@ -507,6 +575,7 @@ def _type_member(project, s):
                  Place(ref.network, ref.net_title, ref.line, text, ref.operand_text))
     out.lists = {k: _merged(sorted(rows, key=lambda r: (r[0].path, r[1].network, r[1].line or 0)))
                  for k, rows in lists.items()}
+    _add_starts(project, out, holders)
     asked = [tag for (device, _), tags in outside.items() for tag in tags if device in (s.device, None)]
     out.hmi = _hmi(project, asked)
     out.named = _named(project, s.device, asked, own, bx.name)
