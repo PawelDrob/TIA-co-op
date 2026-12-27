@@ -45,6 +45,8 @@ EXISTS = 'exists'
 PLANNED = 'planned'
 UNKNOWN = 'unknown'
 
+# (function, parameter) -> what its Value link names; that of any other function's parameter names a tag
+SCREEN_LINKS = {('ActivateScreen', 'Screen name'): 'screen', ('ShowPopupScreen', 'Name of the screen'): 'popup'}
 KINDS = ('style', 'textlist', 'graphiclist', 'template', 'picture', 'faceplate', 'screen', 'popup', 'authorization')
 DOC_KINDS = ('screen', 'template', 'popup', 'textlist')
 FP_SEP = '@$@'
@@ -154,12 +156,7 @@ def _value_kind(owner, parents):
     pname = attribute(owner, 'Name')
     if owner.tag == 'Hmi.Event.FunctionListEntryParameter':
         func = parents.get(parents.get(owner))
-        fname = attribute(func, 'Name') if func is not None else None
-        if fname == 'ActivateScreen' and pname == 'Screen name':
-            return 'screen'
-        if fname == 'ShowPopupScreen' and pname == 'Name of the screen':
-            return 'popup'
-        return None
+        return SCREEN_LINKS.get((attribute(func, 'Name') if func is not None else None, pname))
     if owner.tag.startswith('Hmi.Screen.InterfaceProperty') and pname == 'Authorization':
         return 'authorization'
     return None
