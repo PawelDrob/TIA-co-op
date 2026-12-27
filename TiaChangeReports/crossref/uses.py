@@ -15,6 +15,7 @@ writes and reads of it in anything of the type, each place once, not followed fu
 declares, as the old one after a rename: whatever still has it.
 """
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -120,10 +121,10 @@ def _operand(project, s):
         if whole:
             out.hmi += [(tag, project.hmi.uses(tag)) for tag in on_it]
         else:
-            rows = [('%s, network %d' % (block_label(bx), ref.network), ref.operand_text, bx)
+            rows = [('%s, network %d' % (block_label(bx), ref.network), ref.operand_text, bx.path, bx)
                     for bx, ref in idx.by_number(s.tag.root, s.device)]
-            rows += [('HMI tag %s (table %s)' % (t.name, t.table), t.plc_name, None) for t in on_it]
-            out.named += _parts([(BY_ADDRESS % (where, text), bx) for where, text, bx in rows])
+            rows += [('HMI tag %s (table %s)' % (t.name, t.table), t.plc_name, t.path, None) for t in on_it]
+            out.named += _parts([(BY_ADDRESS % (where, text, path), bx) for where, text, path, bx in rows])
     if whole and (s.device, s.tag.root) in idx.idb_to_fb:
         notes.append('the code of %s uses its members: ask for one of them' % db.decl_type)
     if whole and d is not None and d.kind == 'plc_tag' and _of_unknown_length(idx.plc_tags[s.device, s.tag.root]):
@@ -134,7 +135,7 @@ def _operand(project, s):
     return out
 
 
-BY_ADDRESS = '%s: %s (by address: which member it is is not told)'
+BY_ADDRESS = '%s: %s (by address: which member it is is not told; %s)'
 REFERENCE = 'a reference to it: what is done with it is not followed'
 
 
@@ -387,15 +388,15 @@ def _named(project, device, asked, own, of=None):
             continue
         want = asked + own.get(bx.path, [])
         for part in bx.unread:
-            for t in part.tags:
-                if any(xref.match_tags(a, t) for a in want):
-                    where = '%s, network %d (%s, not read here)' % (block_label(bx), part.network, part.lang)
-                    out.append(('%s: %s' % (where, t.display), bx))
+            where = '%s, network %d (%s, not read here)' % (block_label(bx), part.network, part.lang)
+            times = Counter(t.display for t in part.tags if any(xref.match_tags(a, t) for a in want))
+            out += [('%s: %s%s (%s)' % (where, name, ', %d times' % n if n > 1 else '', bx.path), bx)
+                    for name, n in times.items()]
     for bx, name in project.index.naming(roots, device):
         if not bx.is_released:
             line, text = project.lines.naming(bx.path, name)
             where = block_label(bx) + (', line %d' % line if line else '')
-            out.append(('%s: %s (names it, and no use is read there)' % (where, code(text)), bx))
+            out.append(('%s: %s (names it, and no use is read there; %s)' % (where, code(text), bx.path), bx))
     out += [('%s %s names %s (%s)' % (u.kind, u.document, u.where, u.path), None) for u in project.hmi.direct(asked)]
     return _parts(out) + [Line(x) for x in project.others.naming(asked, of)]
 
