@@ -452,7 +452,7 @@ function Invoke-Git([string]$Repo, [string[]]$GitArgs) {
     if ($r.exitCode) { throw "git $($GitArgs -join ' ') failed in $Repo (exit $($r.exitCode)): $($r.output -join ' ')" }
 }
 
-# ------------------------------------------------------------------ python (change_report, HMI import validator)
+# ------------------------------------------------------------------ python (change_report, cross_reference, HMI import validator)
 
 # The python the tools run: the .venv of this tool repo by absolute path, never python from PATH. The setup step the
 # messages name. The bridge asks again on every call until the answer is good, so no restart after uv sync.

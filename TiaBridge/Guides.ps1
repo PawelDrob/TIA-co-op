@@ -17,6 +17,8 @@ Guides, read before the work they cover:
 - HMI screens, templates, pop-ups, tag tables, text lists: {root}\docs\agent\wincc-comfort-openness.md; screen objects: {root}\docs\agent\wincc-screen-objects.md.
 - Openness: blocks, HMI, library types, how it fails (its table names the part): {root}\docs\agent\openness-v20.md.
 
+What uses or writes a tag or block: cross_reference, not a text search.
+
 When something fails:
 - Quote the Siemens exception type, message, detail texts and inner chain as the result gives them.
 - A write over a minute: ask the user to look at TIA for a message box. With none, tia_status: a bridge it names in otherBridges, or another program attached (never listed), can hang that TIA: tell the user; else the user saves in TIA if it answers, then ends this session. A background session has no window: quote the prompts its result lists.

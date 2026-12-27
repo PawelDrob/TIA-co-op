@@ -54,13 +54,13 @@ $script:WriteToolsNotMarked = @('save', 'delete_folder')
 # or close a project (project_close drops unsaved changes only on discard=true, and there is no later write to guard),
 # and those that leave the project's sources alone: compile (its compile results, and what stands in work in the record of an open library change), library_review and
 # library_approve (files of the change in the repo), library_open and safety_login (session state of TIA).
-$script:ReadTools = @('tia_status', 'connect', 'archive', 'list', 'export', 'full_export', 'compile', 'probe', 'change_report', 'library_open',
+$script:ReadTools = @('tia_status', 'connect', 'archive', 'list', 'export', 'full_export', 'compile', 'probe', 'change_report', 'cross_reference', 'library_open',
     'library_review', 'library_approve', 'safety_login', 'background_open', 'background_close', 'project_open', 'project_close')
 
 # The tools a background session runs (export only); every other tool, a new one included, is refused. compile
 # (scope plc or blocks) changes only the copy, which is never saved, so uncompiled blocks export; safety_login is its
 # login for the safety program.
-$script:BackgroundTools = @('tia_status', 'list', 'export', 'full_export', 'probe', 'change_report', 'library_open', 'compile', 'safety_login',
+$script:BackgroundTools = @('tia_status', 'list', 'export', 'full_export', 'probe', 'change_report', 'cross_reference', 'library_open', 'compile', 'safety_login',
     'background_open', 'background_close')
 # A background session in write mode (the project file itself) also runs the writes of a connect session. Not
 # connect (the bridge would leave its own TIA for the user's) and not a writable global library (a file outside
@@ -150,7 +150,7 @@ function Get-BackgroundRefusal([string]$Name, $Arguments) {
         }
     }
     elseif ($script:BackgroundTools -notcontains $Name) {
-        return "$Name is refused in a background session: it opens a copy for export only (tia_status, list, export, full_export, probe, change_report, " +
+        return "$Name is refused in a background session: it opens a copy for export only (tia_status, list, export, full_export, probe, change_report, cross_reference, " +
                "library_open read-only; compile of the copy, never saved). Call background_close; changes go to a project the user opened in TIA (connect), or, when the user asks for it, " +
                'to a background session in write mode (background_open write=true).'
     }

@@ -4,7 +4,7 @@ title: TiaBridge internals
 description: How the MCP server is built, its files and tools, the rules it enforces (archive gate, save rules, guards), its error contract and the project repo it writes.
 tags: [dev, tia-bridge, openness]
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-27T18:20:29-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-26T22:33:22-05:00 }
 ---
 
 # TiaBridge internals
@@ -50,7 +50,7 @@ Tools return paths, counts, states and messages. Bulk content goes through files
 | `Tools\ExportRecord.ps1` | What `full_export` skips: the record of the last export, and why it exports an object |
 | `Times.ps1` | Where the time of a `full_export` goes: the steps of each part, and its slowest objects |
 | `Window.ps1` | TIA's main window minimized for an export of many `.s7dcl` documents, and restored after |
-| `Tools\Safety.ps1`, `Probe.ps1`, `Report.ps1` | `safety_login`, `probe`, `change_report` |
+| `Tools\Safety.ps1`, `Probe.ps1`, `Report.ps1`, `CrossReference.ps1` | `safety_login`, `probe`, `change_report`, `cross_reference` |
 | `Tests\` | [Testing](../testing.md) |
 
 ## Tools
@@ -65,7 +65,13 @@ The description in each tool's `Register-McpTool` call is what an agent reads be
 | Library types | `library_create_type`, `library_edit_type`, `library_discard_type`, `library_release_type`, `library_update_usages`, `library_review`, `library_approve`, `library_release_chain`, `library_left_behind` |
 | Other library | `library_open`, `master_copy_to_project`, `master_copy_from_project` |
 | Background | `background_open`, `background_close` |
-| Other | `safety_login`, `probe`, `change_report` |
+| Other | `safety_login`, `probe`, `change_report`, `cross_reference` |
+
+**`cross_reference`** asks [the cross-references for an agent](tia-change-reports.md#cross-references-for-an-agent), and reads files only.
+
+- **Its Python stays open between calls,** the only process the bridge keeps so: reading a project takes seconds, an answer after that tens of milliseconds. A question and its answer are a line of JSON each on its stdin and stdout; its stderr is read in the background and quoted when it ends without an answer. It ends when its stdin closes, with the bridge, however that ends, and by itself after 20 minutes with no question. A call that finds it ended starts another, once. Past `$script:CrossReferenceLimitMinutes` the bridge ends it and the call fails.
+- **It needs no TIA and no `connect`** where `repo` names a project repo under the projects root. With neither it refuses, and names the repos there are. A background session runs it on its export, `plain=true` too.
+- **The answer fits the response:** the bridge tells how long it may be (nine tenths of `maxResponseChars`), and fewer places are given until it is. What is left out goes, with the rest, in `logs\<time>_cross_reference.txt` of the repo, a line for each place, and `all` names that file.
 
 **Adding a tool.** Put its name in `$script:WriteTools` or `$script:ReadTools` in `Bridge.ps1`: `Tests\WriteGate.Tests.ps1` fails until it is in one. A background session for export refuses it unless it is also in `$script:BackgroundTools`; write mode takes every write tool.
 

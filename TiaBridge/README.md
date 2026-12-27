@@ -18,6 +18,14 @@ The MCP server `tia`: an agent changes an offline TIA Portal V20 project through
 - Makes master copies of project objects or PLC folders, in the project library or a global library, and creates project
   objects from master copies. It lists what a master copy holds, but cannot export those objects' contents: see
   [Limitations](../README.md#limitations).
+- Answers where a tag, an address, a DB member, a block or a PLC data type is used: what writes it, what reads it, the
+  calls that pass it on to another block under another name, and the HMI tags, screens and scripts on it, each with the
+  network and the line in its file. It reads the exports in the project repo, so it also answers with TIA closed, and
+  what you changed in TIA since the last export is not in the answer. What it cannot read, it names: a know-how
+  protected block, a GRAPH network, an object TIA did not export. Software units, HMI alarms, recipes, faceplates and
+  controls such as an alarm view are in no export ([Limitations](../README.md#limitations)), nor is what a SCADA or
+  another PLC accesses, so no answer covers them. The first question reads the whole project, which takes seconds on a
+  big one; the next ones read only what changed.
 - Exports a whole project into its repo, and writes a [change report](../TiaChangeReports/README.md) for a commit.
   - A whole-project export skips the blocks, DBs, data types and PLC tag tables TIA has not changed since the last one,
     and says how many it skipped. An object added, deleted or renamed, a changed data type or a changed tag table exports
@@ -110,6 +118,8 @@ The MCP server `tia`: an agent changes an offline TIA Portal V20 project through
    > In a background session, export the whole project `C:\Projects\Line1\Line1.ap20` into its repo.
 
    > Show me what changed in the last commit of Line1.
+
+   > What writes `"LineData".Speed` in Line1, and which screens show it?
 
 At the first connect, TIA asks whether to allow access: answer **Yes**. The agent follows [the guide to a change](../docs/agent/workflow/tia-change.md). It ends
 with a commit in the project repo, a change report and what is left for you, such as the download.
