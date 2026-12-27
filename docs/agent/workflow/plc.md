@@ -3,7 +3,7 @@ type: How-To
 title: "Changing a PLC block, data type or DB"
 description: "Which SIMATIC SD and Openness guides a change of a PLC block, data type, DB or OB reads, and the middle steps of such a change through TiaBridge."
 tags: [tia-portal, tia-bridge, agents, workflow]
-generated: { by: claude/claude-opus-5-6, at: 2026-12-26T22:33:22-05:00 }
+generated: { by: claude/claude-opus-5-6, at: 2026-12-27T06:30:40-05:00 }
 ---
 
 # PLC block, data type, DB
@@ -45,7 +45,7 @@ Read only the part your change needs, in `docs\agent\`:
 
 ## The middle
 
-1. **See what uses it.** `cross_reference` on each tag, DB, member, data type, block and parameter the change renames, retypes, moves, removes or gives another meaning. What it names changes in the same change, or stays as it is on purpose: a call, an instance DB, an HMI tag and its screens ([hmi.md](hmi.md)). What `named` lists it could not read: open that file, or ask the user. A new object, or logic changed only inside a block, needs none. Done when every place is one or the other.
+1. **See what uses it.** `cross_reference` on each tag, DB, member, data type, block and parameter the change renames, retypes, moves, removes or gives another meaning. What it names changes in the same change, or stays as it is on purpose: a call, an instance DB, a start value in a DB (`usedIn`), an HMI tag and its screens ([hmi.md](hmi.md)). What `named` lists it could not read: open that file, or ask the user. A new object, or logic changed only inside a block, needs none. Done when every place is one or the other.
 2. Edit the exported file per the guide. A new block: write its files in the repo. Done when the section 9 checklist passes, and `cross_reference` on an old name finds nothing any more.
 3. `import`; a new block with `target_folder`. Done when every item is ok.
 4. `compile`; fix and repeat. Done when it has 0 errors and nothing of this session's stands in `failed`.

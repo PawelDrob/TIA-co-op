@@ -594,6 +594,7 @@ class BlockXref:
     calls: list = field(default_factory=list)         # [CallSite]
     multi_insts: list = field(default_factory=list)   # [(segs_tuple, display, fb_type_name)], [*] at an array's end
     constants: list = field(default_factory=list)     # [(name_lower, its own?, member, how)] its declarations name
+    starts: list = field(default_factory=list)        # [(member path as written, value; '' of a comment alone)] it sets
     unplaced: frozenset = frozenset()                 # names in its text, in lower case, that are in nothing read of it
     networks: int = 0                                 # 0 in an FB, FC or OB: know-how protected, or empty
     unread: list = field(default_factory=list)        # [Unread]
@@ -1364,6 +1365,7 @@ def _collect_defs(blk, src, callees, bx):
         if (('f', ov_l),) not in bx.defs:
             bx.defs[(('f', ov_l),)] = MemberDef((('f', ov_l),), ov, 'STAT', dtype, '', '', at_target=tgt_l)
     _collect_constants(blk, src, bx)
+    bx.starts = [(at, '' if value == '()' else value) for at, (value, _) in blk.interface.start.items()]
 
 
 def _collect_returned(blk, bx):
@@ -1458,7 +1460,7 @@ def extract_block(blk, src, path, device, callees):
         dtype = None
     bx = BlockXref(
         path=path, device=device, name=blk.name, kind=blk.kind, number=str(number),
-        decl_type=dtype.strip('"') if dtype else None,
+        decl_type=s7dcl.type_name(dtype) if dtype else None,
         is_library=_is_library(path), is_released='.released/' in path,
         interface=blk.interface, networks=len(blk.networks),
     )

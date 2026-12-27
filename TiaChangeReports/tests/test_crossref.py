@@ -458,6 +458,83 @@ class Uses(Project):
                                       '[a reference to it: what is done with it is not followed]'),
                       self.places(self.ask('LineData.Infeed.Run'), 'passed'))
 
+    STARTS = {
+        'plc/blocks/data/LineData.s7dcl': DATA.replace('END_DATA_BLOCK', '    Infeed.Speed := 800;\n    Lanes[2].Speed := 300;\n    Total := 7;\n'
+                                                       '    { S7_MLC := "MLC_x" }\n    Infeed.Run := ();\nEND_DATA_BLOCK'),
+        'plc/blocks/data/Drive_DB.s7dcl': db('Drive_DB', 'Drive', '21').replace('END_DATA_BLOCK', '\n    iEnable := TRUE;\nEND_DATA_BLOCK'),
+        'plc/blocks/data/Spare.s7dcl': 'DATA_BLOCK Spare : typeDrive\n\n    Speed := 50;\nEND_DATA_BLOCK\n',
+        'plc/blocks/data/Other.s7dcl': 'DATA_BLOCK "Other" : _.typeDrive\n\n    Run := TRUE;\nEND_DATA_BLOCK\n'}
+
+    def starts(self, name, **more):
+        """The start values and comments an answer tells: 'LineData 9: Infeed.Speed := 800'."""
+        form = re.compile(r'(start value|comment) in (\S+) \[[^\]]*\](?: \([^)]*\))?(?:, line (\d+))?: (.*) \(\S+\)')
+        found = [form.fullmatch(x) or self.fail(x) for x in self.ask(name, **more).get('usedIn', ())
+                 if x.startswith(('start value', 'comment'))]
+        return ['%s%s %s: %s' % ('comment ' * (m[1] == 'comment'), m[2], m[3], m[4]) for m in found]
+
+    def test_a_start_value_by_a_member_s_path(self):
+        """As exports have them after the declarations. TIA drops one whose name a rename leaves behind."""
+        self.put(self.STARTS)
+        at = {text.split(' :=')[0]: n for n, text in enumerate(
+            (x.strip() for x in self.STARTS['plc/blocks/data/LineData.s7dcl'].split('\n')), 1) if ':=' in text}
+        infeed, lane = ('LineData %d: %s := %s' % (at[x], x, value) for x, value in (('Infeed.Speed', 800), ('Lanes[2].Speed', 300)))
+        self.assertEqual(self.starts('typeDrive.Speed'), [infeed, lane, 'Spare 3: Speed := 50'])
+        self.assertEqual(self.starts('LineData.Infeed.Speed'), [infeed])
+        self.assertEqual(self.starts('LineData.Lanes[1].Speed'), [])
+        self.assertEqual(self.starts('LineData.Lanes'), [lane])
+        self.assertEqual(self.starts('LineData.Infeed'), [infeed, 'comment LineData %d: Infeed.Run' % at['Infeed.Run']])
+        self.assertEqual(self.starts('LineData.Total'), ['LineData %d: Total := 7' % at['Total']])
+        self.assertEqual(self.starts('typeDrive.Run'), ['comment LineData %d: Infeed.Run' % at['Infeed.Run'], 'Other 3: Run := TRUE'])
+        self.assertEqual((self.starts('Spare.Speed'), self.ask('Spare.Speed')['what']), (['Spare 3: Speed := 50'], 'member of Spare [DB], Int'))
+        self.assertEqual(self.starts('LineData'), [], 'they do not name the DB')
+        self.assertEqual(self.starts('typeDrive.Speed', block='Spare'), ['Spare 3: Speed := 50'])
+
+    def test_a_start_value_an_instance_db_gives_a_parameter(self):
+        self.put({**self.STARTS, 'plc/blocks/Cell.s7dcl': DRIVE.replace('"Drive"', '"Cell"').replace('"20"', '"24"').replace(
+            'statStep : Int;', 'statStep : Int;\n        statDrive : _.Drive;\n        statSet : _.typeDrive := (Speed := 5);'),
+            'plc/blocks/data/Cell_DB.s7dcl': db('Cell_DB', 'Cell').replace('END_DATA_BLOCK', '\n    statDrive.iEnable := FALSE;\nEND_DATA_BLOCK')})
+        self.assertEqual(self.starts('#iEnable', block='Drive'), ['Cell_DB 3: statDrive.iEnable := FALSE', 'Drive_DB 6: iEnable := TRUE'])
+        self.assertEqual(self.starts('Drive_DB.iEnable'), ['Drive_DB 6: iEnable := TRUE'])
+        line = next(n for n, x in enumerate(open(os.path.join(self.root, 'plc/blocks/Cell.s7dcl'), encoding='utf-8'), 1) if 'statSet' in x)
+        self.assertEqual(self.starts('#statSet.Speed', block='Cell'), ['Cell %d: statSet.Speed := 5' % line])
+        self.assertIn('Cell %d: statSet.Speed := 5' % line, self.starts('typeDrive.Speed'))
+
+    def test_a_start_value_in_a_data_type_that_holds_the_other(self):
+        self.put({'plc/types/typeCell.s7dcl': 'TYPE "typeCell"\n    STRUCT\n        Main : _.typeDrive := (Speed := 3);\n        Count : Int := 4;\n'
+                                              '    END_STRUCT;\nEND_TYPE\n'})
+        self.assertEqual(self.starts('typeDrive.Speed'), ['typeCell 3: Main.Speed := 3'])
+        self.assertEqual(self.starts('typeCell.Main'), ['typeCell 3: Main.Speed := 3'])
+        with open(os.path.join(self.root, 'plc/types/typeCell.s7dcl'), encoding='utf-8') as f:
+            self.put({'library/types/typeBox.released/typeBox.s7dcl': f.read().replace('typeCell', 'typeBox')})
+        self.assertEqual(len(self.starts('typeDrive.Speed')), 1, 'a released version is beside its type only to compare')
+
+    def test_a_member_of_a_type_in_no_export(self):
+        """It may be declared: what holds it is told, and that the exports do not tell."""
+        self.put({'plc/blocks/data/T1.s7dcl': 'DATA_BLOCK "T1" : IEC_TIMER\nEND_DATA_BLOCK\n',
+                  'plc/blocks/Line.s7dcl': LINE.replace('"Lamp_H" := "Start_PB"', '"Watch"(io := "T1")')})
+        got = self.ask('T1.Q')
+        self.assertEqual((got['what'], len(got['reads'])), ('not declared in T1 [DB], as far as the exports tell', 1))
+        self.assertIn('not declared in LineData [DB10], and no block names it', self.ask('LineData.Nothing')['why'])
+        self.put({'plc/blocks/data/Lanes.xml': '<Document><SW.Blocks.ArrayDB ID="0"><AttributeList><Name>Lanes</Name></AttributeList>'
+                                               '</SW.Blocks.ArrayDB></Document>'})
+        self.assertIn('not declared in Lanes [DB], as far as the exports tell', self.ask('Lanes.THIS[1].Run')['why'])
+
+    def test_a_member_renamed_in_its_type_alone(self):
+        """The old name is declared nowhere: what still has it is told, its start values too, until nothing has."""
+        self.put({**self.STARTS, 'plc/types/typeDrive.s7dcl': TYPE.replace('Speed', 'SpeedSet')})
+        got = self.ask('LineData.Infeed.Speed')
+        self.assertEqual(got['what'], 'not declared in LineData [DB10]: "typeDrive" has no speed')
+        self.assertEqual(len(self.starts('LineData.Infeed.Speed')), 1)
+        self.assertEqual(len(self.starts('typeDrive.Speed')), 3)
+        self.assertEqual(self.ask('#ioData.Speed', block='Drive')['what'], 'not declared in Drive [FB20]: "typeDrive" has no speed')
+        for path, text in {**LINE_FILES, **self.STARTS}.items():
+            if path.startswith(('plc/', 'hmi/')):
+                self.put({path: text.replace('Speed', 'SpeedSet')})
+        for name in ('typeDrive.Speed', 'LineData.Infeed.Speed', 'Spare.Speed'):
+            got = self.ask(name)
+            self.assertEqual((got['found'], got['why'].rsplit(', ', 1)[1]), (False, 'and no block names it'), name)
+        self.assertEqual(len(self.starts('typeDrive.SpeedSet')), 3)
+
     def test_a_name_gone_from_the_exports_that_a_declaration_or_a_call_still_has(self):
         """As after a rename: what the old name still stands in is told, until nothing names it."""
         self.put({'plc/blocks/Call.s7dcl': LINE.replace('"Line"', '"Call"').replace('"30"', '"32"').replace(

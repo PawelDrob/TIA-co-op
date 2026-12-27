@@ -112,7 +112,7 @@ function Register-CrossReferenceTool {
         'Where the exports in the project repo use a name (no TIA access). Look here, not with a text search, before you rename, retype, move or delete a tag, a member or a block, ' +
         'or when you ask what writes one: a text search misses a use under another name, by a parameter, an instance or an address. ' +
         'It reads the files as they are now, your edits with them; what was changed in TIA since the last export (exported) is not there. ' +
-        'writes: what gives it its value; passed: calls that hand it on in-out; reads; through: how it gets to a block that names it otherwise; hmi: the HMI tags on it and where screens use them. ' +
+        'writes: what gives it its value; passed: calls that hand it on in-out; reads; through: how it gets to a block that names it otherwise; usedIn: declarations and start values that name it; hmi: the HMI tags on it and where screens use them. ' +
         'A block: calledBy, instances, calls. A PLC data type or a member of one: everything of the type. line is the line of file. ' +
         'more says what a list leaves out; the file in all has every place. ' +
         'Before you call something unused, read named (it is named where the use cannot be read) and notRead (what no answer covers), and tell the user what is in no export: ' +
