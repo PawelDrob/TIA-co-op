@@ -375,8 +375,8 @@ class WhatNoReaderReads(OfAFolder):
         self.assertEqual((part.network, part.lang, [t.display for t in part.tags]), (1, 'LAD', ['"Recipe".Weight']))
 
     def test_each_piece_of_a_ladder_network_on_its_own(self):
-        """What a ladder network's reader reads nothing from is pieces, no text: a comment left open in one hides no
-        other, and the rest after a pragma's } counts once, though the pragma's line stands there too."""
+        """What a ladder network's reader reads nothing from is pieces, not one text: a comment left open in one hides
+        no other, and the rest after a pragma's } counts once, though the pragma's line in pragmas_after holds it too."""
         odd = COPY.replace('        END_RUNG\n', '        END_RUNG\n        (* "Recipe".Active\n        "Recipe".Weight ->\n'
                            '        { S7_Foo := "1" } "Recipe".Active\n', 1)
         idx = self.index({'plc/blocks/Recipe.s7dcl': DATA, 'plc/blocks/Copy.s7dcl': odd})
@@ -384,8 +384,8 @@ class WhatNoReaderReads(OfAFolder):
         self.assertEqual([t.display for t in part.tags], ['"Recipe".Weight', '"Recipe".Active'])
 
     def test_no_line_of_a_pragma_over_lines_counts(self):
-        """A pragma after the last box stands there line by line, as written: no line of it counts, the rest after its }
-        once."""
+        """The lines of a pragma after the last box stand apart, as written (pragmas_after): none of them counts, the
+        rest after its } once."""
         odd = COPY.replace('        END_RUNG\n', '        END_RUNG\n        { S7_Foo := "1";\n        S7_Bar := "Recipe";\n'
                            '        S7_Baz := "2" } "Recipe".Active\n', 1)
         idx = self.index({'plc/blocks/Recipe.s7dcl': DATA, 'plc/blocks/Copy.s7dcl': odd})
@@ -393,8 +393,8 @@ class WhatNoReaderReads(OfAFolder):
         self.assertEqual([t.display for t in part.tags], ['"Recipe".Active'])
 
     def test_a_pragma_opened_after_another_hides_no_use(self):
-        """The reader says which lines are a pragma's as written: a rest after a } that opens another is a piece, as are
-        the lines after it, which it reads as no pragma. So each counts, as on main, the line that closes it too."""
+        """The reader says which lines are a pragma's (pragmas_after): a rest after a } that opens another pragma is a
+        piece, as are the lines after it, which it reads as no pragma's. So each counts, the line that closes it too."""
         odd = COPY.replace('        END_RUNG\n', '        END_RUNG\n        { S7_Foo := "1" } { S7_Bar := "2"\n'
                            '        "Recipe".Weight ->\n        S7_Baz := "3" }\n', 1)
         idx = self.index({'plc/blocks/Recipe.s7dcl': DATA, 'plc/blocks/Copy.s7dcl': odd})

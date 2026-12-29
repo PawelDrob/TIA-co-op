@@ -598,18 +598,18 @@ def parse_lad(body, prefix, itf=None):
 
 
 def lad_read(body, prefix, itf=None, safety=False):
-    """(the rungs of a LAD network, its text as read, what it reads nothing from, the lines of the pragmas after its last
-    box as written): the text with each template the reader leaves out of a box (a
-    template at the value its instruction fixes: a type, or Sub, Div and Mod's Card 2; instructions.left_out) taken out
-    of the S7_Templates the box was read from, the last before it, and a pragma left empty gone, so that its lines, its
-    part of the file and its units (beside.py) read as its element does; body itself where nothing is left out. A box's
-    ENO as its S7_GenerateENO says (instructions.s7dcl_no_eno; safety: the network is of an F-block); the settings in
-    front of it whose value none of its fields takes, as they stand (Element.settings). What it reads nothing from, as
-    written: a comment line, a line no element is read from but the jump label in front of all (Network.label), the rest
-    of a line read in part (after a pragma's `}`, after a RUNG's or END_RUNG's
-    wire, a pragma's or S7_Templates' part that names no setting or template); and a value a later one of its name
-    overwrites, in one pragma block or another before the same box or in one S7_Templates, as `name := "value"` or
-    `name := type` (take_pragmas, template_parts). A pragma block with no `}` raises ValueError: the file is unreadable."""
+    """(the rungs of a LAD network, its text as read, what it reads nothing from, the lines of the pragmas after its
+    last box as written): the text with each template the reader leaves out of a box (a template at the value its
+    instruction fixes: a type, or Sub, Div and Mod's Card 2; instructions.left_out) taken out of the S7_Templates the
+    box was read from, the last before it, and a pragma left empty gone, so that its lines, its part of the file and its
+    units (beside.py) read as its element does; body itself where nothing is left out. A box's ENO as its S7_GenerateENO
+    says (instructions.s7dcl_no_eno; safety: the network is of an F-block); the settings in front of it whose value none
+    of its fields takes, as they stand (Element.settings). What it reads nothing from, as written: a comment line, a
+    line no element is read from but the jump label in front of all (Network.label), the rest of a line read in part
+    (after a pragma's `}`, after a RUNG's or END_RUNG's wire, a pragma's or S7_Templates' part that names no setting or
+    template); and a value a later one of its name overwrites, in one pragma block or another before the same box or in
+    one S7_Templates, as `name := "value"` or `name := type` (take_pragmas, template_parts). A pragma block with no `}`
+    raises ValueError: the file is unreadable."""
     rungs, unread = [], []
     cur = None
     pend, pend_at = {}, []                        # the pragmas before the next element, and their lines [start, end)
@@ -921,8 +921,8 @@ def network(k, pragma, body, res, itf, tag, safety=False):
     """The k-th network of a block from its pragma block's settings and its lines; tag: the block's number, which keeps
     the element ids apart; safety: the block is an F-block. A LAD network's text, its part of the file and its raw lines
     are its lines as read (lad_read), its unread what lad_read reads nothing from, and apart from it the lines of the
-    pragmas after its last box as written. Its raw holds what reads it again
-    (beside.py): ('sd', pragma, lines, texts, interface, safety)."""
+    pragmas after its last box as written. Its raw holds what reads it again (beside.py): ('sd', pragma, lines, texts,
+    interface, safety)."""
     pr = _pragmas('{' + pragma + '}')
     lang_ = pr.get('S7_Language', '')
     rungs, unread, after = None, [], []

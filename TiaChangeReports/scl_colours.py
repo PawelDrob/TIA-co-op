@@ -241,9 +241,9 @@ def lines(texts, itf=None):
 
 
 def code_only(texts):
-    """texts, lines of text without colours read together, each character where no operand stands a space: what pass 1
-    reads as a comment (one left open running on to its close), a pragma, a string, a literal or a region's name, and
-    an STL pointer (_STL_POINTER)."""
+    """texts, lines of text without colours, read together by pass 1, with a space for each character where no operand
+    stands: in what pass 1 reads as a comment (one left open running on to its close), a pragma, a string, a literal or
+    a region's name, and in an STL pointer (_STL_POINTER)."""
     state, out = {'end': None}, []
     for text in texts:
         toks = _cut(text, state)
