@@ -1,6 +1,6 @@
 """view_object: one export file drawn as the change report draws it, a fragment for the extension's editor.
 
-  view_object(path, lang='en-US') -> {kind, title, html, root} | {kind: 'raw_fallback', reason}
+  view_object(path, lang='en-US') -> {kind, title, html, [root]} | {kind: 'raw_fallback', reason}
 
 kind, by the file and where it stands in its project (TiaChangeReports.viewer.view.project_root):
   block        an .s7dcl, or the SimaticML .xml of a PLC block or data type: the block viewer's drawing (viewer.view),

@@ -2456,17 +2456,30 @@ class _Asked:
 
     def _note(self, name):
         from .compare import _key
-        self.names.add(_key(name))
+        if name:
+            self.names.add(_key(name))
         return name
 
     def __call__(self, name):
-        return self._callees(self._note(name))
+        itf = self._callees(self._note(name))
+        if itf is not None and getattr(itf, 'block', None) is not None:
+            self._note(itf.block.name)
+        return itf
 
     def instance_of(self, name):
-        return self._callees.instance_of(self._note(name))
+        of = self._callees.instance_of(self._note(name))
+        if of:
+            self._note(of)
+        return of
 
     def db(self, name):
-        return self._callees.db(self._note(name))
+        of = self._callees.instance_of(self._note(name))
+        if of:
+            self._note(of)
+        g = self._callees.db(name)
+        if g is not None and g.interface is not None and getattr(g.interface, 'block', None) is not None:
+            self._note(g.interface.block.name)
+        return g
 
 
 @dataclass

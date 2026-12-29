@@ -217,7 +217,7 @@ test('a hit chosen: its place in the TIA Viewer, in a tab that stays; its button
     };
     await search();
     pick().picks('$(list-flat) Main, network 3');
-    assert.deepEqual(opened(), [['vscode.openWith', file(v.top, 'plc/blocks/Main.xml'), VIEWER]]);
+    assert.deepEqual(opened(), [['vscode.openWith', file(v.top, 'plc/blocks/Main.xml'), VIEWER, { preview: false }]]);
     assert.ok(pick().disposed);
     assert.deepEqual(await revealed(t, v.top), { type: XREF_REVEAL, net: 3, line: null, member: null });
     await search();
@@ -324,4 +324,17 @@ test('package.json: TIA Project first in its bar, the buttons of each row, one b
         .map((m: { command: string }) => m.command.replace('tiaCoop.', ''));
     assert.deepEqual(title(false), ['findInProject', 'followAgents', 'refreshProject']);
     assert.deepEqual(title(true), ['findInProject', 'unfollowAgents', 'refreshProject']);
+});
+
+test('Find in Project opens a raw file in VS Code, and title bar Uri takes precedence over active tab', async (t) => {
+    const fileHit = hit('object', 'Force.xml', 'plc/watchtables/Force.xml', { type: 'file' });
+    const v = await shown(t, (a) => (a.method === 'projectFind' ? { ready: true, hits: [fileHit] } : undefined));
+    await run('tiaCoop.findInProject');
+    pick().types('force');
+    await until('found', () => pick().items.length === 1);
+    pick().picks('$(file) Force.xml');
+    assert.deepEqual(opened(), [['vscode.open', file(v.top, 'plc/watchtables/Force.xml')]]);
+    jobsUi.active = file(v.top, OTHER);
+    await run('tiaCoop.showObjectChanges', Uri.file(file(v.top, BLOCK[0])));
+    assert.deepEqual(v.of('diffObject').map((a) => a.args[1]), [A.id], 'Uri argument beats active tab');
 });

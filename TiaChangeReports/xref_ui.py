@@ -386,7 +386,9 @@ function hydrateCalls(sec,calls){
     if(nm&&mark(nm,nm.textContent)&&no)mark(no,nm.textContent);
   });
   sec.querySelectorAll('table.scl .xr[data-xr]').forEach(function(s){
-    if(/^"[^"]*"$/.test(s.textContent)&&mark(s,s.textContent))s.title='Open '+s.textContent;
+    var isCall=s.classList.contains('sb')||(!s.classList.contains('so')&&!s.classList.contains('sl')&&
+      s.nextSibling&&/^\s*\(/.test(s.nextSibling.nodeValue||''));
+    if(isCall&&/^"[^"]*"$/.test(s.textContent)&&mark(s,s.textContent))s.title='Open '+s.textContent;
   });
 }
 

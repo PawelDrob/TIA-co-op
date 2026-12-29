@@ -247,6 +247,7 @@ export class DiffPanel implements vscode.Disposable {
     private draws = 0;                  // the draws asked for: only the last one's answer is shown
     private shown?: string;             // the title and body last given to the shell
     private noticeTimer?: NodeJS.Timeout;
+    private aheadTimer?: NodeJS.Timeout;
     private current?: Current;
     private pendingReveal?: RevealTarget;
     private behind = false;             // files were written while the tab was hidden
@@ -447,7 +448,16 @@ export class DiffPanel implements vscode.Disposable {
 
     private async readAhead(draw: number, manifest: string): Promise<void> {
         const { worker } = this.services;
-        await new Promise((done) => setTimeout(done, this.delays.ahead));
+        clearTimeout(this.aheadTimer);
+        await new Promise<void>((done) => {
+            this.aheadTimer = setTimeout(() => {
+                this.aheadTimer = undefined;
+                done();
+            }, this.delays.ahead);
+        });
+        if (!this.panel || draw !== this.draws) {
+            return;
+        }
         try {
             while (worker.xrefManifestIndex && this.panel && draw === this.draws) {
                 if ((await worker.xrefManifestIndex(manifest)).ready) {
@@ -494,6 +504,7 @@ export class DiffPanel implements vscode.Disposable {
         }
         this.panel = undefined;
         clearTimeout(this.noticeTimer);
+        clearTimeout(this.aheadTimer);
         this.subscriptions.forEach((d) => d.dispose());
         this.subscriptions = [];
     }

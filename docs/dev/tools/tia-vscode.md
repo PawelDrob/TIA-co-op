@@ -4,7 +4,7 @@ title: TiaVsCode internals
 description: How the VS Code extension is built, a TypeScript extension over one long-lived Python worker of the clone; the worker's JSON-RPC contract and its SQLite diff cache, the project it keeps read while agents write it, the custom editor and its selectors, the view of a project, the Source Control views, the views of the agents, the detached version-control jobs, and how it is built, packed, tested and installed.
 tags: [dev, vscode, change-report, dashboard]
 status: draft
-generated: { by: claude/claude-opus-5-6, at: 2026-12-26T00:25:01-05:00 }
+generated: { by: antigravity/gemini-3-pro, at: 2026-12-29T11:45:00-05:00 }
 ---
 
 # TiaVsCode internals
@@ -100,7 +100,7 @@ A view draws its file by `view_object`, again when the file or the `.s7res` besi
 
 ## TIA Project
 
-The tree is the project as its exports are in the working tree (`project_tree`), so it needs neither TIA nor a commit; what differs from the last commit is `diff_manifest` of HEAD to `WORKTREE`, laid over it: Git's badge and the time written on an object, a count on its folders, and an object that is gone where its files were. The tree is shown first and what changed after it. It lists the repos of the Source Control views and follows their events; the head of `projectView.ts` says what each event reads again. An event of files with none of the project's changed, as a log of the bridge, costs a look at the folder and draws nothing.
+The tree is the project as its exports are in the working tree (`project_tree`), so it needs neither TIA nor a commit; what differs from the last commit is `diff_manifest` of HEAD to `WORKTREE`, laid over it: Git's badge and the time written on an object, a count on its folders, and an object that is gone where its files were. The tree is shown first and what changed after it. It lists the repos of the Source Control views and follows their events; the head of `projectView.ts` says what each event reads again. Bridge logs are skipped before asking the worker; an export or project-config event with none of the project's exports changed costs a look at the folder and draws nothing unless the project name or last-export timestamp changed.
 
 The files are the project as last exported. What a person changed in TIA since is in none of them, so the view says beside the project's name when it was last exported whole, the time of `.tiabridge-export.json`.
 

@@ -71,8 +71,8 @@ export async function openAndReveal(file: string, target?: RevealTarget, preview
     if (target) {
         pendingReveals.set(key, target);
     }
-    await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), VIEWER,
-        ...preview ? [{ preview }] : []);
+    const viewer = /\.xml$/i.test(file) && !/(?:^|[\\/])(?:plc|hmi|library)[\\/]/i.test(file) ? ANY_XML_VIEWER : VIEWER;
+    await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), viewer, { preview });
 }
 
 // ms: a notice while a drawing takes longer; the quiet after the file's last event before it is drawn again

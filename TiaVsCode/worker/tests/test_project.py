@@ -263,6 +263,22 @@ class UsesOf(Browsed):
         got = ask(self.w, 'project_uses', {'repo': self.root, 'path': 'plc/blocks/None.s7dcl'})
         self.assertIn('no block of the project', got['error']['message'])
 
+    def test_tag_table_xml_entities_unescaped_and_tiabridge_json_invalidates_tree(self):
+        self.put({
+            'plc/tags/Pumps _1_ & Valves.xml': table('Pumps &lt;1&gt; &amp; Valves', tag('Run', '%Q0.0')),
+            'tiabridge.json': '{"projectName":"LineA","plcDevices":["PLC_Old"]}',
+        })
+        first = self.ask('project_tree')
+        tbl = next(o for o in first['objects'] if o['path'] == 'plc/tags/Pumps _1_ & Valves.xml')
+        self.assertEqual(tbl['name'], 'Pumps <1> & Valves')
+        self.assertEqual(tbl['folder'][0], 'PLC_Old')
+        self.put({'tiabridge.json': '{"projectName":"LineB","plcDevices":["PLC_New"]}'})
+        second = self.ask('project_tree', since=first['version'])
+        self.assertNotIn('same', second)
+        self.assertEqual(second['name'], 'LineB')
+        tbl2 = next(o for o in second['objects'] if o['path'] == 'plc/tags/Pumps _1_ & Valves.xml')
+        self.assertEqual(tbl2['folder'][0], 'PLC_New')
+
 
 if __name__ == '__main__':
     unittest.main()

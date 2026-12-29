@@ -558,6 +558,7 @@ export interface ProjectObject {
     number: string;
     folder: string[];
     at: number;                 // when its files were last written, in ms since 1970; 0 of one that is gone
+    stamp?: string;             // exact mtime_ns:size of each file, for rapid writes within one OS clock tick
     of?: string;
     safety?: boolean;
     version?: string;

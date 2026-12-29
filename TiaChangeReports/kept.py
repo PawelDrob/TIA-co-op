@@ -159,7 +159,11 @@ class KeptFolder(FolderSnapshot):
             except OSError:                         # gone since it was listed
                 continue
         for e in entries:
-            if e.is_dir(follow_symlinks=False) and (folder or e.name != '.git'):
+            try:
+                is_dir = e.is_dir(follow_symlinks=False)
+            except OSError:                         # gone or unreadable reparse point on Windows
+                continue
+            if is_dir and (folder or e.name != '.git'):
                 self._list(pre + e.name, into)
 
     def found(self):
@@ -218,6 +222,10 @@ class KeptFolder(FolderSnapshot):
     def stamp(self, path):
         own = self._stamps.get(path)
         return own and (own,) + tuple(self._stamps.get(stem_of(path) + x) for x in BESIDE)
+
+    def file_stamp(self, path):
+        """(st_mtime_ns, st_size) of a file as last looked at, (0, 0) for one not there."""
+        return self._stamps.get(path, (0, 0))
 
     def written(self, path):
         """When a file was last written, in ms since 1970, 0 for one not there."""

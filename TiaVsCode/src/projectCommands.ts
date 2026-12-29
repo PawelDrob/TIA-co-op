@@ -69,10 +69,13 @@ export function registerProject(s: ProjectCommandServices, delays: ProjectDelays
     };
     const file = (top: string, p: string) => path.join(top, ...p.split('/'));
 
-    // The node given, else the object of the active tab's file (a title bar gives its resource)
-    const objectOf = async (n?: ProjectNode): Promise<ObjectNode | undefined> => {
-        const active = activeFile();
-        const found = n?.type === 'object' ? n : active ? await tree.find(active) : undefined;
+    // The node given, else the object of the resource (a title bar gives its Uri) or the active tab's file
+    const objectOf = async (n?: ProjectNode | vscode.Uri): Promise<ObjectNode | undefined> => {
+        if (n && typeof n === 'object' && 'type' in n && n.type === 'object') {
+            return n;
+        }
+        const target = n instanceof vscode.Uri ? n.fsPath : activeFile();
+        const found = target ? await tree.find(target) : undefined;
         if (!found) {
             void vscode.window.showInformationMessage(NO_OBJECT);
         }
@@ -164,9 +167,12 @@ export function registerProject(s: ProjectCommandServices, delays: ProjectDelays
         pick.show();
     };
 
-    const go = (top: string, h: Pick<Hit, 'path' | 'net' | 'line' | 'member'>, xref = false) => openAndReveal(
-        file(top, h.path),
-        { net: h.net, line: h.line ?? null, member: h.member, ...xref ? { xref } : {} });
+    const go = (top: string, h: Pick<Hit, 'path' | 'net' | 'line' | 'member'> & { type?: string | null }, xref = false) =>
+        h.type === 'file'
+            ? vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file(top, h.path)))
+            : openAndReveal(
+                file(top, h.path),
+                { net: h.net, line: h.line ?? null, member: h.member, ...xref ? { xref } : {} });
 
     const item = (h: Hit): HitItem => ({
         label: `$(${h.type ? objectIcon(h.type).id : ICONS[h.kind]}) ${h.label}`,
@@ -201,9 +207,12 @@ export function registerProject(s: ProjectCommandServices, delays: ProjectDelays
                 `Nothing in the exports calls or uses ${o.name}, and it calls nothing.`);
             return;
         }
+        const summary = o.type === 'UDT'
+            ? `${count(u.usedIn.length, 'use')}, ${count(u.instances.length, 'instance')}`
+            : `${count(u.calledBy.length, 'call')}, ${count(u.instances.length, 'instance')}`;
         const chosen = await vscode.window.showQuickPick(items, { matchOnDescription: true, matchOnDetail: true,
             title: `Cross-references of ${o.name}${numberOf(o) ? ` [${numberOf(o)}]` : ''}`,
-            placeHolder: `${count(u.calledBy.length, 'call')}, ${count(u.instances.length, 'instance')}` });
+            placeHolder: summary });
         if (chosen && 'hit' in chosen) {
             await go(top, (chosen as HitItem).hit);
         }
@@ -288,7 +297,7 @@ export function registerProject(s: ProjectCommandServices, delays: ProjectDelays
         }
     };
 
-    const onObject = (run: (n: ObjectNode) => unknown) => async (n?: ProjectNode) => {
+    const onObject = (run: (n: ObjectNode) => unknown) => async (n?: ProjectNode | vscode.Uri) => {
         const o = await objectOf(n);
         return o && run(o);
     };

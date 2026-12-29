@@ -32,6 +32,7 @@ files that changed (TiaChangeReports.kept, xref.KeptIndex); the TIA Viewer's dra
                       members and DBs of it, and of a block with code what it calls
 """
 import collections
+from html import unescape
 import json
 import os
 import re
@@ -67,7 +68,7 @@ TYPE_JSON = '.type.json'                            # a faceplate type's index, 
 TYPE_TEXT = {**rail.KIND_TEXT, 'tags': plctags.KIND_TEXT, 'UDT': 'PLC data type', 'file': ''}
 # Of hits that match alike, what comes first: an object by what draws it, any other hit by its kind
 ORDER = {k: n for n, k in enumerate(('block', 'plcTags', 'hmi', 'file', 'tag', 'constant', 'member', 'network'))}
-_TABLE_NAME = re.compile(r'<SW\.Tags\.PlcTagTable\b.*?<Name>([^<]*)</Name>', re.S)
+_TABLE_NAME = re.compile(r'<SW\.Tags\.PlcTagTable\b.*?<AttributeList>.*?<Name>([^<]*)</Name>', re.S)
 _ADDRESS = re.compile(r'%?((?:DB\d+\.DB)?[IQMEATCZ]?[XBWDL]?\d+(?:\.\d+)?)', re.I)
 
 
@@ -79,10 +80,21 @@ class Project:
         self.folder = KeptFolder(root)
         self._index = xref.KeptIndex()
         self._id, self._looks = uuid.uuid4().hex, 0
+        self._bridge_stamp = None
         self._objects = None
 
+    def _root_stamp(self, name):
+        try:
+            st = os.stat(os.path.join(self.root, name))
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+
     def look(self):
-        if self.folder.look():
+        bridge_stamp = self._root_stamp(BRIDGE_FILE)
+        bridge_changed = bridge_stamp != self._bridge_stamp
+        self._bridge_stamp = bridge_stamp
+        if self.folder.look() or bridge_changed:
             self._looks += 1
             self._objects = None
         return self
@@ -132,7 +144,8 @@ class Project:
     def _object(self, path, kind, type_, name, folder, beside=(), number='', **more):
         files = [path] + [p for p in beside if self.folder.stamp(p)]
         return {'path': path, 'files': files, 'kind': kind, 'type': type_, 'name': name, 'number': number,
-                'folder': folder, 'at': max(self.folder.written(p) for p in files), **more}
+                'folder': folder, 'at': max(self.folder.written(p) for p in files),
+                'stamp': ','.join('%d:%d' % self.folder.file_stamp(p) for p in files), **more}
 
     def _blocks(self, plc):
         out = []
@@ -153,7 +166,8 @@ class Project:
         for path in self.folder.tag_tables():
             file_name = stem(path).rsplit('/', 1)[-1]
             m = _TABLE_NAME.search(self.folder.head(path))
-            out.append(self._object(path, 'plcTags', 'tags', object_name(file_name, m.group(1) if m else ''),
+            out.append(self._object(path, 'plcTags', 'tags',
+                                    object_name(file_name, unescape(m.group(1)) if m else ''),
                                     _plc_folders(path, plc)))
         return out
 

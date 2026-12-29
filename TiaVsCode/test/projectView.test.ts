@@ -317,3 +317,32 @@ test('a time: the clock of today, the day before it for another day', () => {
     assert.ok(clock(before.getTime(), now).endsWith(' ' + time(before)));
     assert.notEqual(clock(before.getTime(), now), time(before));
 });
+
+test('followAgents works before TIA Project is opened and detects rapid writes with same mtime via stamp', async (t) => {
+    const top = repo(t), p = plant();
+    p.set([{ ...PLANT[0], at: 5_000, stamp: '5000000000:100' }, PLANT[1], PLANT[2]]);
+    p.changed = manifest([A]);
+    const v = project(t, [top], p.answer);
+    // Turn on Follow Agents BEFORE ever calling getChildren/draw
+    stub.commands.get('tiaCoop.followAgents')!();
+    await until('followed initial', () => v.of('diffObject').length === 1);
+    assert.equal(v.of('diffObject')[0].args[1], A.id);
+    // Same millisecond `at` (Windows 15.6ms clock tick), different file size in `stamp`
+    p.set([{ ...PLANT[0], at: 5_000, stamp: '5000000000:128' }, PLANT[1], PLANT[2]]);
+    v.asked.length = 0;
+    give(GIVES.changed(top, BLOCK[0]));
+    await until('followed rapid write', () => v.of('diffObject').length === 1);
+    assert.equal(v.of('diffObject')[0].args[1], A.id);
+});
+
+test('find before getChildren on a single repo leaves no phantom RepoNode parent', async (t) => {
+    const top = repo(t), p = plant();
+    const v = project(t, [top], p.answer);
+    const n = await v.project.find(file(top, BLOCK[0]));
+    assert.ok(n);
+    let cur: ReturnType<typeof v.project.getParent> = n;
+    while (cur) {
+        assert.notEqual(cur.type, 'repo');
+        cur = v.project.getParent(cur);
+    }
+});

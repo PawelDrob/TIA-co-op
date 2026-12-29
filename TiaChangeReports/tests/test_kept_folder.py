@@ -420,6 +420,78 @@ class TheNamesOfATagTable(unittest.TestCase):
         with mock.patch.object(s7dcl, 'LANG', 'de-DE'):
             self.assertEqual('Lauf', names('Runs')[1][0].comment)
 
+    def test_kept_index_invalidates_caller_on_transitive_db_to_fb_change(self):
+        with tempfile.TemporaryDirectory() as d:
+            for m in ('plc', 'hmi', 'library'):
+                os.makedirs(os.path.join(d, m), exist_ok=True)
+            test_xref._write_tree(d, {
+                'plc/blocks/FB_Sub.s7dcl': '''{ S7_Optimized := "TRUE"; S7_PreferredLanguage := "SCL" }
+FUNCTION_BLOCK "FB_Sub"
+    VAR_INPUT
+        x : Bool;
+    END_VAR
+{ S7_Language := "SCL" }
+NETWORK
+    ;
+END_NETWORK
+END_FUNCTION_BLOCK
+''',
+                'plc/blocks/FB_Wrap.s7dcl': '''{ S7_Optimized := "TRUE"; S7_PreferredLanguage := "SCL" }
+FUNCTION_BLOCK "FB_Wrap"
+    VAR_INPUT
+        x : Bool;
+    END_VAR
+    VAR
+        sub : "FB_Sub";
+    END_VAR
+{ S7_Language := "SCL" }
+NETWORK
+    ;
+END_NETWORK
+END_FUNCTION_BLOCK
+''',
+                'plc/blocks/InstWrap.s7dcl': 'DATA_BLOCK "InstWrap" : "FB_Wrap"\nEND_DATA_BLOCK\n',
+                'plc/blocks/Caller.s7dcl': '''{ S7_Optimized := "TRUE"; S7_PreferredLanguage := "SCL" }
+ORGANIZATION_BLOCK "Caller"
+{ S7_Language := "SCL" }
+NETWORK
+    "InstWrap"(x := TRUE);
+END_NETWORK
+END_ORGANIZATION_BLOCK
+''',
+            })
+            folder = kept.KeptFolder(d)
+            asked = xref._Asked(folder.callees())
+            self.assertIsNotNone(asked.db('InstWrap'))
+            self.assertIn('fb_wrap', asked.names)
+            ki = xref.KeptIndex()
+            ki.index(folder)
+            # Change FB_Wrap's interface (which InstWrap instantiates) without touching InstWrap or Caller
+            wrap_path = os.path.join(d, 'plc', 'blocks', 'FB_Wrap.s7dcl')
+            with open(wrap_path, 'w', encoding='utf-8') as f:
+                f.write('''{ S7_Optimized := "TRUE"; S7_PreferredLanguage := "SCL" }
+FUNCTION_BLOCK "FB_Wrap"
+    VAR_IN_OUT
+        x : Bool;
+    END_VAR
+    VAR
+        sub : "FB_Sub";
+    END_VAR
+{ S7_Language := "SCL" }
+NETWORK
+    ;
+END_NETWORK
+END_FUNCTION_BLOCK
+''')
+            st = os.stat(wrap_path)
+            os.utime(wrap_path, ns=(st.st_atime_ns, st.st_mtime_ns + 50_000_000))
+            folder.look()
+            self.assertEqual(
+                ki.index(folder).blocks['plc/blocks/Caller.s7dcl'].calls[0].bindings[0].section,
+                'IN_OUT',
+            )
+            self.assertIn('fb_wrap', ki._blocks['plc/blocks/Caller.s7dcl'].asked)
+
 
 if __name__ == '__main__':
     unittest.main()

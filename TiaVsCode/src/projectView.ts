@@ -251,8 +251,30 @@ export class ProjectTree implements vscode.TreeDataProvider<ProjectNode>, vscode
     }
 
     wrote(e: RepoEvent): void {
+        if (!(e.head || e.paths.some(told))) {
+            return;
+        }
         const w = this.watched.get(e.top);
-        if (!w || !(e.head || e.paths.some(told))) {
+        if (!w) {
+            if (this.following) {
+                void this.repos.list().then((tops) => {
+                    if (!this.following || this.disposed) {
+                        return;
+                    }
+                    this.syncSingle(tops);
+                    return this.roots(e.top).then(() => {
+                        const loaded = this.watched.get(e.top);
+                        if (loaded?.done) {
+                            return loaded.done.then(() => {
+                                if (this.following && loaded.model) {
+                                    this.show([...new Set(loaded.model.nodes.values())].filter((n) => n.change));
+                                }
+                            });
+                        }
+                        return undefined;
+                    });
+                });
+            }
             return;
         }
         if (this.view.visible || this.following) {
@@ -297,6 +319,39 @@ export class ProjectTree implements vscode.TreeDataProvider<ProjectNode>, vscode
             const changed = [...this.watched.values()].flatMap((w) => [...new Set(w.model?.nodes.values() ?? [])])
                 .filter((n) => n.change);
             this.show(changed);
+            void this.followUnwatched();
+        }
+    }
+
+    private async followUnwatched(): Promise<void> {
+        const tops = await this.repos.list();
+        if (!this.following || this.disposed) {
+            return;
+        }
+        this.syncSingle(tops);
+        let refreshed = false;
+        await Promise.all(tops.map(async (top) => {
+            const w = this.watched.get(top);
+            if (!w) {
+                refreshed = true;
+                await this.roots(top);
+                await this.watched.get(top)?.done;
+            } else if (w.behind) {
+                refreshed = true;
+                void this.read(top, w.behind.changes);
+                await w.done;
+            }
+        }));
+        if (refreshed && this.following && !this.disposed) {
+            const changed = [...this.watched.values()].flatMap((w) => [...new Set(w.model?.nodes.values() ?? [])])
+                .filter((n) => n.change);
+            this.show(changed);
+        }
+    }
+
+    private syncSingle(tops: string[]): void {
+        if (this.one === undefined && tops.length === 1 && this.watched.size === 0) {
+            this.one = tops[0];
         }
     }
 
@@ -312,10 +367,15 @@ export class ProjectTree implements vscode.TreeDataProvider<ProjectNode>, vscode
     }
 
     async find(file: string): Promise<ObjectNode | undefined> {
-        const top = repoOf(await this.repos.list(), file);
+        const tops = await this.repos.list();
+        const top = repoOf(tops, file);
         if (top !== undefined) {
+            this.syncSingle(tops);
             await this.roots(top);
-            const w = this.watched.get(top)!;
+            const w = this.watched.get(top);
+            if (!w) {
+                return undefined;
+            }
             if (w.behind) {
                 void this.read(top, w.behind.changes);
             }
@@ -419,22 +479,22 @@ export class ProjectTree implements vscode.TreeDataProvider<ProjectNode>, vscode
         const before = w.model?.nodes, first = !w.model && w.error === undefined;
         const files = this.files(top, w);
         w.reading = files.then(() => undefined);
-        w.done = files.then((changed) => this.rest(top, w, changed || changes, first, before));
+        w.done = files.then(({ changed, meta }) => this.rest(top, w, changed || changes, meta, first, before));
         return w.reading;
     }
 
     // A read's second half: the changes, the view drawn again, the object written last shown, then the read asked for
     // meanwhile, else the cross-references. first: the repo's first read, whose rows getChildren gives; before: the
     // nodes the read began with
-    private async rest(top: string, w: Watched, changes: boolean, first: boolean, before?: Map<string, ObjectNode>):
-        Promise<void> {
+    private async rest(top: string, w: Watched, changes: boolean, meta: boolean, first: boolean,
+        before?: Map<string, ObjectNode>): Promise<void> {
         this.head(top);
         if (changes && w.model) {
             await this.changes(top, w);
         }
         if (this.watched.get(top) === w && !this.disposed) {
             this.head(top);
-            if (changes && (!first || w.model?.cmp?.manifest.objects.length)) {
+            if ((changes && (!first || w.model?.cmp?.manifest.objects.length)) || (meta && !first)) {
                 this.fired.fire(undefined);
             }
             if (this.following && before && w.model) {
@@ -450,31 +510,32 @@ export class ProjectTree implements vscode.TreeDataProvider<ProjectNode>, vscode
         }
     }
 
-    // The objects as the files are now; whether they are others than those kept
-    private async files(top: string, w: Watched): Promise<boolean> {
+    // The objects as the files are now; whether they are others than those kept, and whether name/exported changed
+    private async files(top: string, w: Watched): Promise<{ changed: boolean; meta: boolean }> {
         const started = performance.now();
         try {
-            const { worker } = this.services, afresh = w.afresh;
+            const { worker } = this.services, afresh = w.afresh, prev = w.model?.answer;
             w.afresh = undefined;
             const answer = await (afresh ? worker.projectTree(top, undefined, true)
-                : worker.projectTree(top, w.model?.answer.version));
+                : worker.projectTree(top, prev?.version));
             const objects = answer.same ? w.model!.objects : answer.objects!;
             if (!answer.same) {
                 this.services.log('info', `project_tree ${top}: ${count(objects.length, 'object')} in `
                     + `${Math.round(performance.now() - started)} ms`);
             }
+            const meta = prev !== undefined && (prev.name !== answer.name || prev.exported !== answer.exported);
             const cmp = w.model?.cmp;
             w.model = answer.same ? { ...w.model!, answer: { ...w.model!.answer, ...answer } }
                 : { answer, objects, cmp, ...build(top, objects, cmp, this.repoNode(top)) };
             w.error = undefined;
             this.services.said.ok();
-            return !answer.same;
+            return { changed: !answer.same, meta };
         } catch (e) {
             this.services.log('warn', `project_tree ${top}: ${errorText(e)}`);
             this.services.said.failed(e);
             w.error = errorText(e);
             w.model = undefined;
-            return true;
+            return { changed: true, meta: false };
         }
     }
 
@@ -552,9 +613,12 @@ export class ProjectTree implements vscode.TreeDataProvider<ProjectNode>, vscode
     }
 }
 
-// The objects written between two reads: those whose files' time is another, or that were not there
+// The objects written between two reads: those whose files' time or size/mtime stamp changed, or that were not there
 export function written(before: Map<string, ObjectNode>, after: Map<string, ObjectNode>): ObjectNode[] {
-    return [...new Set(after.values())].filter((n) => before.get(key(n.object.path))?.object.at !== n.object.at);
+    return [...new Set(after.values())].filter((n) => {
+        const prev = before.get(key(n.object.path))?.object;
+        return prev?.at !== n.object.at || (n.object.stamp !== undefined && prev?.stamp !== n.object.stamp);
+    });
 }
 
 export function filesOf(n: ObjectNode): string[] {
