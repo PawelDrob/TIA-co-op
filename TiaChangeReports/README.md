@@ -44,16 +44,6 @@ Yourself, from the clone's folder, after [first setup](../docs/user/setup.md):
 
 `--help` lists the rest. It needs `TiaHmiGenerator` beside it, which the clone holds, and Edge or Chrome only for `--png`.
 
-**Where is a tag used?** Ask the agent, or look yourself, with TIA closed too:
-
-```
-.venv\Scripts\python.exe -X utf8 -m TiaChangeReports.crossref <project repo> LineData.Speed
-```
-
-It prints a line for each place in the exports of the working tree that writes or reads it, with the file and its line,
-and the HMI tags, screens and scripts on it. Quotes may be left out, a block or data type works too, and `Pump*` lists
-the names that fit. `--help` lists the rest.
-
 **Colours of your own.** The report draws in TIA's colours. For others, take a VS Code color theme: write
 `%LOCALAPPDATA%\tia-co-op\theme.json` as `{ "include": "C:/path/to/the-theme.json" }` (in JSON a path takes `/` or
 `\\`), the theme's file where its extension keeps it. A theme extension's files are under
