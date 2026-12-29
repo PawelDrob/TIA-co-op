@@ -703,6 +703,14 @@ class CallPins(unittest.TestCase):
             self.assertIs(callees('DriveDb'), callees('Drive'))
             self.assertIsNone(callees('Nowhere'))
 
+    def test_a_db_whose_name_holds_a_quote_by_its_name_in_quotes(self):
+        """As the box asks for the DB above it: "Q""Db", the DB Q"Db of the file Q_Db."""
+        from TiaChangeReports.compare import Callees
+        with tempfile.TemporaryDirectory() as d:
+            _write(d, {'plc/Drive.s7dcl': CALLEE, 'plc/Q_Db.s7dcl': 'DATA_BLOCK "Q""Db" : "Drive"\nEND_DATA_BLOCK\n'})
+            callees = Callees(FolderSnapshot(d))
+            self.assertIs(callees.db('"Q""Db"').interface, callees('Drive'))
+
     def test_called_block_of_the_same_plc(self):
         """Two PLCs with a block of the same name: a call takes its own PLC's block, then the library's types; another
         PLC's blocks are not looked at."""
@@ -1793,6 +1801,52 @@ class SimaticML(unittest.TestCase):
         latch = b.interface.root.children['latch']
         self.assertEqual((latch.section, latch.type, latch.comment), ('TEMP', 'Bool', 'Motor latched on'))
         self.assertEqual(b.interface.comment_of('#Initial_Call'), 'Initial call of this OB')
+
+    # A ladder operand with a quote in a name: (its Access in SimaticML, the text .s7dcl writes)
+    QUOTED_OPERANDS = [
+        ('<Access Scope="GlobalVariable" UId="21"><Symbol><Component Name="A&quot;b" /></Symbol></Access>', '"A""b"'),
+        ('<Access Scope="GlobalVariable" UId="21"><Symbol><Component Name="Db" /><Component Name="a&quot;b" /></Symbol>'
+         '</Access>', '"Db"."a""b"'),
+        ('<Access Scope="LocalVariable" UId="21"><Symbol><Component Name="a&quot;b" /></Symbol></Access>', '#"a""b"'),
+        ('<Access Scope="GlobalConstant" UId="21"><Constant Name="C&quot;k" /></Access>', '"C""k"')]
+
+    def test_a_quote_in_a_ladder_operand_is_doubled_by_both_readers(self):
+        """A global tag, a member, a local and a global constant whose name holds a quote: both readers give the
+        operand as .s7dcl writes it."""
+        local = '<Access Scope="LocalVariable" UId="21"><Symbol><Component Name="start" /></Symbol></Access>'
+        n = NegatedPins('test_taken_away')
+        xml = n.net('<Part Name="Contact" UId="25" /><Part Name="Coil" UId="26" />',
+                    ['<Powerrail /><NameCon UId="25" Name="in" />', n.op(21, 25, 'operand'), n.flow(25, 'out', 26, 'in'),
+                     n.op(24, 26, 'operand')], 'LAD')
+        for access, text in self.QUOTED_OPERANDS:
+            sd = src('FUNCTION "F" : Void\n    { S7_Language := "LAD" }\n    NETWORK\n        RUNG wire#powerrail\n'
+                     '            Contact( %s )\n            Coil( #latch )\n        END_RUNG\n    END_NETWORK\nEND_FUNCTION\n'
+                     % text, '')
+            for s in (_xml_src(xml.replace(local, access)), sd):
+                with self.subTest(text, export=s.label):
+                    self.assertEqual(parse_block(s).networks[0].rungs[0].items[0].params, [(None, None, text)])
+
+    def test_a_quote_in_the_name_of_a_called_block_is_doubled_in_scl(self):
+        """As the SD export writes the call of the FC C"ount."""
+        from TiaChangeReports.s7dcl import scl_lines
+        xml = _fixture(**{'<CallInfo UId="65" BlockType="FC">\n      <Instance Scope="GlobalVariable" UId="66">\n'
+                          '        <Component Name="Count" UId="67" />\n      </Instance>':
+                          '<CallInfo Name="C&quot;ount" UId="65" BlockType="FC">'})
+        self.assertEqual(scl_lines(parse_block(_xml_src(xml)).networks[3].body)[-1], '#count := "C""ount"(#text);')
+
+    def test_a_quote_in_the_blocks_name_is_doubled_in_its_declaration(self):
+        from TiaChangeReports.names import decl_name
+        b = parse_block(_xml_src(_fixture(**{'<Name>Main</Name>': '<Name>Ma"in</Name>'})))
+        self.assertEqual((b.decl, decl_name(b.decl)), ('"Ma""in"', 'Ma"in'))
+
+    def test_a_call_of_a_db_whose_name_holds_a_quote_reads_as_the_sd_export_writes_it(self):
+        """The network's text, which the report compares: the instance DB Q"Db in quotes, its quote doubled."""
+        n = NegatedPins('test_taken_away')
+        xml = n.net('<Call UId="25"><CallInfo Name="Drive" BlockType="FB"><Instance Scope="GlobalVariable" UId="30">'
+                    '<Component Name="Q&quot;Db" /></Instance><Parameter Name="Enable" Section="Input" Type="Bool" />'
+                    '</CallInfo></Call>',
+                    ['<Powerrail /><NameCon UId="25" Name="en" />', n.op(21, 25, 'Enable')], 'LAD')
+        self.assertIn('    "Q""Db"(', parse_block(_xml_src(xml)).networks[0].body.splitlines())
 
     def test_one_operand_changed_in_one_network(self):
         after = _fixture(**{'<Component Name="stop" />': '<Component Name="halt" />'})

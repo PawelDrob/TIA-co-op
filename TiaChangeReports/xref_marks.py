@@ -23,7 +23,8 @@ line is read as code."""
 import re
 
 from . import scl_colours
-from .xref import TagPath, global_key, operand_key, quoted, read_operand
+from .names import quoted
+from .xref import TagPath, global_key, operand_key, read_operand
 
 TITLE = 'Cross-reference %s'
 

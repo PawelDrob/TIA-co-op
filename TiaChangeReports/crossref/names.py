@@ -16,9 +16,8 @@ from typing import Optional
 from .. import xref
 from ..compare import KINDS
 from ..iface import tia_type
-from ..names import file_safe
+from ..names import file_safe, quoted
 from ..source import stem
-from ..xref import quoted
 
 _NUMBER = re.compile(r'(FB|FC|OB|DB)(\d+)\Z', re.I)
 _NAME_END = re.compile(r'[.\[]')

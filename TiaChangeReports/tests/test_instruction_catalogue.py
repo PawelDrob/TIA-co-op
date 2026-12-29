@@ -8,8 +8,9 @@ import unittest
 from html import escape
 from itertools import dropwhile
 
-from TiaChangeReports import diff, instructions, render_lad, twoformats, xref
+from TiaChangeReports import diff, instructions, render_lad, twoformats
 from TiaChangeReports.compare import compare_blocks
+from TiaChangeReports.names import quoted
 from TiaChangeReports.page import render
 from TiaChangeReports.render_lad import Layout
 from TiaChangeReports.s7dcl import parse_block, parse_lad
@@ -1105,7 +1106,7 @@ END_FUNCTION_BLOCK
     def layouts(self, db, callees):
         n = cr.NegatedPins('test_taken_away')
         call = self.CALL.replace('<Instance Scope="LocalVariable" UId="30"><Component Name="inst" />', '<Instance Scope="GlobalVariable" UId="30"><Component Name="%s" />' % escape(db))
-        sd = self.SD_CALL.replace('#inst(', xref.quoted(db) + '(') % 'PID_Compact'
+        sd = self.SD_CALL.replace('#inst(', quoted(db) + '(') % 'PID_Compact'
         out = []
         for src in (BlockSource('Sample', sd, None, 'Sample.s7dcl'), cr._xml_src(n.net(call, self.WIRES, 'LAD'))):
             blk = parse_block(src)

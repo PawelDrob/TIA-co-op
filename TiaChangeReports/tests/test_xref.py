@@ -346,16 +346,27 @@ class NamesThatNeedQuotes(unittest.TestCase):
         self.assertEqual(xref.operand_key('"A""b".c'), '"a""b".c')        # a quote in a global name doubled
 
     def test_a_quote_in_a_tags_name_is_doubled_in_every_key_the_index_gives(self):
-        """The tag A"b: the key of its use, of its definition and of its row in the page's data read back as it."""
-        with tempfile.TemporaryDirectory() as d:
-            _write_tree(d, {'plc/blocks/Lad.s7dcl': QUOTED_LAD, 'plc/tags/T.xml': _tag_table_xml(
-                'T', [('A"b', 'Bool', '%M0.0', ''), ('a', 'Bool', '%M0.1', '')])})
-            idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(d))
-            self.assertEqual(sorted(xref.collect_block_keys(idx.blocks['plc/blocks/Lad.s7dcl'], idx)), ['"a"', '"a""b"'])
-            res = idx.query('"a""b"')
-            self.assertEqual((res.key, [h.operand for h in res.hits], res.definition.member_key),
-                             ('"a""b"', ['"A""b"'], '"a""b"'))
-            self.assertEqual([ek for ek, _ in xref.program_entries(idx, {})], ['|"a"', '|"a""b"'])
+        """The tag A"b, used in a ladder, from each reader: the key of its use, of its definition and of its row in the
+        page's data read back as it."""
+        from TiaChangeReports.tests import test_change_reports as cr
+        n = cr.NegatedPins('test_taken_away')
+        xml = n.net('<Part Name="Contact" UId="25" /><Part Name="Coil" UId="26" />',
+                    ['<Powerrail /><NameCon UId="25" Name="in" />', n.op(21, 25, 'operand'), n.flow(25, 'out', 26, 'in'),
+                     n.op(24, 26, 'operand')], 'LAD')
+        for uid, local, tag in ((21, 'start', 'A&quot;b'), (24, 'latch', 'a')):
+            xml = xml.replace('<Access Scope="LocalVariable" UId="%d"><Symbol><Component Name="%s" />' % (uid, local),
+                              '<Access Scope="GlobalVariable" UId="%d"><Symbol><Component Name="%s" />' % (uid, tag))
+        for path, text in (('plc/blocks/Lad.s7dcl', QUOTED_LAD), ('plc/blocks/Lad.xml', xml)):
+            with self.subTest(path), tempfile.TemporaryDirectory() as d:
+                _write_tree(d, {path: text, 'plc/tags/T.xml': _tag_table_xml(
+                    'T', [('A"b', 'Bool', '%M0.0', ''), ('a', 'Bool', '%M0.1', '')])})
+                idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(d))
+                keys = sorted(xref.collect_block_keys(idx.blocks[path], idx))
+                self.assertEqual([k for k in keys if k.startswith('"a')], ['"a"', '"a""b"'])     # the fixture's own aside
+                res = idx.query('"a""b"')
+                self.assertEqual((res.key, [h.operand for h in res.hits], res.definition.member_key),
+                                 ('"a""b"', ['"A""b"'], '"a""b"'))
+                self.assertEqual([ek for ek, _ in xref.program_entries(idx, {}) if ek.startswith('|"a')], ['|"a"', '|"a""b"'])
 
     def test_a_call_of_a_db_whose_name_holds_a_quote_is_a_use_of_that_db(self):
         """A ladder call with the instance DB Q"Db, from each reader: a use of Q"Db under its key, of no DB Q."""
