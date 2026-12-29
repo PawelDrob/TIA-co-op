@@ -3,7 +3,7 @@ type: Guide
 title: SIMATIC SD (.s7dcl) authoring guide
 description: How to write SIMATIC SD (.s7dcl) PLC blocks for TIA Portal V20 and V21 that import cleanly, with every statement tagged by its source; the core every PLC change reads, and which part holds LAD networks, comments, data, instructions and import diagnostics.
 tags: [tia-portal, plc, s7dcl, agents]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-22T02:42:50-05:00 }
+generated: { by: antigravity/gemini-3-pro, at: 2026-12-29T11:36:00-05:00 }
 sources:
   - id: lad-doc
     resource: https://support.industry.siemens.com/cs/ww/en/view/109994073
@@ -219,6 +219,7 @@ Where the rule of each item is, so a run reads only the parts its items need (th
 16. No LAD branch starts at a merge node and encloses a nested OR that ends at the same node, and none ends at a node inside a sibling branch from the same merge node (8.14c).
 16a. In every LAD network, every rung that ends at a node comes before every rung that starts at that node (8.4; 8.14c says which shapes were tried). A new branch goes after the rungs that hold its start and its end node inside them, where TIA's export puts it (8.13b, 8.14c; tried for one shape), and after every rung that ends at its start node, and before every rung that starts at its end node. Where no place fits, move existing rungs until the order holds at every node.
 17a. No LAD operand with a multi-dimensional array index (`a[i, j, k]`) in a network that goes through an SD import (8.14c): such a block goes through SimaticML (`format: xml`), or is edited in TIA.
+17b. In an F-block (`S7_Safety := "TRUE"`) the safety compile refuses what the import takes (8.13a, [s7dcl-instructions.md](s7dcl-instructions.md), What the safety compile refuses): no box in series with another box or behind a contact, every temp written before the first jump, no forward jump inside a loop, no `I_Coil` or `Not()` on the rail. An import over the main safety block of an F-runtime group needs a person to set it again (10, [s7dcl-import.md](s7dcl-import.md)).
 17. Every block, UDT and tag a call references exists in the project in the form the call expects. A call to an FB whose new interface has not been imported yet fails the caller's import (10).
 18. Every block attribute the export left out is written as FALSE before the import: `S7_GenerateENOforSCL := "FALSE";`, `S7_IECCheck := "FALSE";`. An import without them sets them TRUE (10, block attributes set by an import).
 19. Language attribute: `S7_EditorMode := "SCL"` only on a block with one SCL network; any other block `S7_PreferredLanguage := "LAD"`, never `"SCL"` (3, 6). No `:= value` on a `DATA_BLOCK` declaration: start values after `END_VAR` (4). A non-optimized DB: `S7_StandardRetain := "TRUE"` with only `VAR RETAIN`, `"FALSE"` with only `VAR` (8.14b).
