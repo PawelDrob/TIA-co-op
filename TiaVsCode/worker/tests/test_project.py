@@ -252,6 +252,16 @@ class SearchAnArrayElement(Browsed):
                          [('statService.Jog', '#statservice[1].jog'), ('slot.full', '#slot[0].full'),
                           ('cells.on', '"lanedb".cells[1].on')])
 
+    def test_a_member_of_its_type_in_an_array_of_struct_opens_its_row(self):
+        self.put(MARKS, ELEMENTS, {'plc/blocks/Rack.s7dcl': '{ S7_BlockNumber := "9" }\nFUNCTION_BLOCK "Rack"\n'
+                                   '    VAR\n        bays : Array[1..2] of STRUCT\n            lane : _.typeLane;\n'
+                                   '        END_STRUCT;\n    END_VAR\nEND_FUNCTION_BLOCK\n'})
+        while not self.ask('project_index')['ready']:
+            pass
+        got = self.ask('project_uses', path='plc/types/typeLane.s7dcl')['usedIn']
+        self.assertEqual(sorted((h['label'], h['member']) for h in got), [
+            ('Bay.lane', '#lane'), ('LaneDb.lanes', '"lanedb".lanes'), ('Rack.bays.lane', '#bays[1].lane')])
+
 
 class UsesOf(Browsed):
     """On the project of the cross-references' own tests (TiaChangeReports.tests.test_xref)."""

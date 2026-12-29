@@ -28,7 +28,7 @@ from typing import Optional
 from . import xref_marks
 from .names import decl_name, decl_type
 from .render_lad import default_value
-from .s7dcl import Interface, Member, SET_IN_IDB, f_block, type_name
+from .s7dcl import Interface, Member, SET_IN_IDB, f_block, lower_bounds, type_name
 from .seqmatch import rising
 
 SECTIONS = [('INPUT', 'Input'), ('OUTPUT', 'Output'), ('IN_OUT', 'InOut'), ('STAT', 'Static'), ('TEMP', 'Temp'),
@@ -193,8 +193,7 @@ def first_element(m):
     if not (re.match(r'Array\s*\[', m.type or '', re.I) and m.children
             and not any(k.endswith(']') for k in m.children)):
         return None
-    dims = re.match(r'Array\s*\[(.*?)\]\s*of\s', m.type, re.I).group(1).split(',')
-    return '%s[%s]' % (m.name, ','.join(tia_type(d.split('..')[0].strip()) for d in dims))
+    return '%s[%s]' % (m.name, ','.join(tia_type(b) for b in lower_bounds(m.type)))
 
 
 def _elements(node, types):

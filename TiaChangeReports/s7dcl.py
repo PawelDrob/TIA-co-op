@@ -287,6 +287,13 @@ def _seg(name):
     return name if re.fullmatch(_BARE_NAME, name) else '"%s"' % name
 
 
+def lower_bounds(typ):
+    """The lower bound of each dimension of an array as its type writes them ('Array[1..2, _.MIN..3] of Int': '1',
+    '_.MIN'), None for no array."""
+    m = re.match(r'Array\s*\[(.*?)\]\s*of\s', typ or '', re.I)
+    return [d.split('..')[0].strip() for d in m.group(1).split(',')] if m else None
+
+
 def _index(typ, k):
     """The index of an array's k-th element in its initializer ('[2]', '[1,0]', row by row), None when the bounds
     are not known here (a constant; the first element only when its lower bounds are; not an array)."""

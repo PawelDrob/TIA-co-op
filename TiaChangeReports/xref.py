@@ -2522,17 +2522,11 @@ def diff_results(before_res, after_res, page_keys_b=None, page_keys_a=None):
     }
 
 
-_FIRST_RE = re.compile(r'Array\s*\[(.*?)\]\s*of\s', re.I)        # an array's bounds, as iface._first reads them
-
-
 def _first_index(data_type):
     """The index segment of an array's first element: its lower bounds, '*' for one that is no number (a constant),
     as an operand's index reads; None for no array."""
-    m = _FIRST_RE.match(data_type or '')
-    if m is None:
-        return None
-    lows = (d.split('..')[0].strip() for d in m.group(1).split(','))
-    return 'i', tuple(int(b) if _INT_RE.match(b) else '*' for b in lows)
+    lows = s7dcl.lower_bounds(data_type)
+    return ('i', tuple(int(b) if _INT_RE.match(b) else '*' for b in lows)) if lows else None
 
 
 def _firsts(bx):
@@ -2543,7 +2537,8 @@ def _firsts(bx):
     return {segs: seg for segs, seg in out.items() if seg}
 
 
-def _through(firsts, segs):
+def _with_firsts(firsts, segs):
+    """segs with the index of the first element after each array of struct of firsts (_firsts) they pass through."""
     out = []
     for k, seg in enumerate(segs):
         out.append(seg)
@@ -2552,11 +2547,18 @@ def _through(firsts, segs):
     return tuple(out)
 
 
-def row_segs(bx):
-    """A function of the segs of a member of bx (BlockXref.defs) to the segs of its row in the interface table, which
-    its key has (xref_marks.member_key): a member of an array of struct through the first element (_firsts)."""
+def _key_of(bx, segs):
+    """The key of a member of bx by its segs: a DB's from its root, a block's from its own member."""
+    if bx.kind == 'DATA_BLOCK':
+        return TagPath('global', bx.name.casefold(), segs).key()
+    return TagPath('local', segs[0][1], segs[1:]).key()
+
+
+def row_keys(bx):
+    """A function of the segs of a member of bx (BlockXref.defs) to the key of its row in the interface table
+    (xref_marks.member_key): a member of an array of struct through the first element (_firsts), found once."""
     firsts = _firsts(bx)
-    return lambda segs: _through(firsts, segs)
+    return lambda segs: _key_of(bx, _with_firsts(firsts, segs))
 
 
 def _element_segs(bx, members):
@@ -2564,8 +2566,8 @@ def _element_segs(bx, members):
     the first element of an array of struct the block declares, nested ones in it too, and each element a start value
     names. members: the segs of every member collect_block_keys finds, which hold no element."""
     firsts = _firsts(bx)
-    out = {_through(firsts, segs) for segs in members}
-    out |= {_through(firsts, segs) + (seg,) for segs, seg in firsts.items() if segs in members}
+    out = {_with_firsts(firsts, segs) for segs in members}
+    out |= {_with_firsts(firsts, segs) + (seg,) for segs, seg in firsts.items() if segs in members}
     head = '"%s".' % bx.name.replace('"', '""') if bx.kind == 'DATA_BLOCK' else '#'
     for path, _ in bx.starts:
         tag = parse_operand(head + path)[0]
@@ -2574,10 +2576,10 @@ def _element_segs(bx, members):
         full = tag.segs if bx.kind == 'DATA_BLOCK' else (('f', tag.root),) + tag.segs
         for k, (kind, _) in enumerate(full):
             if kind == 'i':
-                element, array = full[:k + 1], tuple(seg for seg in full[:k] if seg[0] == 'f')
+                element, fields = full[:k + 1], tuple(seg for seg in full[:k] if seg[0] == 'f')   # fields: its array's
                 out.add(element)
-                out.update(element + segs[len(array):] for segs in members
-                           if len(segs) > len(array) and segs[:len(array)] == array)
+                out.update(element + segs[len(fields):] for segs in members
+                           if len(segs) > len(fields) and segs[:len(fields)] == fields)
     return out
 
 
@@ -2614,9 +2616,7 @@ def collect_block_keys(bx, idx=None):
                 if md.data_type:
                     add_nested_members(segs, md.data_type)
     keys = {'"%s"' % bx.name.casefold()} if is_db else set()
-    for segs in members | _element_segs(bx, members):
-        keys.add(TagPath('global', bx.name.casefold(), segs).key() if is_db else
-                 TagPath('local', segs[0][1], segs[1:]).key())
+    keys.update(_key_of(bx, segs) for segs in members | _element_segs(bx, members))
     for ref in bx.refs:
         if ref.tag.scope == 'address' and parse_pointer(ref.operand_text) is not None:
             continue
