@@ -63,6 +63,7 @@ _WIRE_RE = re.compile(r'^(?:NOT\s+)?wire#', re.I)
 # (scl_colours.py reads it so); and one part of an operand, which may be a slice (%X0)
 _PLAIN_IDENT_RE = re.compile(r'^[^\W\d]\w*$')
 _PART_RE = re.compile(r'(?:[^\W\d]|%)[\w%]*')
+_GAP_RE = re.compile(r'^[\s^]+')                # what may stand between two parts of an operand but a dot
 _UNQUOTED_HEAD_RE = re.compile(r'[^.\[]*')     # of an HMI tag's PLC name, what stands before its first . or [
 _ARRAY_RE = re.compile(r'\s*Array\s*\[(.*)\]\s*of\b', re.I)
 _REF_TO_RE = re.compile(r'\bREF_TO\s+', re.I)
@@ -283,45 +284,81 @@ def parse_pointer(raw):
 
 
 def _scan_bracket_args(inner):
-    """Split bracket content 'a, b[1, 2]' on top-level commas."""
-    out, cur, depth, quote = [], [], 0, None
-    for ch in inner:
+    """Split bracket content 'a, b[1, 2]' on top-level commas -> [(where the argument starts, its text)], spaces round
+    each argument not of it."""
+    out, depth, quote, first = [], 0, None, 0
+
+    def arg(stop):
+        text = inner[first:stop]
+        return first + len(text) - len(text.lstrip()), text.strip()
+
+    for j, ch in enumerate(inner):
         if quote:
-            cur.append(ch)
             if ch == quote:
                 quote = None
         elif ch in ('"', "'"):
             quote = ch
-            cur.append(ch)
         elif ch in '([':
             depth += 1
-            cur.append(ch)
         elif ch in ')]':
             depth = max(0, depth - 1)
-            cur.append(ch)
         elif ch == ',' and depth == 0:
-            out.append(''.join(cur).strip())
-            cur = []
-        else:
-            cur.append(ch)
-    tail = ''.join(cur).strip()
-    if tail:
-        out.append(tail)
+            out.append(arg(j))
+            first = j + 1
+    if inner[first:].strip():
+        out.append(arg(len(inner)))
     return out
+
+
+@dataclass(frozen=True)
+class PlacedOperand:
+    """An operand as parse_operand reads it, with where each of its parts stands in the text it was read from."""
+    tag: TagPath
+    places: tuple                        # (start, end) of the root, of each of tag.segs and of the slice, in text
+    nested: tuple                        # PlacedOperand of each operand in an index, places in the same text
+    text: str
+
+    def after(self, n):
+        """The text after the root and the first n segments, from where the next part stands: '.Speed.%X0' of
+        '"PlantDb".Conv1.Speed.%X0' after 1; '' past the last part."""
+        if n >= len(self.places):
+            return ''
+        return _GAP_RE.sub('', self.text[self.places[n][1]:]).strip()
+
+    def tags(self):
+        """The TagPath of each operand in its indexes, in the order they stand, at any depth."""
+        out = []
+        for inner in self.nested:
+            out.append(inner.tag)
+            out.extend(inner.tags())
+        return out
+
+
+def _expr_operands(expr):
+    """The operands referenced inside an index expression like '#tmpBay + 1' or '\"Db\".idx[#k]', placed in it."""
+    if not expr or _INT_RE.match(expr.strip()):
+        return []
+    toks = scl_colours.lines([expr])[0]
+    out = []
+    for start, _, raw in _scl_chains_from_line(toks):
+        op = read_operand(raw)
+        if op is not None:
+            out.append(_moved(op, start, expr))
+    return out
+
+
+def _moved(op, by, text):
+    """op, its places by characters further on, in text."""
+    return PlacedOperand(op.tag, tuple((a + by, b + by) for a, b in op.places),
+                         tuple(_moved(inner, by, text) for inner in op.nested), text)
 
 
 def _extract_expr_operands(expr):
     """Extract all operands referenced inside an index expression like '#tmpBay + 1' or '\"Db\".idx[#k]'."""
-    if not expr or _INT_RE.match(expr.strip()):
-        return []
-    toks = scl_colours.lines([expr])[0]
-    chains = _scl_chains_from_line(toks)
     out = []
-    for _, _, raw in chains:
-        tag, nested = parse_operand(raw)
-        if tag is not None:
-            out.append(tag)
-        out.extend(nested)
+    for op in _expr_operands(expr):
+        out.append(op.tag)
+        out.extend(op.tags())
     return out
 
 
@@ -330,25 +367,39 @@ def parse_operand(raw):
 
     Handles local (#a.b[1, #i].%X0), global ("Db".a.b, "Tag"), absolute addresses (%I0.0, %MW10, %DB1.DBX0.0),
     pointer dereferences (^), and strips leading NOT from negated pins."""
+    op = read_operand(raw)
+    return (op.tag, op.tags()) if op is not None else (None, [])
+
+
+def read_operand(raw):
+    """The PlacedOperand of a raw operand string, or None where parse_operand reads no tag. A part's place holds its
+    name, quotes and a local's # included, the dot before it not; an index's place its brackets; a ^ is of no part."""
     if not raw:
-        return None, []
+        return None
     s = raw.strip()
     if not s or s == '...' or _WIRE_RE.match(s):
-        return None, []
-    s = _NOT_PREFIX_RE.sub('', s).strip()
+        return None
+    base = len(raw) - len(raw.lstrip())
+    m = _NOT_PREFIX_RE.match(s)
+    if m:
+        s = s[m.end():]
+        base += m.end()
+    base += len(s) - len(s.lstrip())
+    s = s.strip()
     if not s or s.upper() == 'ENO':
-        return None, []
+        return None
 
     # Absolute address (%I0.0, %MW10, %DB1.DBX0.0, %T1, %C2)
     if s.startswith('%'):
         ai = parse_address(s)
         if ai is None:
-            return None, []
-        return TagPath('address', ai.raw.casefold(), (), None, ai, ai.raw), []
+            return None
+        return PlacedOperand(TagPath('address', ai.raw.casefold(), (), None, ai, ai.raw),
+                             ((base, base + len(s)),), (), raw)
 
     # Must begin with '#' (local) or '"' (global symbol / DB)
     if not s.startswith(('#', '"')):
-        return None, []
+        return None
 
     scope = 'local' if s.startswith('#') else 'global'
     pos = 1 if scope == 'local' else 0
@@ -375,8 +426,9 @@ def parse_operand(raw):
 
     root_raw, pos = read_ident(pos)
     if not root_raw:
-        return None, []
+        return None
 
+    places = [(0, pos)]
     segs = []
     sl = None
     nested = []
@@ -392,14 +444,18 @@ def parse_operand(raw):
             pos += 1
             while pos < n and s[pos].isspace():
                 pos += 1
+            start = pos
             part, pos = read_ident(pos)
             if not part:
                 break
             if part.startswith('%'):
                 sl = parse_slice(part)
+                if sl is not None:
+                    places.append((start, pos))
                 break
             # Classic DB absolute part after dot: "Db".DBX0.0 -> keep as field segment
             segs.append(('f', part.casefold()))
+            places.append((start, pos))
             continue
         if ch == '[':
             depth = 1
@@ -420,22 +476,22 @@ def parse_operand(raw):
             if depth != 0:
                 break
             inner = s[pos + 1:j - 1]
-            pos = j
             dims = []
-            for arg in _scan_bracket_args(inner):
+            for at, arg in _scan_bracket_args(inner):
                 if _INT_RE.match(arg):
                     dims.append(int(arg))
                 else:
                     dims.append('*')
-                    nested.extend(_extract_expr_operands(arg))
+                    nested.extend(_moved(op, pos + 1 + at, s) for op in _expr_operands(arg))
             if dims:
                 segs.append(('i', tuple(dims)))
+                places.append((pos, j))
+            pos = j
             continue
         break
 
-    disp = s
-    tag = TagPath(scope, root_raw.casefold(), tuple(segs), sl, None, disp)
-    return tag, nested
+    tag = TagPath(scope, root_raw.casefold(), tuple(segs), sl, None, s)
+    return _moved(PlacedOperand(tag, tuple(places), tuple(nested), s), base, raw)
 
 
 def operand_key(raw):
@@ -684,87 +740,6 @@ def _scl_chains_from_line(toks):
     return out
 
 
-def extract_scl_spans(lines, itf=None):
-    """Per-line clickable operand spans for SCL HTML rendering: [[(start, end, key), ...], ...].
-
-    Also emits nested operands inside '[...]' brackets so index variables are clickable on their own."""
-    tok_lines = scl_colours.lines(lines, itf)
-    result = []
-    for toks in tok_lines:
-        spans = []
-        pos = 0
-        starts = []
-        for k, t in toks:
-            starts.append((pos, pos + len(t), k, t))
-            pos += len(t)
-        i, n = 0, len(starts)
-        while i < n:
-            s0, e0, k0, t0 = starts[i]
-            if k0 in ('operand', 'local constant', 'block call') and t0.startswith(('#', '"', '%')):
-                # Collect chained non-bracket tokens and recursively emit bracket inner tokens
-                j = i + 1
-                chain_parts = [t0]
-                token_ranges = [(s0, e0)]
-                inner_spans = []
-                while j < n:
-                    sj, ej, kj, tj = starts[j]
-                    if kj == 'operator' and tj == '^':
-                        chain_parts.append('^')
-                        j += 1
-                        continue
-                    if kj == 'operator' and tj == '.':
-                        k = j + 1
-                        if k < n and starts[k][2] in ('operand', 'block call'):
-                            sk, ek, kk, tk = starts[k]
-                            # Don't include .TON / .CTU method name in the tag path
-                            if kk == 'block call' and tk.upper() in {x.upper() for x in s7dcl.INSTANCE_INSTR}:
-                                break
-                            chain_parts.append('.')
-                            chain_parts.append(tk)
-                            token_ranges.append((sk, ek))
-                            j = k + 1
-                            continue
-                        break
-                    if kj == 'operator' and tj == '[':
-                        depth = 1
-                        k = j + 1
-                        buf = ['[']
-                        inner_toks = []
-                        while k < n and depth > 0:
-                            sk, ek, kk, tk = starts[k]
-                            if kk == 'operator' and tk == '[':
-                                depth += 1
-                            elif kk == 'operator' and tk == ']':
-                                depth -= 1
-                            buf.append(tk)
-                            if depth > 0:
-                                inner_toks.append((sk, ek, kk, tk))
-                            k += 1
-                        if depth == 0:
-                            chain_parts.append(''.join(buf))
-                            # Mark inner operand tokens separately
-                            for isk, iek, ikk, itk in inner_toks:
-                                if ikk in ('operand', 'local constant') and itk.startswith(('#', '"', '%')):
-                                    ikey = operand_key(itk)
-                                    if ikey:
-                                        inner_spans.append((isk, iek, ikey))
-                            j = k
-                            continue
-                        break
-                    break
-                key = operand_key(''.join(chain_parts))
-                if key:
-                    for a, b in token_ranges:
-                        spans.append((a, b, key))
-                spans.extend(inner_spans)
-                i = j
-                continue
-            i += 1
-        spans.sort(key=lambda x: (x[0], x[1]))
-        result.append(spans)
-    return result
-
-
 # ---------------------------------------------------------------- language extractors
 
 def _xml_call_sections(cu):
@@ -848,7 +823,7 @@ def _params_of(el):
     agent may write them, s7dcl reads as one."""
     out = []
     for name, way, value in el.params:
-        first, *more = _scan_bracket_args(value) if ',' in (value or '') else [value]
+        first, *more = [a for _, a in _scan_bracket_args(value)] if ',' in (value or '') else [value]
         out += [(name, way, first), *s7dcl._param_list(more)]
     return out
 
@@ -1577,78 +1552,6 @@ def _holders(way, device):
     return [(holder.path, device, inst) for holder, inst, _ in way]
 
 
-def _cased_suffix(raw, skip_segs):
-    """Return the original-cased tail of a compound operand after its root and `skip_segs` segments.
-
-    For example: _cased_suffix('#ioDrive.Speed', 0) -> '.Speed',
-    _cased_suffix('"PlantDb".Conv1.Speed.%X0', 1) -> '.Speed.%X0'."""
-    s = _NOT_PREFIX_RE.sub('', (raw or '').strip()).strip()
-    if not s or s[0] not in ('#', '"'):
-        return ''
-    pos = 1 if s[0] == '#' else 0
-    n = len(s)
-
-    def read_ident(start):
-        if start >= n:
-            return None, start
-        if s[start] == '"':
-            j = start + 1
-            while j < n:
-                if s[j] == '"':
-                    if j + 1 < n and s[j + 1] == '"':
-                        j += 2
-                        continue
-                    return s[start:j + 1], j + 1
-                j += 1
-            return None, start
-        m = _PART_RE.match(s, start)
-        return (m.group(0), m.end()) if m else (None, start)
-
-    root, pos = read_ident(pos)
-    if root is None:
-        return ''
-    skipped = 0
-    while pos < n and skipped < skip_segs:
-        ch = s[pos]
-        if ch.isspace() or ch == '^':
-            pos += 1
-            continue
-        if ch == '.':
-            pos += 1
-            while pos < n and s[pos].isspace():
-                pos += 1
-            part, pos = read_ident(pos)
-            if part is None:
-                break
-            skipped += 1
-            continue
-        if ch == '[':
-            depth = 1
-            j = pos + 1
-            quote = None
-            while j < n and depth > 0:
-                c = s[j]
-                if quote:
-                    if c == quote:
-                        quote = None
-                elif c in ('"', "'"):
-                    quote = c
-                elif c == '[':
-                    depth += 1
-                elif c == ']':
-                    depth -= 1
-                j += 1
-            if depth != 0:
-                break
-            pos = j
-            skipped += 1
-            continue
-        break
-    while pos < n and (s[pos].isspace() or s[pos] == '^'):
-        pos += 1
-    return s[pos:].strip()
-
-
 @dataclass(frozen=True)
 class XrefHit:
     block_path: str
@@ -2310,7 +2213,7 @@ class ProjectIndex:
             if origin == 'direct' and m in ('exact', 'child'):
                 hit_target = ref.operand_text
             elif m == 'child':
-                hit_target = tp + _cased_suffix(ref.operand_text, len(tag.segs))
+                hit_target = tp + read_operand(ref.operand_text).after(len(tag.segs))
             else:
                 hit_target = tp
             emit(XrefHit(
@@ -2392,7 +2295,7 @@ class ProjectIndex:
                 # actual is a child of query (e.g. query="Db".M, actual="Db".M.Speed) -> narrow resolved target!
                 sub_tag = TagPath('local', b.formal_lower, (), None, None, '#' + b.formal)
                 step_match = 'child'
-                next_tp = tp + _cased_suffix(b.actual_text, len(query_tag.segs))
+                next_tp = tp + read_operand(b.actual_text).after(len(query_tag.segs))
             else:
                 # bit_overlap on slice
                 sub_tag = TagPath('local', b.formal_lower, (), query_tag.slice, None,
@@ -2479,7 +2382,7 @@ class ProjectIndex:
                 m = match_tags(ext_tag, ref.tag)
                 if m is None or (m == 'parent' and ref.is_call_instance):
                     continue
-                hit_target = (tp + _cased_suffix(ref.operand_text, len(ext_segs))) if m == 'child' else tp
+                hit_target = (tp + read_operand(ref.operand_text).after(len(ext_segs))) if m == 'child' else tp
                 emit(XrefHit(
                     bx.path, bx.name, bx.kind, bx.number, bx.device,
                     ref.network, ref.net_title, ref.line, ref.access, False,

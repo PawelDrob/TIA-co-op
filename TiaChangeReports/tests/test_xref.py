@@ -71,6 +71,53 @@ class OperandParsingAndMatching(unittest.TestCase):
         tag, _ = xref.parse_operand('NOT #inStop')
         self.assertEqual(tag.key(), '#instop')
 
+    def test_where_each_part_of_an_operand_stands(self):
+        """Each place in braces in the text read: the root, each segment and the slice; then each operand in an index,
+        and the operands in its own index."""
+        def marked(text, places):
+            out = text
+            for start, end in reversed(places):
+                out = out[:start] + '{' + out[start:end] + '}' + out[end:]
+            return out
+
+        def tree(op):
+            return [(marked(op.text, inner.places), tree(inner)) for inner in op.nested]
+
+        for raw, parts, nested in (
+                ('#a.b', '{#a}.{b}', []),
+                ('"Db".x[1, #i].y', '{"Db"}.{x}{[1, #i]}.{y}', [('"Db".x[1, {#i}].y', [])]),
+                ('"Db".arr[#idx[1,2]].x', '{"Db"}.{arr}{[#idx[1,2]]}.{x}', [('"Db".arr[{#idx}{[1,2]}].x', [])]),
+                ('"Db".a[#b[ #c ]]', '{"Db"}.{a}{[#b[ #c ]]}',
+                 [('"Db".a[{#b}{[ #c ]}]', [('"Db".a[#b[ {#c} ]]', [])])]),
+                ('#w.%X03', '{#w}.{%X03}', []),
+                ('#p^.x', '{#p}^.{x}', []),
+                ('#a . b', '{#a} . {b}', []),
+                ('"A""B".c', '{"A""B"}.{c}', []),
+                ('NOT #a', 'NOT {#a}', []),
+                ('  NOT  #a.b ', '  NOT  {#a}.{b} ', []),
+                ('%DB1.DBX0.0', '{%DB1.DBX0.0}', []),
+                (' %I0.0', ' {%I0.0}', [])):
+            op = xref.read_operand(raw)
+            self.assertEqual(parts, marked(raw, op.places), raw)
+            self.assertEqual(nested, tree(op), raw)
+            self.assertEqual(xref.parse_operand(raw), (op.tag, op.tags()), raw)
+        self.assertEqual('#w.%x3', xref.read_operand('#w.%X03').tag.key())
+        self.assertEqual(['#b[*]', '#c'], [t.key() for t in xref.parse_operand('"Db".a[#b[ #c ]]')[1]])
+        for raw in ('', '...', 'wire#w1', '123', 'ENO', '%Q', 'P#M10.0 BYTE 4'):
+            self.assertIsNone(xref.read_operand(raw), raw)
+
+    def test_the_text_after_the_first_parts_of_an_operand(self):
+        """In the case it is written in: what a hit on a member adds to the operand it was asked for."""
+        for raw, n, after in (('#ioDrive.Speed', 0, '.Speed'),
+                              ('"PlantDb".Conv1.Speed.%X0', 1, '.Speed.%X0'),
+                              ('"PlantDb".Arr[#i, 2].Speed', 1, '[#i, 2].Speed'),
+                              ('#p^.x', 0, '.x'),
+                              ('#a . b', 0, '. b'),
+                              ('NOT #a.B ', 0, '.B'),
+                              ('#a.b', 1, ''),
+                              ('#a.b', 2, '')):
+            self.assertEqual(after, xref.read_operand(raw).after(n), (raw, n))
+
     def test_a_plc_name_as_an_hmi_tag_writes_it(self):
         """Without quotes round its first part, but where the part holds a bracket or a dot: one outside quotes ends it."""
         for name, key in (('Motor', '"motor"'),
