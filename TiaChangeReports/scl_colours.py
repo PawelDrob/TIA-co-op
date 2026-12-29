@@ -90,7 +90,8 @@ whose kind has no class; a plain <span> around each range of marks (the changed 
 colours inside it, so a mark that cuts a coloured word gives two spans of its colour (TextAndMarksUnchanged); class xr
 on what the marks of cross-references hold (xref_marks).
 
-comments(line) -> where pass 1 finds a comment in one line, for text without colours (xref_marks.of_text)."""
+code_only(texts) -> lines of text without colours, read together by pass 1, with a space for each character where no
+operand stands, for the index (xref._operands_of) and the marks (xref_marks.of_texts) alike."""
 import re
 from html import escape
 
@@ -137,7 +138,7 @@ DATA_TYPES = (['BOOL'] + INTEGER_TYPES + REAL_TYPES + 'TIME LTIME S5TIME DATE TO
 # (DBX0.0, DBW2) is a token of its own, an operand after any "." ("Db".DBX0.0). Not in these lists, as no V20 export
 # here holds them and none is settled as V20 SCL: the peripheral form of the S7-300 and S7-400 (%PIW256, %PQW2,
 # German %PEW256, %PAW2), a DB's number alone (%DB1, a DB_ANY), and an ANY pointer to local or instance data
-# (P#L0.0 BYTE 4, P#DIX0.0 BYTE 4).
+# (P#L0.0 BYTE 4, P#DIX0.0 BYTE 4; text without colours reads it as a constant, _STL_POINTER).
 ADDRESS_AREAS = ('I', 'Q', 'M', 'E', 'A')            # inputs, outputs, bit memory (E and A: the German mnemonics)
 PERIPHERAL_AREAS = ('I', 'Q', 'E', 'A')              # the areas read or written past the process image, with :P
 ADDRESS_SIZES = ('X', 'B', 'W', 'D')                 # a bit (X, or none: %M10.0), a byte, a word, a double word
@@ -215,6 +216,11 @@ _GROUP_KIND = {'space': None, 'pragma': None, 'comment': 'comment', 'string': 'c
                'other': None}
 _BEFORE_REGION = ('space', 'comment', 'pragma')       # what may stand before REGION on its line (pass 1, row 2)
 _NO_NEIGHBOUR = ('space', 'comment', 'pragma')        # what a rule of pass 2 reads past (_neighbours)
+_NO_OPERAND = ('comment', 'pragma', 'string', 'literal', 'region name')     # what holds no operand (code_only)
+# An STL pointer to what the lists leave out, which text without colours reads as a constant (code_only), not as the
+# word P and a #name: into the open DB or instance DB (P#DBX0.0, P#DIX0.0), into local data or the caller's (P#L0.0,
+# P#V0.0)
+_STL_POINTER = re.compile(r'(?i:P\#(?:DB|DI|L|V)%s)' % _OFFSET)
 
 
 def of_network(net, texts, block):
@@ -232,10 +238,20 @@ def lines(texts, itf=None):
     return _kinds([_cut(text, state) for text in texts], _constants(itf))
 
 
-def comments(line):
-    """[(start, end)] of each comment in one line by pass 1, the line on its own: a comment left open runs to its end."""
-    toks = _cut(line, {'end': None})
-    return [(at, at + len(t)) for at, (group, t) in zip(_starts(toks), toks) if group == 'comment']
+def code_only(texts):
+    """texts, lines of text without colours read together, each character where no operand stands a space: what pass 1
+    reads as a comment (one left open running on to its close), a pragma, a string, a literal or a region's name, and
+    an STL pointer outside the lists (_STL_POINTER)."""
+    state, out = {'end': None}, []
+    for text in texts:
+        toks = _cut(text, state)
+        for at, (group, t) in zip(_starts(toks), toks):
+            m = _STL_POINTER.match(text, at) if group == 'word' and t.upper() == 'P' else None
+            end = at + len(t) if group in _NO_OPERAND else m.end() if m else None
+            if end is not None:
+                text = text[:at] + ' ' * (end - at) + text[end:]
+        out.append(text)
+    return out
 
 
 def _constants(itf):

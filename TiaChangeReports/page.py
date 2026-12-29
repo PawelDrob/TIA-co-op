@@ -380,25 +380,25 @@ def _word_marks(a, b):
     return ma, mb
 
 
-def _inline(a, b, toks_a=None, toks_b=None, xref=False):
+def _inline(a, b, toks_a=None, toks_b=None, xrefs_a=(), xrefs_b=()):
     """Word-level highlight of one paired line (_word_marks), each changed word in a plain <span>. toks_a, toks_b: the
     SCL tokens of line a and of line b (scl_colours.lines), its words then in their colours inside and outside the
-    marks. xref: a line of code, its operands marked for their cross-references (xref_marks.of_line)."""
+    marks. xrefs_a, xrefs_b: the marks of cross-references of line a and of line b (xref_marks.of_lines)."""
     marks_a, marks_b = _word_marks(a, b)
-    return _marked(a, marks_a, toks_a, xref), _marked(b, marks_b, toks_b, xref)
+    return _marked(a, marks_a, toks_a, xrefs_a), _marked(b, marks_b, toks_b, xrefs_b)
 
 
-def _marked(text, marks, toks=None, xref=False):
-    xrefs = xref_marks.of_line(text, toks) if xref else ()
+def _marked(text, marks, toks=None, xrefs=()):
     return scl_colours.html([(None, text)] if toks is None else toks, marks, xrefs)
 
 
-def _line_html(lines, toks, i, xref=False):
-    """One line of a side, escaped, in its colours where the side has them; xref: its operands marked."""
+def _line_html(lines, toks, i, xrefs=None):
+    """One line of a side, escaped, in its colours where the side has them; xrefs: the marks of cross-references of
+    each line of the side (xref_marks.of_lines), None for none."""
     tk = toks[i] if toks else None
-    if not xref and tk is None:
+    if xrefs is None and tk is None:
         return escape(lines[i])
-    return _marked(lines[i], (), tk, xref)
+    return _marked(lines[i], (), tk, xrefs[i] if xrefs is not None else ())
 
 
 def _pair_lines(bl, al, i1, i2, j1, j2, minratio=0.5):
@@ -438,19 +438,22 @@ def _pair_lines(bl, al, i1, i2, j1, j2, minratio=0.5):
 def scl_table(bl, al, context=3, kb=None, ka=None, xref=False):
     """Before and after, a line of each side by side, a row per line: a long line folds in its row, with its one
     number. kb, ka: the SCL tokens of each line of a side (scl_colours.lines; None for a side or a line without
-    colours). xref: the operands marked for their cross-references."""
+    colours). xref: the operands marked for their cross-references, each side's lines read together
+    (xref_marks.of_lines)."""
     rows = []                                   # (ctx?, lnb, cls_b, html_b, lna, cls_a, html_a)
+    xb, xa = (xref_marks.of_lines(bl, kb), xref_marks.of_lines(al, ka)) if xref else (None, None)
     sm = SequenceMatcher(None, [l.rstrip() for l in bl], [l.rstrip() for l in al], autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == 'equal':
             for i, j in zip(range(i1, i2), range(j1, j2)):
-                rows.append([True, i + 1, '', _line_html(bl, kb, i, xref), j + 1, '', _line_html(al, ka, j, xref)])
+                rows.append([True, i + 1, '', _line_html(bl, kb, i, xb), j + 1, '', _line_html(al, ka, j, xa)])
             continue
         for i, j in _pair_lines(bl, al, i1, i2, j1, j2):
-            hb = _line_html(bl, kb, i, xref) if i is not None else ''
-            ha = _line_html(al, ka, j, xref) if j is not None else ''
+            hb = _line_html(bl, kb, i, xb) if i is not None else ''
+            ha = _line_html(al, ka, j, xa) if j is not None else ''
             if i is not None and j is not None:
-                hb, ha = _inline(bl[i], al[j], toks_a=kb[i] if kb else None, toks_b=ka[j] if ka else None, xref=xref)
+                hb, ha = _inline(bl[i], al[j], toks_a=kb[i] if kb else None, toks_b=ka[j] if ka else None,
+                                 xrefs_a=xb[i] if xref else (), xrefs_b=xa[j] if xref else ())
             rows.append([False, i + 1 if i is not None else '', 'del' if i is not None else 'nil', hb,
                          j + 1 if j is not None else '', 'ins' if j is not None else 'nil', ha])
     # context: unchanged rows near a change stay visible

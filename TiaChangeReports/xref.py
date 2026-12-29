@@ -1435,8 +1435,14 @@ def _named_in(net):
 
 
 def _operands_of(lines):
-    """The operands of lines of text, those of a comment line and of a pragma aside."""
-    return [t for line in lines if not line.startswith(('//', '{')) for t in _tags_of(_expr_operands(line))]
+    """The operands of lines of text without colours, read together, as the marks read them (xref_marks.of_texts): each
+    found where scl_colours.code_only leaves code, and read from the line itself (an index's constant kept)."""
+    out = []
+    for line, code in zip(lines, scl_colours.code_only(lines)):
+        for start, end, _ in _scl_chains_from_line(scl_colours.lines([code])[0]):
+            op = read_operand(line[start:end])
+            out += _tags_of([op]) if op is not None else []
+    return out
 
 
 def extract_block(blk, src, path, device, callees):

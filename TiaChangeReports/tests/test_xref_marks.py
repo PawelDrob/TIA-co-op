@@ -50,7 +50,7 @@ class OneOperand(unittest.TestCase):
 class TextWithoutColours(unittest.TestCase):
     def test_every_operand_of_a_line(self):
         line = 'L "Db".cells[2].sub'
-        self.assertEqual(shown(xref_marks.of_text(line), line), [
+        self.assertEqual(shown(xref_marks.of_texts([line])[0], line), [
             ('"Db"', '"db"'), ('cells[2]', '"db".cells[2]'), ('sub', '"db".cells[2].sub')])
 
     def test_a_name_in_a_comment_has_none(self):
@@ -63,7 +63,45 @@ class TextWithoutColours(unittest.TestCase):
                 ('A "a // b" // #c', [('"a // b"', '"a // b"')]),
                 ("L 'a // b' T #c", [('#c', '#c')])):
             with self.subTest(line):
-                self.assertEqual(shown(xref_marks.of_text(line), line), want)
+                self.assertEqual(shown(xref_marks.of_texts([line])[0], line), want)
+
+    def test_a_name_in_a_string_a_pragma_or_a_constant_has_none(self):
+        for line, want in (
+                ("L 'x #y' // #z", []),
+                ("L 'a // #x", []),                                 # a string left open runs to the line's end
+                ('{ #p := 1 } A #b', [('#b', '#b')]),
+                ('L W#16#FF', []),
+                ('L P#DBX0.0', []),
+                ('L P#DIX0.0 BYTE 4', []),
+                ('L P#L0.0', []),
+                ('L P#V0.0', []),
+                ('L P#DB1.DBX0.0 BYTE 10', []),
+                ('L P##q', [('#q', '#q')]),                          # a pointer to #q: a use of #q
+                ("L #a['x #y'].b", [('#a[\'x #y\']', "#a[*]"), ('b', '#a[*].b')])):
+            with self.subTest(line):
+                self.assertEqual(shown(xref_marks.of_texts([line])[0], line), want)
+
+    def test_no_line_of_a_comment_over_lines_has_one(self):
+        texts = ['A #a (/* x', '#b', '#c */) A #d', 'A #e (* #f', '*) A #g']
+        self.assertEqual([shown(m, t) for m, t in zip(xref_marks.of_texts(texts), texts)],
+                         [[('#a', '#a')], [], [('#d', '#d')], [('#e', '#e')], [('#g', '#g')]])
+
+    def test_the_index_counts_what_is_marked(self):
+        """xref._operands_of reads text without colours as the marks do: a use where a mark is, none elsewhere."""
+        texts = ["L 'x #y' // #z", "L 'a // #x", 'A #a (/* x', '#b */) A #c', '{ #p := 1 } A #d', 'L W#16#FF',
+                 'L P#DBX0.0', 'L P#DIX0.0 BYTE 4', 'L P##q', 'T "Tag 1"', 'L %MW10']
+        marked = [key for marks in xref_marks.of_texts(texts) for _, _, key, _ in marks]
+        self.assertEqual(marked, ['#a', '#c', '#d', '#q', '"tag 1"', '%mw10'])
+        self.assertEqual([t.key() for t in xref._operands_of(texts)], marked)
+
+    def test_a_side_reads_its_lines_together(self):
+        """The report's page and the viewer's: a comment's later line holds no mark."""
+        body = 'A #a (/* x\n#b */) A #c\n'
+        b, a = Network(1, 'STL', '', '', body), Network(1, 'STL', '', '', body + 'A #d\n')
+        blk = mock.Mock(interface=None)
+        pair = page.network_html(network_pair(b, a), blk, blk, xref=True)
+        for html, want in ((pair, ['#a', '#a', '#c', '#c', '#d']), (view.network_html(a, blk, xref=True), ['#a', '#c', '#d'])):
+            self.assertEqual(re.findall(r'data-xr="([^"]*)"', html), want)
 
     def test_an_stl_network(self):
         """An STL network's page: a comment line and one at the end of a line of code hold no mark."""
@@ -97,8 +135,9 @@ class ColouredScl(unittest.TestCase):
             ('#a', '#a'), ('#p', '#p'), ('x', '#p.x'), ('"Q r"', '"q r"'), ('%X1', '"q r".%x1')])
 
     def test_a_changed_word_inside_a_name_leaves_each_piece_the_names_key(self):
-        _, html = page._inline('#a := "Tag 1";', '#a := "Tag 2";', *scl_colours.lines(['#a := "Tag 1";',
-                                                                                        '#a := "Tag 2";']), xref=True)
+        b, a = '#a := "Tag 1";', '#a := "Tag 2";'
+        toks = scl_colours.lines([b, a])
+        _, html = page._inline(b, a, *toks, *(xref_marks.of_scl(t) for t in toks))
         self.assertEqual(re.findall(r'data-xr="([^"]*)"[^>]*>([^<]*)<', html), [
             ('#a', '#a'), ('&quot;tag 2&quot;', '&quot;Tag '), ('&quot;tag 2&quot;', '2'), ('&quot;tag 2&quot;', '&quot;')])
         self.assertIn('<span><span class="so xr" data-xr="&quot;tag 2&quot;"', html)      # the changed word's mark

@@ -6,20 +6,19 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
 
   of_operand(text)        the marks of one operand: its root and each member, the index after a name with that name, a
                           slice; each the key of the operand up to it. An address, one
-  of_text(line)           the operands in text without colours (STL, a network of another language): of_operand of each
-                          outside the line's comments (scl_colours.comments: //, (* *) and (/* */), none of them in a
-                          string or a quoted name), where the index counts no use
+  of_texts(texts)         the operands of each line of text without colours (STL, a network of another language), the
+                          lines read together: of_operand of each found where scl_colours.code_only leaves code, read
+                          from the line itself, as the index (xref._operands_of) reads them; none in a comment, also of
+                          more lines, a pragma, a string or a constant, where the index counts no use
   of_scl(toks)            the operands of a coloured SCL line (scl_colours.lines): each name its whole token, the index
                           after it in its key but not marked; an operand in an index marked by its first part alone
-  of_line(text, toks)     of_scl, or of_text where the line has no colours
+  of_lines(texts, toks)   the marks of each line of a side: of_scl of a line with its tokens (toks None: a side without
+                          colours; an item None: a line without), of_texts of the others read together
   in_lines(texts)         a ladder operand drawn in lines (render_lad): where its marks fall in each, [] for each where
                           the operand has no more than one part, as its group (class xr, key) is the mark then
   member_key(path, db)    an interface row's: path its names as the table shows them, an array element after its
                           array ('arr', 'arr[0]', 'v': #arr[0].v); db the DB's name or None (#)
-  tag_key(name)           a PLC tag's or user constant's
-
-In text without colours each line is read on its own: a comment (* left open on one line runs to its end, and the next
-line is read as code."""
+  tag_key(name)           a PLC tag's or user constant's"""
 import re
 
 from . import scl_colours
@@ -65,12 +64,10 @@ def of_operand(text):
             for a, b in _names(op)]
 
 
-def of_text(line):
-    code = line
-    for start, end in scl_colours.comments(line):     # a comment's characters as spaces: no name in it is marked
-        code = code[:start] + ' ' * (end - start) + code[end:]
-    return [(m.start() + a, m.start() + b, key, title)
-            for m in _OPERAND.finditer(code) for a, b, key, title in of_operand(m.group())]
+def of_texts(texts):
+    return [[(m.start() + a, m.start() + b, key, title)
+             for m in _OPERAND.finditer(code) for a, b, key, title in of_operand(line[m.start():m.end()])]
+            for line, code in zip(texts, scl_colours.code_only(texts))]
 
 
 def _chain(toks, i):
@@ -131,8 +128,10 @@ def of_scl(toks):
     return sorted(out)
 
 
-def of_line(text, toks=None):
-    return of_text(text) if toks is None else of_scl(toks)
+def of_lines(texts, toks=None):
+    toks = toks or [None] * len(texts)
+    plain = iter(of_texts([t for t, k in zip(texts, toks) if k is None]))
+    return [next(plain) if k is None else of_scl(k) for k in toks]
 
 
 def in_lines(texts):

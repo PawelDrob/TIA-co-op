@@ -17,7 +17,7 @@ from html import escape
 from types import SimpleNamespace
 from urllib.parse import quote
 
-from TiaChangeReports import iface, packed, plctags, theme as themes, xref, xref_ui
+from TiaChangeReports import iface, packed, plctags, theme as themes, xref, xref_marks, xref_ui
 from TiaChangeReports.compare import BlockDiff, Callees
 from TiaChangeReports.page import (
     CSS, FOLD_ALL, JS, LAUNCHER, LOADING, ORDER, RAIL_CSS, RAIL_JS, WAIT_JS,
@@ -89,8 +89,10 @@ def lad_svg(net, blk, xref=False):
 
 def _lines_table(lines, toks=None, xref=False):
     """Text with its line numbers, as one side of the report's SCL table; toks: the SCL tokens of each line
-    (scl_colours.lines), its words then in TIA's colours. xref: its operands marked for their cross-references."""
-    rows = ''.join('<tr><td class="ln">%d</td><td>%s</td></tr>' % (k + 1, _line_html(lines, toks, k, xref) or '&#8203;')
+    (scl_colours.lines), its words then in TIA's colours. xref: its operands marked for their cross-references, the
+    lines read together (xref_marks.of_lines)."""
+    xrefs = xref_marks.of_lines(lines, toks) if xref else None
+    rows = ''.join('<tr><td class="ln">%d</td><td>%s</td></tr>' % (k + 1, _line_html(lines, toks, k, xrefs) or '&#8203;')
                    for k in range(len(lines)))
     return '<table class="scl"><colgroup><col style="width:3.2em"><col></colgroup>%s</table>' % rows
 
