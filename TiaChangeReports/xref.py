@@ -327,11 +327,12 @@ class PlacedOperand:
 
     def tags(self):
         """The TagPath of each operand in its indexes, in the order they stand, at any depth."""
-        out = []
-        for inner in self.nested:
-            out.append(inner.tag)
-            out.extend(inner.tags())
-        return out
+        return _tags_of(self.nested)
+
+
+def _tags_of(ops):
+    """The TagPath of each of ops and of each operand in their indexes, in the order they stand."""
+    return [t for op in ops for t in (op.tag, *op.tags())]
 
 
 def _expr_operands(expr):
@@ -343,23 +344,14 @@ def _expr_operands(expr):
     for start, _, raw in _scl_chains_from_line(toks):
         op = read_operand(raw)
         if op is not None:
-            out.append(_moved(op, start, expr))
+            out.append(_shifted(op, start, expr))
     return out
 
 
-def _moved(op, by, text):
+def _shifted(op, by, text):
     """op, its places by characters further on, in text."""
     return PlacedOperand(op.tag, tuple((a + by, b + by) for a, b in op.places),
-                         tuple(_moved(inner, by, text) for inner in op.nested), text)
-
-
-def _extract_expr_operands(expr):
-    """Extract all operands referenced inside an index expression like '#tmpBay + 1' or '\"Db\".idx[#k]'."""
-    out = []
-    for op in _expr_operands(expr):
-        out.append(op.tag)
-        out.extend(op.tags())
-    return out
+                         tuple(_shifted(inner, by, text) for inner in op.nested), text)
 
 
 def parse_operand(raw):
@@ -482,7 +474,7 @@ def read_operand(raw):
                     dims.append(int(arg))
                 else:
                     dims.append('*')
-                    nested.extend(_moved(op, pos + 1 + at, s) for op in _expr_operands(arg))
+                    nested.extend(_shifted(op, pos + 1 + at, s) for op in _expr_operands(arg))
             if dims:
                 segs.append(('i', tuple(dims)))
                 places.append((pos, j))
@@ -491,7 +483,7 @@ def read_operand(raw):
         break
 
     tag = TagPath(scope, root_raw.casefold(), tuple(segs), sl, None, s)
-    return _moved(PlacedOperand(tag, tuple(places), tuple(nested), s), base, raw)
+    return _shifted(PlacedOperand(tag, tuple(places), tuple(nested), s), base, raw)
 
 
 def operand_key(raw):
@@ -1439,7 +1431,7 @@ def _named_in(net):
 
 def _operands_of(lines):
     """The operands of lines of text, those of a comment line and of a pragma aside."""
-    return [t for line in lines if not line.startswith(('//', '{')) for t in _extract_expr_operands(line)]
+    return [t for line in lines if not line.startswith(('//', '{')) for t in _tags_of(_expr_operands(line))]
 
 
 def extract_block(blk, src, path, device, callees):
