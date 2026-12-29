@@ -518,7 +518,7 @@ function Invoke-BackgroundOpenTool($a) {
         }
     } else {
         $r.copy = $project.Path.FullName
-        $r.next = $(if ($plain) { 'Export only into a plain folder, no git (list, export, full_export, probe, read-only library_open; compile and safety_login on the copy, never saved); background_close when done.' }
+        $r.next = $(if ($plain) { 'Export only into a plain folder, no git (list, export, full_export, probe, cross_reference, read-only library_open; compile and safety_login on the copy, never saved); background_close when done.' }
                     else { 'Export only (list, export, full_export, probe, change_report, cross_reference, read-only library_open; compile and safety_login on the copy, never saved); background_close when done.' })
         if ($plain) { $r.plain = $true }
     }

@@ -894,5 +894,123 @@ class Served(Project):
         self.assertFalse(prompt.Idle(1).over())
 
 
+class AuditRegressions(Project):
+    def test_deleted_top_level_name_found_in_graph_hmi_watchtable_and_xlsx_alarms(self):
+        import zipfile
+        # 1) Still referenced only in a GRAPH (unread) block
+        graph = (
+            '<?xml version="1.0" encoding="utf-8"?><Document><SW.Blocks.FB ID="0"><AttributeList>'
+            '<Interface><Sections xmlns="http://www.siemens.com/automation/Openness/SW/Interface/v5">'
+            '<Section Name="Input" /></Sections></Interface>'
+            '<Name>SeqOld</Name><Number>90</Number><ProgrammingLanguage>GRAPH</ProgrammingLanguage></AttributeList>'
+            '<ObjectList><SW.Blocks.CompileUnit ID="1" CompositionName="CompileUnits"><AttributeList>'
+            '<NetworkSource><Graph xmlns="http://www.siemens.com/automation/Openness/SW/NetworkSource/Graph/v5">'
+            '<Steps><Step><Action><Access Scope="GlobalVariable">'
+            '<Symbol xmlns="http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v5">'
+            '<Component Name="OldGraphTag" /></Symbol></Access></Action></Step></Steps></Graph>'
+            '</NetworkSource><ProgrammingLanguage>GRAPH</ProgrammingLanguage></AttributeList>'
+            '</SW.Blocks.CompileUnit></ObjectList></SW.Blocks.FB></Document>'
+        )
+        self.put({'plc/blocks/SeqOld.xml': graph})
+        got_graph = self.ask('OldGraphTag')
+        self.assertNotEqual(got_graph.get('found'), False)
+        self.assertTrue(any('SeqOld' in x for x in got_graph.get('named', [])))
+
+        # 2) Still referenced only by an HMI tag whose PLC tag was deleted
+        self.put({'hmi/tags/OldLinks.xml': hmi_tags('OldLinks', ('Hmi_Old', 'OldPlcTag'))})
+        got_hmi_link = self.ask('OldPlcTag')
+        self.assertNotEqual(got_hmi_link.get('found'), False)
+        self.assertTrue(any('Hmi_Old' in str(h) for h in got_hmi_link.get('hmi', [])))
+
+        # 3) Still referenced only in a watch table
+        self.put({'plc/watchtables/Watch1.xml': '<Document><Tag><Name>OldWatchTag</Name></Tag></Document>'})
+        got_watch = self.ask('OldWatchTag')
+        self.assertNotEqual(got_watch.get('found'), False)
+        self.assertTrue(any('Watch1.xml' in x for x in got_watch.get('named', [])))
+
+        # 4) Still referenced in plc/alarms/*.xlsx (sharedStrings + worksheet)
+        alarm_path = os.path.join(self.root, 'plc', 'alarms', 'alarm-texts.xlsx')
+        os.makedirs(os.path.dirname(alarm_path), exist_ok=True)
+        with zipfile.ZipFile(alarm_path, 'w') as zf:
+            zf.writestr('xl/sharedStrings.xml',
+                        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                        '<si><t>OldAlarmTag</t></si></sst>')
+            zf.writestr('xl/worksheets/sheet1.xml',
+                        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                        '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>"Belt_K"</t></is></c></row></sheetData>'
+                        '</worksheet>')
+        got_alarm = self.ask('OldAlarmTag')
+        self.assertNotEqual(got_alarm.get('found'), False)
+        self.assertTrue(any('alarm-texts.xlsx' in x for x in got_alarm.get('named', [])))
+        got_belt = self.ask('Belt_K')
+        self.assertTrue(any('alarm-texts.xlsx' in x for x in got_belt.get('named', [])))
+
+        # 5) Deleted HMI tag still referenced by a screen
+        self.put({'hmi/screens/OldScr.xml': '<Document><Hmi.Screen.Screen ID="0"><AttributeList><Name>OldScr</Name>'
+                  '</AttributeList><ObjectList><Hmi.Screen.Button ID="1"><ObjectList>'
+                  '<Hmi.Dynamic.TagDynamic ID="2"><LinkList><Tag TargetID="@OpenLink"><Name>DeletedHmiTag</Name></Tag>'
+                  '</LinkList></Hmi.Dynamic.TagDynamic></ObjectList></Hmi.Screen.Button></ObjectList>'
+                  '</Hmi.Screen.Screen></Document>'})
+        got_del_hmi = self.ask('DeletedHmiTag')
+        self.assertNotEqual(got_del_hmi.get('found'), False)
+        self.assertTrue(any('OldScr' in x for x in got_del_hmi.get('named', [])))
+
+    def test_type_member_does_not_leak_tags_across_plcs(self):
+        with tempfile.TemporaryDirectory() as d:
+            for mark in ('plc', 'hmi', 'library'):
+                os.makedirs(os.path.join(d, mark), exist_ok=True)
+            udt = 'TYPE "typeShared"\n    STRUCT\n        Speed : Int;\n    END_STRUCT;\nEND_TYPE\n'
+            blk = ('FUNCTION "Run" : Void\n{ S7_Language := "SCL" }\nNETWORK\n'
+                   '    "%s".Speed := 10;\nEND_NETWORK\nEND_FUNCTION\n')
+            _write_tree(d, {
+                'plc/PLC_1/types/typeShared.s7dcl': udt,
+                'plc/PLC_2/types/typeShared.s7dcl': udt,
+                'plc/PLC_1/tags/IO.xml': _tag_table_xml('IO', [('Tag1', '"typeShared"', '%M0.0', '')]),
+                'plc/PLC_2/tags/IO.xml': _tag_table_xml('IO', [('Tag2', '"typeShared"', '%M0.0', '')]),
+                'plc/PLC_1/blocks/Run1.s7dcl': blk % 'Tag1',
+                'plc/PLC_2/blocks/Run2.s7dcl': blk % 'Tag2',
+            })
+            ans = self.asked.answer(d, ['typeShared.Speed'], device='PLC_1')
+            files = {p['file'] for p in ans['items'][0].get('writes', [])}
+            self.assertEqual(files, {'plc/PLC_1/blocks/Run1.s7dcl'})
+
+    def test_parse_pointer_leading_zeros_and_deleted_local_constant(self):
+        from TiaChangeReports import xref
+        p = xref.parse_pointer('P#DB010.DBX0.0 BYTE 4')
+        self.assertEqual(p.addr.area, 'DB10')
+        with tempfile.TemporaryDirectory() as d:
+            for mark in ('plc', 'hmi', 'library'):
+                os.makedirs(os.path.join(d, mark), exist_ok=True)
+            _write_tree(d, {
+                'plc/tags/IO.xml': _tag_table_xml('IO', (), [('OLD', 'Int', '5', '')]),
+                'plc/blocks/FB_Const.s7dcl': '''FUNCTION_BLOCK "FB_Const"
+    VAR
+        arr : Array[1..#OLD] of Int;
+    END_VAR
+{ S7_Language := "SCL" }
+NETWORK
+    ;
+END_NETWORK
+END_FUNCTION_BLOCK
+''',
+            })
+            ans = self.asked.answer(d, ['OLD'])
+            self.assertEqual(ans['items'][0].get('usedIn', []), [])
+
+    def test_cli_main_exit_codes_and_json_output(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = prompt.main([self.root, 'Belt_K', '--json'])
+        self.assertEqual(code, 0)
+        parsed = json.loads(buf.getvalue())
+        self.assertEqual(parsed['items'][0]['name'], '"Belt_K"')
+        self.assertNotEqual(parsed['items'][0].get('found'), False)
+        buf2 = io.StringIO()
+        with contextlib.redirect_stdout(buf2):
+            code2 = prompt.main([self.root, 'NoSuchSymbolAtAll'])
+        self.assertEqual(code2, 0)
+        self.assertIn('no tag, DB, block or data type', buf2.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

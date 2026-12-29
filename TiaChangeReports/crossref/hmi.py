@@ -159,6 +159,24 @@ class Hmi:
     def named(self, name):
         return [t for t in self.tags if t.name.casefold() == name.casefold()]
 
+    def still_used(self, name):
+        """Uses of an HMI tag name that no tag table declares any more (e.g. after a delete or rename)."""
+        base, out = name.casefold(), []
+        for path in self._naming.get(base, ()):
+            device, _, kind, _, doc_name = self._classified[path]
+            doc = self._documents[path]
+            if doc.places is None and self._parsed < READ_WHOLE:
+                self._parsed += 1
+                doc.places = _places(self._folder, path)
+            wheres = [''] if doc.places is None else [where for n, _, where in doc.places if n == base]
+            out += [Use(device, kind, doc_name, path, where) for where in dict.fromkeys(wheres)]
+        word = re.compile(r'(?<!\w)%s(?!\w)' % re.escape(name), re.I)
+        for path, doc in self._documents.items():
+            device, _, kind, _, doc_name = self._classified[path]
+            if doc.code and word.search(doc.code):
+                out.append(Use(device, kind, doc_name, path, 'names it in its code'))
+        return out
+
     def linked(self, asked):
         out, by_name = [], {}                       # not every tag is compared with every one asked
         for want in asked:

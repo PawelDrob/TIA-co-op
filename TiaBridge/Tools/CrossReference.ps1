@@ -35,11 +35,19 @@ function Stop-CrossReference {
     $open = $script:CrossReferenceProcess
     $script:CrossReferenceProcess = $null
     if (-not $open) { return '' }
-    try { $open.process.StandardInput.Close() } catch { }
-    if (-not $open.process.WaitForExit(2000)) { Stop-ProcessTree $open.process }
-    if (-not $open.errors.Wait(2000)) { return '' }
-    $said = $open.errors.Result.Trim()
-    $said.Substring([Math]::Max(0, $said.Length - 1000))
+    try {
+        try { $open.process.StandardInput.Close() } catch { }
+        if (-not $open.process.WaitForExit(2000)) { Stop-ProcessTree $open.process }
+        try {
+            if (-not $open.errors.Wait(2000)) { return '' }
+            $said = $open.errors.Result.Trim()
+            return $said.Substring([Math]::Max(0, $said.Length - 1000))
+        }
+        catch { return '' }
+    }
+    finally {
+        try { $open.process.Dispose() } catch { }
+    }
 }
 
 # The answer to a question (the arguments of Asked.answer, TiaChangeReports\crossref\__init__.py), as an object. A process that
@@ -63,7 +71,13 @@ function Invoke-CrossReference([System.Collections.IDictionary]$Question) {
             $null = Stop-CrossReference
             throw "cross_reference did not answer within $($script:CrossReferenceLimitMinutes) minutes, so the bridge ended its python. Ask for fewer names."
         }
-        if ($answer -and $answer.Result) { return ($answer.Result | ConvertFrom-Json) }
+        if ($answer -and $answer.Result) {
+            try { return ($answer.Result | ConvertFrom-Json) }
+            catch {
+                $null = Stop-CrossReference
+                throw "cross_reference returned invalid JSON: $($_.Exception.Message)"
+            }
+        }
         $said = Stop-CrossReference
     }
     throw "python $($script:CrossReferenceArguments) ended without an answer: $said"

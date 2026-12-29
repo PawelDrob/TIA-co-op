@@ -14,6 +14,8 @@ import datetime
 import json
 import os
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from html import unescape
 from itertools import accumulate
 
@@ -103,18 +105,23 @@ class Others:
     def _paths(self):
         for path in self._project.folder.found():
             parts = path.split('/')
-            if parts[0] == 'plc' and path.endswith('.xml') and set(parts[1:3]) & set(OTHER_FOLDERS):
+            if parts[0] == 'plc' and path.endswith(('.xml', '.xlsx')) and set(parts[1:3]) & set(OTHER_FOLDERS):
                 yield path, False
         for path in self._project.kept.unread():
+            yield path, True
+        for path in self._project.hmi.unread:
             yield path, True
 
     def _text(self, path):
         stamp = self._project.folder.stamp(path)
         if self._texts.get(path, (None,))[0] != stamp:
-            try:
-                lines = [unescape(x) for x in (self._project.folder.read(path) or '').split('\n')]
-            except (OSError, ValueError):
-                lines = []
+            if path.endswith('.xlsx'):
+                lines = _xlsx_lines(os.path.join(self._project.root, *path.split('/')))
+            else:
+                try:
+                    lines = [unescape(x) for x in (self._project.folder.read(path) or '').split('\n')]
+                except (OSError, ValueError):
+                    lines = []
             text = '\n'.join(lines)
             self._texts[path] = (stamp, text, [0, *accumulate(len(x) + 1 for x in lines)],
                                  {x.casefold() for x in _WORD.findall(text)})
@@ -153,6 +160,39 @@ class _Sought:
             return ()
         self._pattern = self._pattern or self._make(self._of)
         return self._pattern.finditer(text)
+
+
+def _xlsx_lines(full_path):
+    """Cell strings extracted from an .xlsx workbook (alarm texts, ProDiag supervisions) using stdlib zipfile + XML.
+    Each cell starts with '>' so _pattern's (?<=>) matches bare tag names at the start of a cell without including '>'."""
+    lines = []
+    try:
+        with zipfile.ZipFile(full_path) as zf:
+            names = [n for n in sorted(zf.namelist())
+                     if n == 'xl/sharedStrings.xml' or (n.startswith('xl/worksheets/') and n.endswith('.xml'))]
+            for name in names:
+                try:
+                    root = ET.fromstring(zf.read(name))
+                except ET.ParseError:
+                    continue
+                if name == 'xl/sharedStrings.xml':
+                    for si in root.iter():
+                        if si.tag.endswith('}si') or si.tag == 'si':
+                            txt = ''.join(el.text or '' for el in si.iter() if el.tag.endswith('}t') or el.tag == 't')
+                            if txt.strip():
+                                lines.append('>' + txt.strip().replace('\n', ' '))
+                else:
+                    for c in root.iter():
+                        if c.tag.endswith('}c') or c.tag == 'c':
+                            if c.attrib.get('t') == 's':
+                                continue
+                            txt = ''.join(el.text or '' for el in c.iter()
+                                          if el.tag.endswith('}t') or el.tag == 't' or el.tag.endswith('}v') or el.tag == 'v')
+                            if txt.strip():
+                                lines.append('>' + txt.strip().replace('\n', ' '))
+    except (OSError, zipfile.BadZipFile):
+        return []
+    return lines
 
 
 def _word(name):

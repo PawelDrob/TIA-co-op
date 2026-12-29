@@ -124,14 +124,36 @@ def subjects(project, text, block=None, device=None):
         return [Subject('hmi', None, name=name) for name in dict.fromkeys(t.name for t in hmi)]
     head, rest = _split(text)
     tag = xref.parse_operand(quoted(head) + rest)[0]
-    return [Subject('operand', d, tag=tag) for d in plcs if tag is not None and _still_named(idx, tag, d)]
+    found = [Subject('operand', d, tag=tag) for d in plcs if tag is not None and _still_named(project, tag, d)]
+    if found:
+        return found
+    bare = text.strip('"')
+    if bare and project.hmi.still_used(bare):
+        return [Subject('hmi', None, name=bare)]
+    return []
 
 
-def _still_named(idx, tag, device):
-    """Does a block name what no export declares, as after a delete or a rename? In its code, a call or a
-    declaration."""
-    return bool(idx.query(tag.key(), device=device).hits or idx.naming({tag.root}, device) or not tag.segs and (
-        idx.declared_with(tag, device) or idx.typed_as(tag.root, device) or idx.calls_of(tag.root, device)))
+def _still_named(project, tag, device):
+    """Does anything in the exports still name what no export declares, as after a delete or a rename? In code, a call,
+    a declaration, an unread/GRAPH network, an HMI tag/document, or another PLC file (watch/force/tech/alarms/unread)."""
+    idx = project.index
+    if idx.query(tag.key(), device=device).hits or idx.naming({tag.root}, device):
+        return True
+    if not tag.segs and (idx.declared_with(tag, device) or idx.typed_as(tag.root, device)
+                         or idx.calls_of(tag.root, device)):
+        return True
+    for bx in idx.blocks.values():
+        if not bx.is_released and (bx.device == device or bx.is_library):
+            if any(xref.match_tags(tag, t) for part in bx.unread for t in part.tags):
+                return True
+    if project.hmi.linked([tag]) or project.hmi.direct([tag]):
+        return True
+    own_unread = file_safe(tag.root).casefold() if not tag.segs else None
+    others = project.others.naming([tag], None if tag.segs else tag.root)
+    if own_unread:
+        others = [x for x in others if not (
+            ' (does not read)' in x and stem(x.split(' (does not read)', 1)[0]).rsplit('/', 1)[-1].casefold() == own_unread)]
+    return bool(others)
 
 
 def _once(items):

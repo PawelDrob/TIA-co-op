@@ -275,7 +275,7 @@ def parse_pointer(raw):
         return None
     db, area, byte_no, bit_no, dtype, count = m.groups()
     bits = TYPE_BITS.get(dtype.lower(), 8) * int(count) if dtype else 1
-    area = 'DB' + db if db else _AREA_ALIAS.get(area.upper(), area.upper())
+    area = ('DB%d' % int(db)) if db else _AREA_ALIAS.get(area.upper(), area.upper())
     text = raw.strip()
     return TagPath('address', text.casefold(), (), None,
                    AddrInterval(area, int(byte_no) * 8 + int(bit_no), bits, text), text)
@@ -1385,7 +1385,8 @@ def _collect_constants(blk, src, bx):
 
     def add(m, member, how):
         name = (m.group(2) or m.group(3)).casefold()
-        for mine in {bool(m.group(1)) or m.group(2) is None and name in own, name in own}:
+        scopes = {True} if m.group(1) else {m.group(2) is None and name in own, name in own}
+        for mine in scopes:
             bx.constants.append((name, mine, member, how))
 
     for md in bx.defs.values():

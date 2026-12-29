@@ -57,6 +57,6 @@ if (-not $NoTools) {
 }
 if ($ToolScript) { . $ToolScript }
 Start-McpLoop
-$null = Stop-CrossReference
+try { $null = Stop-CrossReference } catch { Write-BridgeLog "Cross-reference python not closed: $($_.Exception.Message)" }
 try { Stop-BackgroundOnExit } catch { Write-BridgeLog "Background session not closed: $($_.Exception.Message)" }
 Stop-BridgeState

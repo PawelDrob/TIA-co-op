@@ -549,7 +549,7 @@ def _type_member(project, s):
     holders = {**own, **_dbs_of(idx, outside), bx.path: [member]}
     own = {path: [xref.TagPath('local', way[0][1], way[1:]) for way in ways] for path, ways in own.items()}
     for at, td in idx.plc_tags.items():             # a tag of the type is one of its places too
-        if xref.type_named(td.data_type).casefold() == bx.name.casefold():
+        if at[0] == s.device and xref.type_named(td.data_type).casefold() == bx.name.casefold():
             outside.setdefault(at, []).append(member)
     outside = {(device, name): [xref.TagPath('global', name, way) for way in ways]
                for (device, name), ways in outside.items()}
@@ -578,6 +578,12 @@ def _names_one(tags, tag):
 
 def _hmi_tag(project, s):
     tags = project.hmi.named(s.name)
+    if not tags:
+        out = Item(s.name, 'declared in no HMI tag table', declared=False)
+        out.named = [Line('%s %s: %s (%s)' % (u.kind, u.document, u.where, u.path) if u.where
+                          else '%s %s (%s)' % (u.kind, u.document, u.path))
+                     for u in project.hmi.still_used(s.name)]
+        return out
     first = tags[0]
     out = Item(first.name, first.what, first.path)
     out.hmi = [(tag, project.hmi.uses(tag)) for tag in tags]
