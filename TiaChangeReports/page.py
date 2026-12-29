@@ -562,7 +562,7 @@ def network_html(pair, bblock, ablock, xref=False):
         kb, ka = scl_colours.of_network(b, bl, bblock), scl_colours.of_network(a, al, ablock)
         if b and a and b.lang != a.lang:
             bl = ['(%s network)' % b.lang] + bl
-            kb = kb and [None] + kb
+            kb = kb and [[(None, bl[0])]] + kb          # the line naming the language: no colour, no mark
         body = scl_table(bl, al, kb=kb, ka=ka, xref=xref)
     return '<div class="nw">%s%s%s</div>' % (head, _comment(pair), body)
 

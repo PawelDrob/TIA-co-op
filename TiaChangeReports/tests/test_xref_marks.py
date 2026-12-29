@@ -118,6 +118,22 @@ class TextWithoutColours(unittest.TestCase):
         for html, want in ((pair, ['#a', '#a', '#c', '#c', '#d']), (view.network_html(a, blk, xref=True), ['#a', '#c', '#d'])):
             self.assertEqual(re.findall(r'data-xr="([^"]*)"', html), want)
 
+    def test_a_network_that_changes_its_language(self):
+        """Each language to each other, a network new or gone on one side, cross-references on and off: the page is
+        drawn, the line naming the language before holds no mark, and each side's operand is marked."""
+        bodies = {'SCL': '#a := #b;\n', 'STL': 'A #a\n', 'LAD': 'A #a\n', 'FBD': 'A #a\n'}
+        nets = [Network(1, lang, '', '', body) for lang, body in bodies.items()]
+        blk = mock.Mock(interface=None)
+        for b, a in [(x, y) for x in nets for y in nets if x is not y] + [(x, None) for x in nets] + [(None, x) for x in nets]:
+            for xref_on in (True, False):
+                with self.subTest(before=b and b.lang, after=a and a.lang, xref=xref_on):
+                    html = page.network_html(network_pair(b, a), blk, blk, xref=xref_on)
+                    before = re.findall(r'<td class="b [^"]*">(.*?)</td>', html)
+                    if b and a:
+                        self.assertEqual(unescape(before[0]), '(%s network)' % b.lang)
+                    want = [k for n in (b, a) if n for k in (['#a', '#b'] if n.lang == 'SCL' else ['#a'])]
+                    self.assertEqual(re.findall(r'data-xr="([^"]*)"', html), want if xref_on else [])
+
     def test_an_stl_network(self):
         """An STL network's page: a comment line and one at the end of a line of code hold no mark."""
         b = Network(1, 'STL', '', '', '// "Motor" #speed\nL "Db".a // #cmt\nT #speed\n')
