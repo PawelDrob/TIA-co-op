@@ -7,6 +7,8 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
   of_operand(text)        the marks of one operand: its root and each member, the index after a name with that name, a
                           slice; each the key of the operand up to it. An address, one
   of_text(line)           the operands in text without colours (STL, a network of another language): of_operand of each
+                          outside the line's comments (scl_colours.comments: //, (* *), (/* */); one in a string or
+                          a quoted name is none), as the index counts none in a comment
   of_scl(toks)            the operands of a coloured SCL line (scl_colours.lines): each name its whole token, the index
                           after it in its key but not marked; an operand in an index marked by its first part alone
   of_line(text, toks)     of_scl, or of_text where the line has no colours
@@ -15,7 +17,8 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
   member_key(path, db)    an interface row's: path its names as the table shows them, db the DB's name or None (#)
   tag_key(name)           a PLC tag's or user constant's
 
-In text without colours a name inside a comment is marked as any other."""
+In text without colours each line is read on its own: a comment (* left open on one line runs to its end, and the next
+line is read as code."""
 import re
 
 from . import scl_colours
@@ -65,8 +68,11 @@ def of_operand(text):
 
 
 def of_text(line):
+    code = line
+    for a, b in scl_colours.comments(line):     # a comment's characters as spaces: a name in it is none
+        code = code[:a] + ' ' * (b - a) + code[b:]
     return [(m.start() + a, m.start() + b, key, title)
-            for m in _OPERAND.finditer(line) for a, b, key, title in of_operand(m.group())]
+            for m in _OPERAND.finditer(code) for a, b, key, title in of_operand(m.group())]
 
 
 def _chain(toks, i):

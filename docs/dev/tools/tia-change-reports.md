@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude/claude-opus-5-5, at: 2026-12-29T14:12:04-05:00 }
+generated: { by: claude/claude-opus-5-5, at: 2026-12-29T14:47:57-05:00 }
 ---
 
 # TiaChangeReports internals
@@ -115,7 +115,7 @@ Each cause prints with its kind: a reader that reads a format otherwise, a field
 
 A self-contained HTML file: nothing is fetched. A summary table and a project tree in TIA's folders lead to the block sections, with `Before` and `After` columns from their sources. The HMI part stores its documents gzipped and base64-encoded in the page, and draws an object when it opens. `--fragment` writes only the `<div class="ldiff">`, and `--png` a screenshot through headless Edge or Chrome.
 
-**Marks of cross-references** (`xref_marks.py`). Python writes every mark a click asks the cross-references with: class `xr` and the operand's key in `data-xr`, on each part of a ladder operand (`render_lad`, the tspans of its lines), on each name of SCL text (`scl_colours.html`), of STL and other text without colours, on interface rows (`iface.py`) and on PLC tag rows (`plctags.py`). It reads an operand as the index does (`xref.read_operand`), so a mark's key is the one the index holds. A row carries its own key in `data-row-xr`, which a jump to it finds. The page's script (`xref_ui.JS`) takes no operand apart: a click asks for the key it finds. The program page's search holds the same keys (`viewer\find.py`); only an address typed in it is read by the script. A page without cross-references (`--no-xref`, or nothing to look up) is drawn with `xref` False and holds no mark; the VS Code worker's pages always have marks (`host_xref`). Its tests are tables of text and key (`test_xref_marks`); the browser tests click the marks.
+**Marks of cross-references** (`xref_marks.py`). Python writes every mark a click asks the cross-references with: class `xr` and the operand's key in `data-xr`, on each part of a ladder operand (`render_lad`, the tspans of its lines), on each name of SCL text (`scl_colours.html`), of STL and other text without colours (none in a comment, which the index counts no use: `scl_colours.comments`), on interface rows (`iface.py`) and on PLC tag rows (`plctags.py`). It reads an operand as the index does (`xref.read_operand`), so a mark's key is the one the index holds. A row carries its own key in `data-row-xr`, which a jump to it finds. The page's script (`xref_ui.JS`) takes no operand apart: a click asks for the key it finds. The program page's search holds the same keys (`viewer\find.py`); only an address typed in it is read by the script. A page without cross-references (`--no-xref`, or nothing to look up) is drawn with `xref` False and holds no mark; the VS Code worker's pages always have marks (`host_xref`). Its tests are tables of text and key (`test_xref_marks`); the browser tests click the marks.
 
 ## Colours and themes
 

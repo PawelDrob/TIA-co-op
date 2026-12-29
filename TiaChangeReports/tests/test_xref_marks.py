@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 from TiaChangeReports import packed, page, scl_colours, xref, xref_marks
+from TiaChangeReports.s7dcl import Network
 from TiaChangeReports.tests.test_scl_colours import report
 from TiaChangeReports.viewer import view
 
@@ -43,11 +44,32 @@ class OneOperand(unittest.TestCase):
 
 
 class TextWithoutColours(unittest.TestCase):
-    def test_every_operand_of_a_line_a_comment_too(self):
-        line = 'L "Db".cells[2].sub // #cmt %I1.0'
+    def test_every_operand_of_a_line(self):
+        line = 'L "Db".cells[2].sub'
         self.assertEqual(shown(xref_marks.of_text(line), line), [
-            ('"Db"', '"db"'), ('cells[2]', '"db".cells[2]'), ('sub', '"db".cells[2].sub'), ('#cmt', '#cmt'),
-            ('%I1.0', '%i1.0')])
+            ('"Db"', '"db"'), ('cells[2]', '"db".cells[2]'), ('sub', '"db".cells[2].sub')])
+
+    def test_a_name_in_a_comment_has_none(self):
+        for line, want in (
+                ('L "Db".a // #cmt %I1.0', [('"Db"', '"db"'), ('a', '"db".a')]),
+                ('// "Motor" #speed', []),
+                ('A #a (* #b *) A #c', [('#a', '#a'), ('#c', '#c')]),
+                ('A #a (/*#b*/) A #c', [('#a', '#a'), ('#c', '#c')]),
+                ('A #a (* #b', [('#a', '#a')]),
+                ('A "a // b" // #c', [('"a // b"', '"a // b"')]),
+                ("L 'a // b' T #c", [('#c', '#c')])):
+            with self.subTest(line):
+                self.assertEqual(shown(xref_marks.of_text(line), line), want)
+
+    def test_an_stl_network(self):
+        """An STL network's page: a comment line and one at the end of a line of code hold no mark."""
+        b = Network(1, 'STL', '', '', '// "Motor" #speed\nL "Db".a // #cmt\nT #speed\n')
+        a = Network(1, 'STL', '', '', '// "Motor" #speed\nL "Db".a // #cmt\nT #out\n')
+        blk = mock.Mock(interface=None)
+        pair = mock.Mock(before=b, after=a, lad=None, state='changed', moved=False, reordered=False, not_shown=False)
+        html = page.network_html(pair, blk, blk, xref=True)
+        self.assertEqual(re.findall(r'data-xr="([^"]*)"[^>]*>([^<]*)<', html), [
+            ('&quot;db&quot;', '&quot;Db&quot;'), ('&quot;db&quot;.a', 'a')] * 2 + [('#speed', '#speed'), ('#out', '#out')])
 
 
 class ColouredScl(unittest.TestCase):

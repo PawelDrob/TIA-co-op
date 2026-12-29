@@ -88,7 +88,9 @@ test as a CASE selector (its labels none).
 html(tokens, marks, xrefs) writes one line: a span with the kind's class around a coloured word, none around a word
 whose kind has no class; a plain <span> around each range of marks (the changed words, page._word_marks) with the
 colours inside it, so a mark that cuts a coloured word gives two spans of its colour (TextAndMarksUnchanged); class xr
-on what the marks of cross-references hold (xref_marks)."""
+on what the marks of cross-references hold (xref_marks).
+
+comments(line) -> where pass 1 finds a comment in one line, for text without colours (xref_marks.of_text)."""
 import re
 from html import escape
 
@@ -228,6 +230,16 @@ def lines(texts, itf=None):
     then no #name is a local constant."""
     state = {'end': None}                       # a comment left open at the end of a line
     return _kinds([_cut(text, state) for text in texts], _constants(itf))
+
+
+def comments(text):
+    """[(start, end)] of each comment in one line by pass 1, the line on its own: a comment left open runs to its end."""
+    out, at = [], 0
+    for group, t in _cut(text, {'end': None}):
+        if group == 'comment':
+            out.append((at, at + len(t)))
+        at += len(t)
+    return out
 
 
 def _constants(itf):
