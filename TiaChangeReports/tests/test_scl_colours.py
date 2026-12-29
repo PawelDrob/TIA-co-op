@@ -55,6 +55,12 @@ def _read(path):
         return f.read()
 
 
+def network_pair(before, after):
+    """A changed pair of networks not drawn as ladder, as page.network_html takes it."""
+    return mock.Mock(before=before, after=after, lad=None, state='changed', moved=False, reordered=False,
+                     not_shown=False)
+
+
 def kinds(toks):
     """The words of a line with their kind, spaces left out."""
     return [(k, t) for k, t in toks if t.strip()]
@@ -934,8 +940,7 @@ class WhatStaysInOneColour(unittest.TestCase):
         """An STL network that became SCL: the SCL side coloured, the STL side and the line naming its language not."""
         stl, scl = Network(1, 'STL', '', '', 'L #a\n'), Network(1, 'SCL', '', '', '#a := 1;\n')
         blk = mock.Mock(interface=None)
-        pair = mock.Mock(before=stl, after=scl, lad=None, state='changed', moved=False, reordered=False,
-                         not_shown=False)
+        pair = network_pair(stl, scl)
         html = page.network_html(pair, blk, blk)
         before = [x for x in re.findall(r'<td class="b [^"]*">(.*?)</td>', html) if x != '&#8203;']
         self.assertEqual(before, ['(STL network)', 'L #a'])
@@ -947,8 +952,7 @@ class WhatStaysInOneColour(unittest.TestCase):
             b = Network(1, 'SCL', before, '// ' + before, '#a := 1;\n')
             a = Network(1, 'SCL', after, '// ' + after, '#a := 2;\n')
             blk = mock.Mock(interface=None)
-            pair = mock.Mock(before=b, after=a, lad=None, state='changed', moved=False, reordered=False,
-                             not_shown=False)
+            pair = network_pair(b, a)
             html = page.network_html(pair, blk, blk)
             with self.subTest(before):
                 fields = html[:html.index('<table')]
@@ -964,9 +968,7 @@ class WhatStaysInOneColour(unittest.TestCase):
             before = json.load(f)
         blk = mock.Mock(interface=None)
         for c in before['cases']:
-            pair = mock.Mock(before=Network(1, c['lang'], 'T', '', c['before']),
-                             after=Network(1, c['lang'], 'T', '', c['after']), lad=None, state='changed', moved=False,
-                             reordered=False, not_shown=False)
+            pair = network_pair(Network(1, c['lang'], 'T', '', c['before']), Network(1, c['lang'], 'T', '', c['after']))
             with self.subTest(c['lang']):
                 self.assertEqual(page.network_html(pair, blk, blk), c['html'])
         path = os.path.join(COLOURS, 'zzBenSclColours.s7dcl')

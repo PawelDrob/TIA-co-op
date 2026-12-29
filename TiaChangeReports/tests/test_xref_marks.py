@@ -7,7 +7,7 @@ from unittest import mock
 
 from TiaChangeReports import packed, page, scl_colours, xref, xref_marks
 from TiaChangeReports.s7dcl import Network
-from TiaChangeReports.tests.test_scl_colours import report
+from TiaChangeReports.tests.test_scl_colours import network_pair, report
 from TiaChangeReports.viewer import view
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
@@ -66,10 +66,10 @@ class TextWithoutColours(unittest.TestCase):
         b = Network(1, 'STL', '', '', '// "Motor" #speed\nL "Db".a // #cmt\nT #speed\n')
         a = Network(1, 'STL', '', '', '// "Motor" #speed\nL "Db".a // #cmt\nT #out\n')
         blk = mock.Mock(interface=None)
-        pair = mock.Mock(before=b, after=a, lad=None, state='changed', moved=False, reordered=False, not_shown=False)
-        html = page.network_html(pair, blk, blk, xref=True)
-        self.assertEqual(re.findall(r'data-xr="([^"]*)"[^>]*>([^<]*)<', html), [
-            ('&quot;db&quot;', '&quot;Db&quot;'), ('&quot;db&quot;.a', 'a')] * 2 + [('#speed', '#speed'), ('#out', '#out')])
+        html = page.network_html(network_pair(b, a), blk, blk, xref=True)
+        code = [('&quot;db&quot;', '&quot;Db&quot;'), ('&quot;db&quot;.a', 'a')]       # L "Db".a, each side
+        self.assertEqual(re.findall(r'data-xr="([^"]*)"[^>]*>([^<]*)<', html),
+                         code * 2 + [('#speed', '#speed'), ('#out', '#out')])
 
 
 class ColouredScl(unittest.TestCase):

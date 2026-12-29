@@ -232,10 +232,10 @@ def lines(texts, itf=None):
     return _kinds([_cut(text, state) for text in texts], _constants(itf))
 
 
-def comments(text):
+def comments(line):
     """[(start, end)] of each comment in one line by pass 1, the line on its own: a comment left open runs to its end."""
     out, at = [], 0
-    for group, t in _cut(text, {'end': None}):
+    for group, t in _cut(line, {'end': None}):
         if group == 'comment':
             out.append((at, at + len(t)))
         at += len(t)
