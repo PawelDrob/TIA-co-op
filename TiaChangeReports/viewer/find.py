@@ -65,6 +65,8 @@ def _block(blk, path, index):
     }
     if blk.kind == 'DATA_BLOCK':
         out['db'] = blk.name
+    elif blk.kind == 'TYPE':
+        out['ty'] = '1'
     return out
 
 
@@ -108,16 +110,18 @@ function load(){if(rows)return;var by=[],secs=r.querySelectorAll('section.blk');
   var at=o.name+' '+o.k;o.rest=o.no.slice(0,1).concat(d.x||[]).join('\n').toLowerCase();
   function add(g,name,rest,k,pt,more){var x={g:g,o:o,name:name,low:name.toLowerCase(),rest:rest.join('\n').toLowerCase(),k:k,pt:pt};
    for(var p in more)x[p]=more[p];rows.push(x)}
-  (d.t||[]).forEach(function(t){add(0,t[0],[t[2],t[3]],join([t[2],t[1]]),join([t[3],o.name]),{op:'"'+t[0]+'"',mem:t.slice(4)})});
-  (d.c||[]).forEach(function(c){add(1,c[0],[c[2],c[3]],join([c[2],c[1]]),join([c[3],o.name]),{op:'"'+c[0]+'"'})});
+  function q(s){return '"'+s.replace(/"/g,'""')+'"'}
+  (d.t||[]).forEach(function(t){add(0,t[0],[t[2],t[3]],join([t[2],t[1]]),join([t[3],o.name]),{op:q(t[0]),mem:t.slice(4)})});
+  (d.c||[]).forEach(function(c){add(1,c[0],[c[2],c[3]],join([c[2],c[1]]),join([c[3],o.name]),{op:q(c[0])})});
   (d.m||[]).forEach(function(m){var op=m[3]||m[0];
-   add(MEMBERS,m[0],[m[2]],m[1],join([m[2],at]),d.db?{op:'"'+d.db+'".'+op,full:(d.db+'.'+m[0]).toLowerCase()}:{op:'#'+op})});
+   add(MEMBERS,m[0],[m[2]],m[1],join([m[2],at]),
+    d.db?{op:q(d.db)+'.'+op,full:(d.db+'.'+m[0]).toLowerCase()}:d.ty?{row:'#'+op}:{op:'#'+op})});
   (d.n||[]).forEach(function(n){if(n[1])add(NETWORKS,n[1],[],'Network '+n[0],at,{net:n[0]});
    (n[2]||[]).forEach(function(a){add(NETWORKS,a[0],[],'Network '+n[0],join([at,n[1]]),{net:n[0],mem:a.slice(1)})})})})}
 // The words typed, without what an operand's text has around its names: #Drive.Speed, "PlantDb".Speed
 function words(t){return t.toLowerCase().replace(/["#]/g,'').split(/\s+/).filter(String)}
 // The memory an address names, as xref.parse_address reads it: [area, first bit, bits], null for no address
-function memory(t){var m=/^%?([iqmea])(?:([xbwdl])(\d+)(?:\.(\d+))?|(\d+)\.(\d+))(?::p)?$/.exec(t),s;
+function memory(t){var m=/^%?([iqmea])(?:([xbwdl])(\d+)(?:\.(\d+))?|(\d+)\.(\d+))(?::p)?$/.exec(t);
  function area(c){return AREA[c]||c.toUpperCase()}
  if(m)return m[5]?[area(m[1]),m[5]*8+ +m[6],1]:[area(m[1]),m[3]*8+ +(m[4]||0),SIZE[m[2]]];
  if(m=/^%?([tcz])(\d+)$/.exec(t))return [area(m[1]),+m[2],1];
@@ -147,7 +151,7 @@ function found(text){load();var w=words(text),m=w.length==1?memory(w[0]):null,ou
   x.name.length-y.name.length||(x.low<y.low?-1:x.low>y.low?1:0)})}
 function open(x){
  if(x.op&&r.ldiffAsk){r.ldiffAsk(x.o.sec,x.op);return}
- if(r.ldiffJump){r.ldiffJump({pageKey:x.o.a.getAttribute('data-key'),net:x.net});return}
+ if(r.ldiffJump){r.ldiffJump({pageKey:x.o.a.getAttribute('data-key'),net:x.net,memberKey:x.row});return}
  location.hash=x.o.a.getAttribute('href');
  if(x.net)setTimeout(function(){[].some.call(x.o.sec.querySelectorAll('.nw'),function(n){var no=n.querySelector('.nwt .no');
   if(!no||no.textContent.replace(/\D/g,'')!=x.net)return false;n.classList.remove('fold');n.scrollIntoView({block:'center'});return true})},20)}

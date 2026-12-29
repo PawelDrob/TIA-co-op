@@ -315,6 +315,36 @@ class WhatOpens(ThePage):
         self.assertRegex(got[4][0][0], '^No tag found.*made without cross-references$')
         self.assertEqual(got[5], 'Drive1_Run')
 
+    def test_a_udt_member_jumps_to_its_type_declaration(self):
+        with tempfile.TemporaryDirectory() as d:
+            for mark in ('plc', 'hmi', 'library'):
+                os.makedirs(os.path.join(d, mark), exist_ok=True)
+            _write_tree(d, {
+                'plc/tags/Default.xml': table('Default', tag('Run', '%Q0.0')),
+                'plc/types/typeDrive.s7dcl': '''TYPE "typeDrive"
+    STRUCT
+        NominalTorque : Int;
+    END_STRUCT;
+END_TYPE
+''',
+                'plc/blocks/Main.s7dcl': '''{ S7_BlockNumber := "1" }
+ORGANIZATION_BLOCK "Main"
+    { S7_Language := "SCL" }
+    NETWORK
+        "Run" := TRUE;
+    END_NETWORK
+END_ORGANIZATION_BLOCK
+''',
+            })
+            html = view.program_page(d)[0]
+            got = self.do(self.LOOK + self.AFTER + """look('nominaltorque');
+                document.querySelectorAll('.lch li')[0].click();
+                await wait(function(){return !!document.querySelector('section.blk.on .xr-flash')});
+                return [document.querySelector('section.blk.on .bh b').textContent,
+                        document.querySelector('.xrfs').hidden,
+                        document.querySelector('section.blk.on .xr-flash').cells[0].textContent.trim()]""", html)
+            self.assertEqual(got, ['typeDrive [UDT]', True, 'NominalTorque'])
+
 
 if __name__ == '__main__':
     unittest.main()

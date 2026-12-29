@@ -546,7 +546,8 @@ function revealInSection(sec,net,line,member){
   if(dv&&dv.hidden){var b=document.querySelector('.vbar .sw button[data-view="drawing"]');if(b)b.click()}
   if(member){
     hydrateSection(sec);
-    var tr=sec.querySelector('tr[data-row-xr="'+CSS.escape(member)+'"]');
+    var mk=normOp(member)||member;
+    var tr=sec.querySelector('tr[data-row-xr="'+CSS.escape(mk)+'"]');
     if(tr){
       var nw=tr.closest('.nw');if(nw){nw.classList.remove('fold');nw.classList.add('all')}
       var tbl=tr.closest('table.itf');if(tbl&&tbl.ldiffFold)tbl.ldiffFold(false);

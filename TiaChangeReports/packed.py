@@ -67,9 +67,11 @@ return function(s,n){var out=new Uint8Array(n),o=0,p=0,hold=0,have=0,last;
  if(o!=n||p-(have>>3)>s.length)throw new Error('too short');return out}})();
 (function(){var r=document.currentScript&&document.currentScript.closest('.ldiff');if(!r)return;
 r.ldiffUnpack=function(e){return new TextDecoder().decode(ldiffInflate(atob(e.textContent),+e.getAttribute('data-n')))};
-r.ldiffFill=function(s){var e=s.querySelector(':scope>script.pk'),h;if(!e)return;
- try{h=r.ldiffUnpack(e)}catch(x){h='<div class="empty">This object could not be unpacked: '+x.message+'. The file may be damaged.</div>'}
- e.insertAdjacentHTML('afterend',h);e.remove();(r.ldiffSet||[]).forEach(function(f){f(s)})};
+r.ldiffFill=function(s){var e=s.querySelector(':scope>script.pk'),h,d;if(!e)return;
+ try{h=r.ldiffUnpack(e);e.insertAdjacentHTML('afterend',h)}
+ catch(x){d=document.createElement('div');d.className='empty';
+  d.textContent='This object could not be unpacked: '+x.message+'. The file may be damaged.';e.after(d)}
+ e.remove();(r.ldiffSet||[]).forEach(function(f){f(s)})};
 function every(){[].forEach.call(r.querySelectorAll('section.blk'),r.ldiffFill)}
 if(r.classList.contains('flat'))every();else window.addEventListener('beforeprint',every)})();
 """

@@ -251,7 +251,6 @@ main:has(>.ldiff.flat){margin-left:0}
   border-top:6px solid var(--icon);border-bottom:0}
 .ldiff .itff.fold>.nwh::before{left:10px;margin-top:-5px;border:5px solid transparent;border-left:6px solid var(--icon);border-right:0}
 .ldiff .nw.itff.fold>.nwh{display:flex}
-.ldiff.flat .nw.itff.fold>table.itf{display:table}
 @media print{.ldiff .nw.itff.fold>table.itf{display:table}}
 @media print{main{margin-left:0!important}}
 @page{size:A4 landscape}
@@ -259,6 +258,7 @@ main:has(>.ldiff.flat){margin-left:0}
 
 PROG_JS = """
 (function(){var r=document.currentScript&&document.currentScript.closest('.ldiff');if(!r)return;
+if(r.classList.contains('flat'))r.querySelectorAll('.itff.fold').forEach(function(n){n.classList.remove('fold')});
 r.addEventListener('click',function(e){var h=e.target.closest('.itff>.nwh'),b=e.target.closest('.bh .fa button');
  if(h)h.parentNode.classList.toggle('fold');
  else if(b)b.closest('section.blk').querySelectorAll('.itff').forEach(function(n){

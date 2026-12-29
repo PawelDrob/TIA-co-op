@@ -242,6 +242,40 @@ class WholeProgramPage(OnThePage):
                 res = idx.query(key, block_path='plc/blocks/%s.s7dcl' % block if key.startswith('#') else None)
                 self.assertEqual((title, int(count.split(' of ')[1].split()[0])), (res.display, len(res.hits)), at)
 
+    def test_scl_tag_sharing_name_with_a_called_fc_keeps_its_cross_reference(self):
+        with tempfile.TemporaryDirectory() as d:
+            for mark in ('plc', 'hmi', 'library'):
+                os.makedirs(os.path.join(d, mark), exist_ok=True)
+            test_xref._write_tree(d, {
+                'plc/tags/Default.xml': test_xref._tag_table_xml('Default', [('Valve', 'Bool', '%Q0.0', '')]),
+                'plc/blocks/Valve.s7dcl': '''{ S7_BlockNumber := "10" }
+FUNCTION "Valve" : Void
+    { S7_Language := "SCL" }
+    NETWORK
+        ;
+    END_NETWORK
+END_FUNCTION
+''',
+                'plc/blocks/Caller.s7dcl': '''{ S7_BlockNumber := "1" }
+ORGANIZATION_BLOCK "Caller"
+    { S7_Language := "SCL" }
+    NETWORK
+        "Valve" := TRUE;
+        "Valve"();
+    END_NETWORK
+END_ORGANIZATION_BLOCK
+''',
+            })
+            html = view.program_page(d)[0]
+            got = self.do("""await open('Caller');
+                var calls=[].map.call(document.querySelectorAll('section.blk.on table.scl .xcall'),
+                    function(e){return [e.textContent,e.getAttribute('data-call')]});
+                var tags=[].map.call(document.querySelectorAll('section.blk.on table.scl .xr[data-xr]'),
+                    function(e){return [e.textContent,e.getAttribute('data-xr')]});
+                return [calls,tags]""", html=html)
+            self.assertEqual(got[0], [['"Valve"', 'Valve']])
+            self.assertEqual(got[1], [['"Valve"', '"valve"']])
+
 
 if __name__ == '__main__':
     unittest.main()
