@@ -447,7 +447,8 @@ def operand_key(raw):
 def parse_plc_name(name):
     """The TagPath of a PLC tag as an HMI tag names it (ControllerTag), or None for no name. That name has no quotes
     round its first part, but where the part needs them: a part that itself holds a bracket or a dot stands in quotes,
-    so the first bracket or dot outside quotes ends it (Lanes[3].mode is "Lanes"[3].mode). An address reads as one,
+    so the first bracket or dot outside quotes ends it (Lanes[3].mode is "Lanes"[3].mode), and a quote in it is
+    doubled in its quotes (A"B.c is "A""B".c). An address reads as one,
     and spaces round the name are not of it."""
     name = name.strip()
     if not name:
@@ -455,7 +456,7 @@ def parse_plc_name(name):
     if name.startswith(('"', '%')):
         return parse_operand(name)[0]
     head = _UNQUOTED_HEAD_RE.match(name).group(0)
-    return parse_operand('"%s"%s' % (head, name[len(head):]))[0]
+    return parse_operand('"%s"%s' % (head.replace('"', '""'), name[len(head):]))[0]
 
 
 # ---------------------------------------------------------------- matching: exact / child / parent / bit_overlap

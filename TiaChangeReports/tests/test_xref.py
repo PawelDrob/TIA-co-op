@@ -88,6 +88,8 @@ class OperandParsingAndMatching(unittest.TestCase):
             self.assertEqual('address' if name.startswith('%') else 'global', tag.scope, name)
         for name in ('', '  '):
             self.assertIsNone(xref.parse_plc_name(name), repr(name))
+        for name, operand in (('Lanes[3].mode', '"Lanes"[3].mode'), ('A"B.c', '"A""B".c')):
+            self.assertEqual(xref.parse_operand(operand)[0], xref.parse_plc_name(name), name)
 
     def test_address_intervals_and_german_aliases(self):
         i00 = xref.parse_address('%I0.0')
