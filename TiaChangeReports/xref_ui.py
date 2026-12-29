@@ -108,7 +108,7 @@ var PART=/^[\p{L}\p{Nl}\p{No}_%][\p{L}\p{N}_%]*/u,
   OPERAND=new RegExp('#'+NAME+MORE+'|"(?:[^"]|"")*"'+MORE+'|%[IQMEA](?:[XBWDL]\\d+(?:\\.\\d+)?|\\d+\\.\\d+)(?::P)?|%[TCZ]\\d+|'+
     '%DB\\d+\\.DB[XBWD]\\d+(?:\\.\\d+)?','giu');
 // As Python's str.casefold for the letters lower case leaves apart
-function low(s){return s.toLowerCase().replace(/\u00df/g,'ss').replace(/\u03c2/g,'\u03c3')}
+function low(s){return s.toLowerCase().replace(/\u00df/g,'ss').replace(/\u03c2/g,'\u03c3').replace(/\u00b5/g,'\u03bc')}
 function quoted(n){return '"'+n.replace(/"/g,'""')+'"'}
 // A name in a key, as xref.py's _key_part: in quotes where an operand cannot write it without
 function keyPart(n){var m=PART.exec(n=low(n));return m&&m[0]==n?n:quoted(n)}

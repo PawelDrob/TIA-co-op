@@ -257,6 +257,44 @@ class NamesThatNeedQuotes(unittest.TestCase):
             keys = xref.collect_block_keys(idx.blocks[path], idx)
             self.assertLessEqual({xref.operand_key(raw) for raw in NAMES}, keys)
 
+    def test_upstream_binding_with_space_or_dot_resolves_tag_address(self):
+        callee = '''{ S7_Optimized := "TRUE"; S7_PreferredLanguage := "SCL" }
+FUNCTION "FC_Drive" : Void
+    VAR_INPUT
+        "Motor 1" : Bool;
+        "Motor.1" : Bool;
+    END_VAR
+{ S7_Language := "SCL" }
+NETWORK
+    IF #"Motor 1" OR #"Motor.1" THEN ; END_IF;
+END_NETWORK
+END_FUNCTION
+'''
+        caller = '''{ S7_Optimized := "TRUE"; S7_PreferredLanguage := "SCL" }
+ORGANIZATION_BLOCK "Main"
+{ S7_Language := "SCL" }
+NETWORK
+    "FC_Drive"("Motor 1" := "StartBtn", "Motor.1" := "StopBtn");
+END_NETWORK
+END_ORGANIZATION_BLOCK
+'''
+        with tempfile.TemporaryDirectory() as d:
+            _write_tree(d, {
+                'plc/blocks/FC_Drive.s7dcl': callee,
+                'plc/blocks/Main.s7dcl': caller,
+                'plc/tags/Default.xml': _tag_table_xml('Default', [
+                    ('StartBtn', 'Bool', '%I0.0', ''),
+                    ('StopBtn', 'Bool', '%I0.1', ''),
+                ]),
+            })
+            idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(d))
+            path = 'plc/blocks/FC_Drive.s7dcl'
+            for param, expected_addr in (('#"Motor 1"', '%I0.0'), ('#"Motor.1"', '%I0.1')):
+                res = idx.query(xref.operand_key(param), block_path=path)
+                up = [h for h in res.hits if h.origin == 'upstream']
+                self.assertEqual(len(up), 1, param)
+                self.assertEqual(idx._resolve_address(up[0].operand, up[0].device), expected_addr, param)
+
 
 class InterfacePropagationAndOverlaps(unittest.TestCase):
     """End-to-end tests of child, bit-overlap, multi-hop interface, INPUT local-copy, instance-DB,

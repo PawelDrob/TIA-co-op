@@ -350,8 +350,9 @@ test('the pages of the TIA Status tab for a person', { skip: !PAGES }, async (t)
         const body = panel.page.replace(/^<title>[^<]*<\/title>/, '');
         for (const [theme, vars] of Object.entries(THEMES)) {
             const html = shellHtml({ cspSource: '', nonce: 'n', title: `TIA Status: ${name}`, themeCss: '', body })
-                .replace('<script nonce="n">(function () {\n  var api = acquireVsCodeApi();', '<script nonce="n">(function () {\n  var api = { postMessage: function () {} };')
+                .replace('window.tiaVsCode = acquireVsCodeApi();', 'window.tiaVsCode = { postMessage: function () {} };')
                 .replace('</head>', `<style>html{${vars}}</style></head>`);
+            assert.ok(!html.includes('acquireVsCodeApi()'), 'review page must stub acquireVsCodeApi');
             fs.writeFileSync(path.join(PAGES!, `${name}-${theme}.html`), html);
         }
     }

@@ -993,11 +993,12 @@ def _extract_scl(net, blk, callees, refs, calls):
                 j += 1
                 continue
 
-            # Named parameter: param := expr  or  param => expr
+            # Named parameter: param := expr  or  param => expr (param may be quoted when it holds spaces or dots)
             param_name = None
             pdir = None
-            if kj == 'parameter' and j + 1 < len(flat) and flat[j + 1][4] in (':=', '=>'):
-                param_name = tj
+            if ((kj == 'parameter' or (kj == 'operand' and len(tj) >= 2 and tj[0] == '"' and tj[-1] == '"'))
+                    and j + 1 < len(flat) and flat[j + 1][4] in (':=', '=>')):
+                param_name = tj[1:-1].replace('""', '"') if kj == 'operand' else tj
                 pdir = flat[j + 1][4]
                 j += 2
 
@@ -1765,8 +1766,8 @@ class ProjectIndex:
             s = (raw_or_tag or '').strip()
             if not s:
                 return ''
-            # Upstream binding syntax: "param := actual" or "param => actual"
-            m = re.match(r'^[^\W\d]\w*\s*(?::=|=>)\s*(.+)$', s)
+            # Upstream binding syntax: "param := actual" or "param => actual" (param may contain spaces or dots)
+            m = re.match(r'^(?:"(?:[^"]|"")*"|[^":=]+?)\s*(?::=|=>)\s*(.+)$', s)
             if m:
                 s = m.group(1).strip()
             tag, _ = parse_operand(s)

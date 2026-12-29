@@ -37,10 +37,12 @@ const THEMES: Record<string, string> = {
 };
 
 function page(title: string, body: string, vars: string): string {
-    return shellHtml({ cspSource: '', nonce: 'n', title, themeCss: '', body })
-        .replace('<script nonce="n">(function () {\n  var api = acquireVsCodeApi();',
-            '<script nonce="n">(function () {\n  var api = { postMessage: function () {} };')
+    const html = shellHtml({ cspSource: '', nonce: 'n', title, themeCss: '', body })
+        .replace('window.tiaVsCode = acquireVsCodeApi();',
+            'window.tiaVsCode = { postMessage: function () {} };')
         .replace('</head>', `<style>html{${vars}}</style></head>`);
+    assert.ok(!html.includes('acquireVsCodeApi()'), 'review page must stub acquireVsCodeApi');
+    return html;
 }
 
 function write(name: string, title: string, body: string): void {

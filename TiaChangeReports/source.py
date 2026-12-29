@@ -634,7 +634,6 @@ class GitSnapshot:
         return self._tables
 
     def paths(self):
-        self._tables_of = self.only
         if self.rev is None:
             ps = self._work_files()
         else:
@@ -644,6 +643,7 @@ class GitSnapshot:
                      and (self.only is None or stem(p) in self.only)})
         if self.rev is None:
             ps, self.skipped, self._tables = _exports(ps, lambda p: _head_kind(os.path.join(self.root, p)), self._reads)
+            self._tables_of = self.only
             return ps
         first, holds = {}, set()
         if any(p.endswith('.xml') for p in ps):                 # the first SW. element of each SimaticML export
@@ -652,6 +652,7 @@ class GitSnapshot:
                 holds = set(self._grep('-l', BLOCK_RE))
         ps, self.skipped, self._tables = _exports(
             ps, lambda p: _table_or(first.get(p), lambda: element_kind(first.get(p), p in holds)), self._reads)
+        self._tables_of = self.only
         return ps
 
     def _grep(self, *args):
