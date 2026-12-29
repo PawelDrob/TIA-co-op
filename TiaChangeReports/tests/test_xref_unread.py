@@ -392,6 +392,15 @@ class WhatNoReaderReads(OfAFolder):
         [part] = idx.blocks['plc/blocks/Copy.s7dcl'].unread
         self.assertEqual([t.display for t in part.tags], ['"Recipe".Active'])
 
+    def test_a_pragma_opened_after_another_hides_no_use(self):
+        """The reader says which lines are a pragma's as written: a rest after a } that opens another is a piece, as are
+        the lines after it, which it reads as no pragma. So each counts, as on main, the line that closes it too."""
+        odd = COPY.replace('        END_RUNG\n', '        END_RUNG\n        { S7_Foo := "1" } { S7_Bar := "2"\n'
+                           '        "Recipe".Weight ->\n        S7_Baz := "3" }\n', 1)
+        idx = self.index({'plc/blocks/Recipe.s7dcl': DATA, 'plc/blocks/Copy.s7dcl': odd})
+        [part] = idx.blocks['plc/blocks/Copy.s7dcl'].unread
+        self.assertEqual([t.display for t in part.tags], ['"Recipe".Weight', '"3"'])
+
     def test_a_block_that_reads_whole_has_none(self):
         idx = self.index({'plc/blocks/Recipe.s7dcl': DATA, 'plc/blocks/Copy.s7dcl': COPY})
         copy = idx.blocks['plc/blocks/Copy.s7dcl']

@@ -119,10 +119,10 @@ def _read_lines(net):
     """A LAD network's lines as its reader read it, from either format alike: its rungs as one writer writes them
     (simaticml.rungs_text: its boxes' templates, ENO, expression and settings; not the templates SimaticML alone writes,
     Element.more; the jump label is compared apart). What an .s7dcl's reader reads nothing from stands at their end
-    (Network.unread: a comment line, a line no element is read from, the pragmas after its last box, the rest of a line
-    read in part, as written; a value another overwrites, as `name := value`; s7dcl.lad_read): the other format has
-    none."""
-    return _lad_lines(rungs_text(net.rungs)) + net.unread
+    (Network.unread: a comment line, a line no element is read from, the rest of a line read in part, as written; a
+    value another overwrites, as `name := value`; then Network.pragmas_after, the lines of the pragmas after its last
+    box as written; s7dcl.lad_read): the other format has none."""
+    return _lad_lines(rungs_text(net.rungs)) + net.unread + net.pragmas_after
 
 
 def _reads_same(b, other):

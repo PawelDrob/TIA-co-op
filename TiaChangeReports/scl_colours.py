@@ -217,10 +217,12 @@ _GROUP_KIND = {'space': None, 'pragma': None, 'comment': 'comment', 'string': 'c
 _BEFORE_REGION = ('space', 'comment', 'pragma')       # what may stand before REGION on its line (pass 1, row 2)
 _NO_NEIGHBOUR = ('space', 'comment', 'pragma')        # what a rule of pass 2 reads past (_neighbours)
 _NO_OPERAND = ('comment', 'pragma', 'string', 'literal', 'region name')     # what holds no operand (code_only)
-# An STL pointer to what the lists leave out, which text without colours reads as a constant (code_only), not as the
-# word P and a #name: into the open DB or instance DB (P#DBX0.0, P#DIX0.0), into local data or the caller's (P#L0.0,
-# P#V0.0)
-_STL_POINTER = re.compile(r'(?i:P\#(?:DB|DI|L|V)%s)' % _OFFSET)
+# An STL pointer, of each area STL has, as text without colours reads it: a constant (code_only), not the word P and a
+# #name. The areas: the peripheral one (P#P 256.0), the lists' (P#I0.7, P#Q 4.0, P#M 100.0, E and A alike), the open
+# DB or instance DB (P#DBX0.0, P#DIX 0.0, one DB's: P#DB20.DBX 12.4), local data and the caller's (P#L 8.0, P#V0.0);
+# a space may stand before the offset. Not STL, so read as written: P#PI0.0 and the like, as PI, PQ, PE and PA are no
+# pointer area but an address's (PIW256).
+_STL_POINTER = re.compile(r'(?i:P\#(?:DB\d+\.)?(?:(?:DB|DI)X?|P|L|V|%s)[ \t]*%s)' % (_chars(ADDRESS_AREAS), _OFFSET))
 
 
 def of_network(net, texts, block):
@@ -241,7 +243,7 @@ def lines(texts, itf=None):
 def code_only(texts):
     """texts, lines of text without colours read together, each character where no operand stands a space: what pass 1
     reads as a comment (one left open running on to its close), a pragma, a string, a literal or a region's name, and
-    an STL pointer outside the lists (_STL_POINTER)."""
+    an STL pointer (_STL_POINTER)."""
     state, out = {'end': None}, []
     for text in texts:
         toks = _cut(text, state)

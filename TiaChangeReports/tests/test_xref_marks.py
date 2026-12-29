@@ -75,6 +75,20 @@ class TextWithoutColours(unittest.TestCase):
                 ('L P#DIX0.0 BYTE 4', []),
                 ('L P#L0.0', []),
                 ('L P#V0.0', []),
+                ('L P#P0.0', []),
+                ('L P#P 256.0', []),
+                ('L P#M 2.0', []),
+                ('L P#I 0.7', []),
+                ('L P#E0.0', []),
+                ('L P#A 4.0', []),
+                ('L P#Q4.0 BYTE 2', []),
+                ('L P#DBX 0.0', []),
+                ('L P#DIX 0.0', []),
+                ('L P#L 8.0', []),
+                ('L P#V 0.0', []),
+                ('L P#DB20.DBX 12.4', []),
+                ('L p#m 2.0', []),
+                ('L P#PI0.0', [('#PI0', '#pi0')]),                  # not STL: PI is no pointer area
                 ('L P#DB1.DBX0.0 BYTE 10', []),
                 ('L P##q', [('#q', '#q')]),                          # a pointer to #q: a use of #q
                 ("L #a['x #y'].b", [('#a[\'x #y\']', "#a[*]"), ('b', '#a[*].b')])):
@@ -90,7 +104,7 @@ class TextWithoutColours(unittest.TestCase):
         """xref._operands_of reads text without colours as the marks do: a use of each operand marked, none outside what
         the marks read as code (an operand in an index is counted, though marked with the name before it)."""
         texts = ["L 'x #y' // #z", "L 'a // #x", 'A #a (/* x', '#b */) A #c', '{ #p := 1 } A #d', 'L W#16#FF',
-                 'L P#DBX0.0', 'L P#DIX0.0 BYTE 4', 'L P##q', 'T "Tag 1"', 'L %MW10']
+                 'L P#DBX0.0', 'L P#DIX0.0 BYTE 4', 'L P#P 256.0', 'L P#M 2.0', 'L P##q', 'T "Tag 1"', 'L %MW10']
         marked = [key for marks in xref_marks.of_texts(texts) for _, _, key, _ in marks]
         self.assertEqual(marked, ['#a', '#c', '#d', '#q', '"tag 1"', '%mw10'])
         self.assertEqual([t.key() for t in xref._operands_of(texts)], marked)
