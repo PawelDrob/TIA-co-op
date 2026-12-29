@@ -187,8 +187,12 @@ def _owner(parent, types, base):
     return types(type_name(parent.type)) if types and parent.type else None
 
 
-def _first(m):
-    """The first element of an array as TIA names it: 'a[0,1]', 'a[*]', 'a["first"]' (a constant bound)."""
+def first_element(m):
+    """The element an array of struct declared here (m, a member with its members) shows its members under, as TIA
+    names its first: 'a[0,1]', 'a[*]', 'a["first"]' (a constant bound); None for any other member."""
+    if not (re.match(r'Array\s*\[', m.type or '', re.I) and m.children
+            and not any(k.endswith(']') for k in m.children)):
+        return None
     dims = re.match(r'Array\s*\[(.*?)\]\s*of\s', m.type, re.I).group(1).split(',')
     return '%s[%s]' % (m.name, ','.join(tia_type(d.split('..')[0].strip()) for d in dims))
 
@@ -197,10 +201,9 @@ def _elements(node, types):
     """An array of struct declared here shows its first element with the struct's members under it, not the members
     under the array; decl: the members as declared, for the elements that start values name."""
     for m in node.children.values():
-        if re.match(r'Array\s*\[', m.type or '', re.I) and m.children \
-                and not any(k.endswith(']') for k in m.children):
+        key = first_element(m)
+        if key:
             m.decl = Member(m.name, m.type, children=copy.deepcopy(m.children))
-            key = _first(m)
             el = _new_inner(m, key, types, None)
             el.section, el.children, m.children = m.section, m.children, {key: el}   # also a UDT's or Temp
         _elements(m, types)

@@ -13,6 +13,7 @@ from TiaChangeReports.source import FolderSnapshot
 from TiaChangeReports.tests.test_plc_tags import const, table, tag
 from TiaChangeReports.tests.test_program_page import OnThePage
 from TiaChangeReports.tests.test_xref import _write_tree
+from TiaChangeReports.tests.test_xref_marks import ELEMENTS
 from TiaChangeReports.viewer import view
 
 FILES = {
@@ -104,6 +105,50 @@ def held(html):
     names = re.findall(r'data-i="(\d+)" data-key="([^"]*)"', html)
     by = {int(i): key for i, key in names}
     return {by[d.pop('i')]: d for d in json.loads(zlib.decompress(b64decode(data), -zlib.MAX_WBITS))}
+
+
+class AnArrayElement(unittest.TestCase):
+    def test_a_member_has_the_key_of_its_row(self):
+        """A member of an array of struct by the first element the interface table shows it under: the key the row
+        holds, which a UDT's member jumps to and the index holds."""
+        with tempfile.TemporaryDirectory() as d:
+            _write_tree(d, ELEMENTS)
+            got = held(view.program_page(d)[0])
+        self.assertEqual([m[::3] for m in got['Bay']['m'][:5]], [
+            ['statService', '#statservice'], ['statService.Jog', '#statservice[1].jog'],
+            ['statService.Sub', '#statservice[1].sub'], ['statService.Sub.b', '#statservice[1].sub[-1,0].b'],
+            ['lane', '#lane']])
+        self.assertEqual([m[::3] for m in got['LaneDb']['m']], [
+            ['lanes', '"lanedb".lanes'], ['cells', '"lanedb".cells'], ['cells.on', '"lanedb".cells[1].on']])
+        self.assertEqual([m[::3] for m in got['typeLane']['m']], [
+            ['q', '#q'], ['slot', '#slot'], ['slot.full', '#slot[0].full']])
+
+
+class AnArrayElementOnThePage(OnThePage):
+    def test_its_row_and_its_member_found_open_their_list_and_jump_to_the_row(self):
+        """A click on the row of an element and of a member under it, and on the member found: the list of what the
+        index holds (no "no entry"), and Declared in opens the row."""
+        with tempfile.TemporaryDirectory() as d:
+            _write_tree(d, ELEMENTS)
+            html = view.program_page(d)[0]
+        got = self.do(ThePage.LOOK + """async function ask(act){act();
+              await wait(function(){return !document.querySelector('.xrfs').hidden});
+              var out=[document.querySelector('.xrtit').textContent,document.querySelector('.xrlim').textContent];
+              document.querySelector('.xrdef').click();await wait(function(){return document.querySelector('.xr-flash')});
+              var at=document.querySelector('.xr-flash');at.classList.remove('xr-flash');key('Escape');
+              return out.concat(at.getAttribute('data-row-xr'))}
+            function row(k){var x=document.querySelector('section.blk.on table.itf .xr[data-xr="'+CSS.escape(k)+'"]');
+              return function(){x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))}}
+            var out=[];await open('Bay');
+            for(var k of ['#statservice[1]','#statservice[1].jog','#statservice[1].sub[-1,0].b'])out.push(await ask(row(k)));
+            out.push(await ask(function(){look('statservice.jog');document.querySelectorAll('.lch li')[0].click()}));
+            await open('LaneDb');out.push(await ask(row('"lanedb".cells[3].on')));
+            return out""", html)
+        self.assertEqual([[t, 'No cross-reference entry' in lim, at] for t, lim, at in got], [
+            ['#statService[1]', False, '#statservice[1]'], ['#statService[1].Jog', False, '#statservice[1].jog'],
+            ['#statService[1].Sub[-1, 0].b', False, '#statservice[1].sub[-1,0].b'],
+            ['#statService[1].Jog', False, '#statservice[1].jog'],
+            ['"LaneDb".cells[3].on', False, '"lanedb".cells[3].on']])
 
 
 class ThePage(OnThePage):

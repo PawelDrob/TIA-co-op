@@ -278,7 +278,7 @@ class Projects:
         dbs = [bx for bx in idx.blocks.values() if bx.kind == 'DATA_BLOCK' and bx.decl_type
                and idx.db_block(bx) is own]
         members = [_hit('member', '%s.%s' % (bx.name, md.display), iface.tia_type(md.data_type), md.comment, bx.path,
-                        None, _member_key(bx, md)) for bx, md in idx.typed_by(path)]
+                        None, _member_key(bx, md.segs, xref.row_segs(bx))) for bx, md in idx.typed_by(path)]
         is_type = own.kind == 'TYPE'
         return {
             'calledBy': _once(place(bx, cs.network, cs.net_title, cs.line) for bx, cs in idx.callers_of.get(path, ())),
@@ -315,11 +315,13 @@ def _once(hits):
     return list({(h['path'], h['net']): h for h in reversed(list(hits))}.values())[::-1]
 
 
-def _member_key(bx, md):
-    """A member's key in the drawing of its block (xref.TagPath.key)."""
+def _member_key(bx, segs, rows):
+    """A member's key in the drawing of its block (xref.TagPath.key): its row's in the interface table, rows the
+    block's xref.row_segs."""
+    segs = rows(segs)
     if bx.kind == 'DATA_BLOCK':
-        return xref.TagPath('global', bx.name.casefold(), md.segs).key()
-    return xref.TagPath('local', md.segs[0][1], md.segs[1:]).key()
+        return xref.TagPath('global', bx.name.casefold(), segs).key()
+    return xref.TagPath('local', segs[0][1], segs[1:]).key()
 
 
 def _tag_hit(td):
@@ -388,11 +390,12 @@ def _by_words(p, words, ready):
     if not ready or len(max(words, key=len)) < 3:       # two letters are in nearly every member
         return out
     for bx in p.index().blocks.values():
+        rows = xref.row_segs(bx)
         for md in bx.defs.values():
             if md.section != 'RETURN':                  # named as the function, which is found by its name
                 add(_rank(words, md.display, md.comment),
                     _hit('member', md.display, iface.tia_type(md.data_type),
-                         ' \u00b7 '.join(x for x in (md.comment, bx.name) if x), bx.path, None, _member_key(bx, md)))
+                         ' \u00b7 '.join(x for x in (md.comment, bx.name) if x), bx.path, None, _member_key(bx, md.segs, rows)))
         for net, title in dict.fromkeys((r.network, r.net_title) for r in [*bx.refs, *bx.calls]):
             if title:
                 add(_rank(words, title), _network_hit(bx, net, title, _block_text(bx.kind, bx.number)))

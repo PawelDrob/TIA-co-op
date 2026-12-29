@@ -2522,12 +2522,72 @@ def diff_results(before_res, after_res, page_keys_b=None, page_keys_a=None):
     }
 
 
-def collect_block_keys(bx, idx=None):
-    """Set of canonical operand keys appearing in a block's declarations (including unfolded UDT/IDB members)
-    and networks."""
-    keys = set()
+_FIRST_RE = re.compile(r'Array\s*\[(.*?)\]\s*of\s', re.I)        # an array's bounds, as iface._first reads them
 
-    def add_nested_members(prefix_segs, dtype, is_db, depth=0, seen=frozenset()):
+
+def _first_index(data_type):
+    """The index segment of an array's first element: its lower bounds, '*' for one that is no number (a constant),
+    as an operand's index reads; None for no array."""
+    m = _FIRST_RE.match(data_type or '')
+    if m is None:
+        return None
+    lows = (d.split('..')[0].strip() for d in m.group(1).split(','))
+    return 'i', tuple(int(b) if _INT_RE.match(b) else '*' for b in lows)
+
+
+def _firsts(bx):
+    """{segs: index segment} of each array of struct bx declares: of the first element, which its interface table
+    shows the struct's members under (iface.first_element)."""
+    parents = {segs[:-1] for segs in bx.defs}
+    out = {segs: _first_index(md.data_type) for segs, md in bx.defs.items() if segs in parents}
+    return {segs: seg for segs, seg in out.items() if seg}
+
+
+def _through(firsts, segs):
+    out = []
+    for k, seg in enumerate(segs):
+        out.append(seg)
+        if k + 1 < len(segs) and segs[:k + 1] in firsts:
+            out.append(firsts[segs[:k + 1]])
+    return tuple(out)
+
+
+def row_segs(bx):
+    """A function of the segs of a member of bx (BlockXref.defs) to the segs of its row in the interface table, which
+    its key has (xref_marks.member_key): a member of an array of struct through the first element (_firsts)."""
+    firsts = _firsts(bx)
+    return lambda segs: _through(firsts, segs)
+
+
+def _element_segs(bx, members):
+    """The segs of the array elements a block's interface table shows, each with the members under it (iface._tree):
+    the first element of an array of struct the block declares, nested ones in it too, and each element a start value
+    names. members: the segs of every member collect_block_keys finds, which hold no element."""
+    firsts = _firsts(bx)
+    out = {_through(firsts, segs) for segs in members}
+    out |= {_through(firsts, segs) + (seg,) for segs, seg in firsts.items() if segs in members}
+    head = '"%s".' % bx.name.replace('"', '""') if bx.kind == 'DATA_BLOCK' else '#'
+    for path, _ in bx.starts:
+        tag = parse_operand(head + path)[0]
+        if tag is None or tag.scope == 'address':
+            continue
+        full = tag.segs if bx.kind == 'DATA_BLOCK' else (('f', tag.root),) + tag.segs
+        for k, (kind, _) in enumerate(full):
+            if kind == 'i':
+                element, array = full[:k + 1], tuple(seg for seg in full[:k] if seg[0] == 'f')
+                out.add(element)
+                out.update(element + segs[len(array):] for segs in members
+                           if len(segs) > len(array) and segs[:len(array)] == array)
+    return out
+
+
+def collect_block_keys(bx, idx=None):
+    """Set of canonical operand keys appearing in a block's declarations (including unfolded UDT/IDB members and the
+    array elements its interface table shows) and networks."""
+    is_db = bx.kind == 'DATA_BLOCK'
+    members = set()                 # segs: a DB's from its root, a block's from its own member
+
+    def add_nested_members(prefix_segs, dtype, depth=0, seen=frozenset()):
         if idx is None or not dtype or depth > 4:
             return
         tname = s7dcl.type_name(dtype)
@@ -2540,29 +2600,23 @@ def collect_block_keys(bx, idx=None):
         for m_segs, md in target.defs.items():
             if target.kind == 'FUNCTION_BLOCK' and md.section not in INSTANCE_SECTIONS:
                 continue
-            full = prefix_segs + m_segs
-            if is_db:
-                keys.add(TagPath('global', bx.name.casefold(), full).key())
-            elif full and full[0][0] == 'f':
-                keys.add(TagPath('local', full[0][1], full[1:]).key())
+            members.add(prefix_segs + m_segs)
             if md.data_type:
-                add_nested_members(full, md.data_type, is_db, depth + 1, nxt_seen)
+                add_nested_members(prefix_segs + m_segs, md.data_type, depth + 1, nxt_seen)
 
-    if bx.kind == 'DATA_BLOCK':
-        db_root = '"%s"' % bx.name.casefold()
-        keys.add(db_root)
+    if is_db:
         if bx.decl_type:
-            add_nested_members((), bx.decl_type, True)
-        for segs, md in bx.defs.items():
-            keys.add(TagPath('global', bx.name.casefold(), segs).key())
-            if md.data_type:
-                add_nested_members(segs, md.data_type, True)
-    elif bx.kind in ('FUNCTION_BLOCK', 'FUNCTION', 'ORGANIZATION_BLOCK'):
+            add_nested_members((), bx.decl_type)
+    if is_db or bx.kind in ('FUNCTION_BLOCK', 'FUNCTION', 'ORGANIZATION_BLOCK'):
         for segs, md in bx.defs.items():
             if segs and segs[0][0] == 'f':
-                keys.add(TagPath('local', segs[0][1], segs[1:]).key())
+                members.add(segs)
                 if md.data_type:
-                    add_nested_members(segs, md.data_type, False)
+                    add_nested_members(segs, md.data_type)
+    keys = {'"%s"' % bx.name.casefold()} if is_db else set()
+    for segs in members | _element_segs(bx, members):
+        keys.add(TagPath('global', bx.name.casefold(), segs).key() if is_db else
+                 TagPath('local', segs[0][1], segs[1:]).key())
     for ref in bx.refs:
         if ref.tag.scope == 'address' and parse_pointer(ref.operand_text) is not None:
             continue

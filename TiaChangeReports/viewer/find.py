@@ -28,14 +28,16 @@ def _bits(address, type_=None):
     return [a.area, a.start, a.length] if a else []
 
 
-def _members(node, db=None, parts=()):
+def _members(node, db=None, parts=(), row=()):
     """[name, data type, comment, key] of every member, a member of a struct as Struct.Member; the key its cross-
-    references are asked with (xref_marks), of a DB's member with db its name."""
+    references are asked with, its row's in the interface table (xref_marks), of a DB's member with db its name. row:
+    the names of the row above, where a member of an array of struct stands under the first element."""
     for m in node.children.values():
-        own = parts + (m.name,)
-        yield ['.'.join(own), iface.tia_type(m.type), m.comment or '', xref_marks.member_key(own, db)]
+        own, path = parts + (m.name,), row + (m.name,)
+        yield ['.'.join(own), iface.tia_type(m.type), m.comment or '', xref_marks.member_key(path, db)]
         if len(own) <= DEPTH:
-            yield from _members(m, db, own)
+            first = iface.first_element(m)
+            yield from _members(m, db, own, path + (first,) if first else path)
 
 
 def _addresses(index, path):

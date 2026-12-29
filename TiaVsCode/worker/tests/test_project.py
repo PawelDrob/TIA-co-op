@@ -9,6 +9,7 @@ from TiaChangeReports.tests import test_xref as core_xref
 from TiaChangeReports.tests.test_change_reports import _put
 from TiaChangeReports.tests.test_hmi_part import graphic, screen, tag_table
 from TiaChangeReports.tests.test_plc_tags import const, table, tag
+from TiaChangeReports.tests.test_xref_marks import ELEMENTS
 from TiaVsCode.worker import project
 from TiaVsCode.worker.tests.test_protocol import ask, worker
 
@@ -241,6 +242,15 @@ class Search(Browsed):
         self.put({'plc/tags/IO.xml': table('IO', tag('NewTag', '%M5.0'))})
         self.assertEqual(['NewTag'], self.names('NewTag'))
         self.assertNotIn('Fill_Run', self.names('fill'))
+
+
+class SearchAnArrayElement(Browsed):
+    def test_a_member_of_an_array_of_struct_opens_its_row(self):
+        """The key of the row the interface table shows it in: under the first element (xref.row_segs)."""
+        self.put(MARKS, ELEMENTS)
+        self.assertEqual([(h['label'], h['member']) for h in self.find('jog') + self.find('full') + self.find('cells on')],
+                         [('statService.Jog', '#statservice[1].jog'), ('slot.full', '#slot[0].full'),
+                          ('cells.on', '"lanedb".cells[1].on')])
 
 
 class UsesOf(Browsed):

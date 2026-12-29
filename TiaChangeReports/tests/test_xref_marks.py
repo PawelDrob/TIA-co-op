@@ -3,11 +3,15 @@ import os
 import re
 import tempfile
 import unittest
+from html import unescape
 from unittest import mock
 
 from TiaChangeReports import packed, page, scl_colours, xref, xref_marks
-from TiaChangeReports.s7dcl import Network
+from TiaChangeReports.compare import Callees
+from TiaChangeReports.s7dcl import Network, parse_block
+from TiaChangeReports.source import FolderSnapshot
 from TiaChangeReports.tests.test_scl_colours import network_pair, report
+from TiaChangeReports.tests.test_xref import _write_tree
 from TiaChangeReports.viewer import view
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures')
@@ -109,14 +113,91 @@ class LadderLines(unittest.TestCase):
         self.assertEqual(xref_marks.in_lines(['"Tag 1"']), [[]])
 
 
+# Arrays of struct and of a UDT: in an FB, a DB with start values naming elements, a DB of the UDT, an instance DB
+ELEMENTS = {
+    'plc/types/typeLane.s7dcl': '''TYPE
+    typeLane : STRUCT
+        q : Bool;
+        slot : Array[0..3] of STRUCT
+            full : Bool;
+        END_STRUCT;
+    END_STRUCT;
+END_TYPE
+''',
+    'plc/blocks/Bay.s7dcl': '''{ S7_BlockNumber := "5" }
+FUNCTION_BLOCK "Bay"
+    VAR
+        statService : Array[1..2] of STRUCT
+            Jog : Bool;
+            Sub : Array[-1..1, 0..2] of STRUCT
+                b : Bool;
+            END_STRUCT;
+        END_STRUCT;
+        lane : _.typeLane;
+    END_VAR
+    { S7_Language := "SCL" }
+    NETWORK
+        #statService[2].Jog := #statService[#i].Sub[0, 1].b;
+    END_NETWORK
+END_FUNCTION_BLOCK
+''',
+    'plc/blocks/LaneDb.s7dcl': '''{ S7_BlockNumber := "6" }
+DATA_BLOCK "LaneDb"
+    VAR
+        lanes : Array[0..2] of _.typeLane;
+        cells : Array[1..3] of STRUCT
+            on : Bool;
+        END_STRUCT;
+    END_VAR
+BEGIN
+    lanes[1].q := TRUE;
+    cells[3].on := TRUE;
+END_DATA_BLOCK
+''',
+    'plc/blocks/OneLane.s7dcl': '{ S7_BlockNumber := "7" }\nDATA_BLOCK "OneLane" : _.typeLane\nBEGIN\n'
+                                '    slot[2].full := TRUE;\nEND_DATA_BLOCK\n',
+    'plc/blocks/BayInst.s7dcl': '{ S7_BlockNumber := "8" }\nDATA_BLOCK "BayInst" : _.Bay\nBEGIN\n'
+                                '    statService[2].Jog := TRUE;\nEND_DATA_BLOCK\n',
+}
+
+
 class Rows(unittest.TestCase):
     def test_an_interface_row(self):
-        # An array element's row: iface._row passes the array's name before the element. Its key repeats the
-        # name, as main's did; 454 makes it '#arr[0].v'.
+        # An array element's row: iface._row passes the array's name before the element, which stands for it
         for path, db, want in ((['s', 'v'], None, '#s.v'), (['Ramp up'], 'LineData', '"linedata"."ramp up"'),
-                               (['arr', 'arr[0]', 'v'], None, '#arr.arr[0].v'), (['a"b'], None, '#"a""b"')):
+                               (['arr', 'arr[0]', 'v'], None, '#arr[0].v'), (['arr', 'arr[0]'], None, '#arr[0]'),
+                               (['s', 'sub', 'sub[-1,0]', 'b'], 'Db', '"db".s.sub[-1,0].b'),
+                               (['a b', 'a b[1]', 'c', 'c[2]'], None, '#"a b"[1].c[2]'), (['a"b'], None, '#"a""b"')):
             with self.subTest(path):
                 self.assertEqual(xref_marks.member_key(path, db), want)
+
+    def test_the_index_holds_each_key_a_row_gives(self):
+        """The rows of array elements: the first of an array of struct, one a start value names, with the members
+        under each. A click asks the page's data for the key of its row, and a jump finds the row by it."""
+        with tempfile.TemporaryDirectory() as d:
+            _write_tree(d, ELEMENTS)
+            snap, written = FolderSnapshot(d), {}
+            idx, callees = xref.ProjectIndex.from_snapshot(snap), Callees(snap)
+            for rel in snap.paths():
+                blk = parse_block(snap.load(rel))
+                blk.callees = callees.at(rel)
+                tables = re.findall(r'<table class="itf".*?</table>',
+                                    view.block_html(blk, snap.load(rel), rel, d, xref=True), re.S)
+                written[blk.name] = [unescape(k) for k in re.findall(r'data-row-xr="([^"]*)"', ''.join(tables))]
+                bx = next(b for p, b in idx.blocks.items() if p.replace('\\', '/').endswith(rel))
+                if blk.kind == 'TYPE':          # a UDT's own page asks the index for none of its rows
+                    continue
+                with self.subTest(blk.name):
+                    self.assertEqual([k for k in written[blk.name] if k not in xref.collect_block_keys(bx, idx)], [])
+        self.assertEqual(written['Bay'], ['#statservice', '#statservice[1]', '#statservice[1].jog',
+                                          '#statservice[1].sub', '#statservice[1].sub[-1,0]',
+                                          '#statservice[1].sub[-1,0].b', '#lane', '#lane.q', '#lane.slot'])
+        self.assertEqual(written['LaneDb'], ['"lanedb".lanes', '"lanedb".lanes[1]', '"lanedb".lanes[1].q',
+                                             '"lanedb".lanes[1].slot', '"lanedb".cells', '"lanedb".cells[1]',
+                                             '"lanedb".cells[1].on', '"lanedb".cells[3]', '"lanedb".cells[3].on'])
+        self.assertEqual(written['BayInst'], ['"bayinst".statservice', '"bayinst".statservice[2]',
+                                              '"bayinst".statservice[2].jog'])
+        self.assertEqual(written['OneLane'], ['"onelane".slot', '"onelane".slot[2]', '"onelane".slot[2].full'])
 
     def test_a_tag_row(self):
         self.assertEqual([xref_marks.tag_key(n) for n in ('Drive1_Run', ' Tag 1 ', '')],

@@ -14,7 +14,8 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
   of_line(text, toks)     of_scl, or of_text where the line has no colours
   in_lines(texts)         a ladder operand drawn in lines (render_lad): where its marks fall in each, [] for each where
                           the operand has no more than one part, as its group (class xr, key) is the mark then
-  member_key(path, db)    an interface row's: path its names as the table shows them, db the DB's name or None (#)
+  member_key(path, db)    an interface row's: path its names as the table shows them, an array element after its
+                          array ('arr', 'arr[0]', 'v': #arr[0].v); db the DB's name or None (#)
   tag_key(name)           a PLC tag's or user constant's
 
 In text without colours each line is read on its own: a comment (* left open on one line runs to its end, and the next
@@ -149,7 +150,13 @@ def in_lines(texts):
 
 
 def member_key(path, db=None):
-    names = [_QUOTE_HEAD.sub(lambda m: _quoted(m.group()), p, count=1) for p in path]
+    names = []
+    for k, part in enumerate(path):
+        name = _QUOTE_HEAD.sub(lambda m: _quoted(m.group()), part, count=1)
+        if k and part.startswith(path[k - 1] + '['):        # an element stands for its array: ('arr', 'arr[0]')
+            names[-1] = name
+        else:
+            names.append(name)
     return operand_key((_quoted(db) + '.' if db is not None else '#') + '.'.join(names))
 
 
