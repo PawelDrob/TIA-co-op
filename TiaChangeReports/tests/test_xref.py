@@ -81,11 +81,13 @@ class OperandParsingAndMatching(unittest.TestCase):
                           ('"Line.1".Run', '"line.1".run'),
                           ('Db."a.b"', '"db"."a.b"'),
                           ('%M0.0', '%m0.0'),
-                          ('%DB1.DBX0.0', '%db1.dbx0.0')):
+                          ('%DB1.DBX0.0', '%db1.dbx0.0'),
+                          (' Lanes[3].mode ', '"lanes"[3].mode')):
             tag = xref.parse_plc_name(name)
             self.assertEqual(key, tag.key(), name)
             self.assertEqual('address' if name.startswith('%') else 'global', tag.scope, name)
-        self.assertIsNone(xref.parse_plc_name(''))
+        for name in ('', '  '):
+            self.assertIsNone(xref.parse_plc_name(name), repr(name))
 
     def test_address_intervals_and_german_aliases(self):
         i00 = xref.parse_address('%I0.0')

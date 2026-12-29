@@ -63,6 +63,7 @@ _WIRE_RE = re.compile(r'^(?:NOT\s+)?wire#', re.I)
 # (scl_colours.py reads it so); and one part of an operand, which may be a slice (%X0)
 _PLAIN_IDENT_RE = re.compile(r'^[^\W\d]\w*$')
 _PART_RE = re.compile(r'(?:[^\W\d]|%)[\w%]*')
+_UNQUOTED_HEAD_RE = re.compile(r'[^.\[]*')     # of an HMI tag's PLC name, what stands before its first . or [
 _ARRAY_RE = re.compile(r'\s*Array\s*\[(.*)\]\s*of\b', re.I)
 _REF_TO_RE = re.compile(r'\bREF_TO\s+', re.I)
 
@@ -446,12 +447,14 @@ def operand_key(raw):
 def parse_plc_name(name):
     """The TagPath of a PLC tag as an HMI tag names it (ControllerTag), or None for no name. That name has no quotes
     round its first part, but where the part needs them: a part that itself holds a bracket or a dot stands in quotes,
-    so the first bracket or dot outside quotes ends it (Lanes[3].mode is "Lanes"[3].mode). An address reads as one."""
+    so the first bracket or dot outside quotes ends it (Lanes[3].mode is "Lanes"[3].mode). An address reads as one,
+    and spaces round the name are not of it."""
+    name = name.strip()
     if not name:
         return None
     if name.startswith(('"', '%')):
         return parse_operand(name)[0]
-    head = re.match(r'[^.\[]*', name).group(0)
+    head = _UNQUOTED_HEAD_RE.match(name).group(0)
     return parse_operand('"%s"%s' % (head, name[len(head):]))[0]
 
 
