@@ -4,7 +4,7 @@ title: TiaChangeReports internals
 description: How the change report reads two states of a project (SIMATIC SD, SimaticML, HMI XML), what it compares, how LAD is diffed and drawn, and what the page holds.
 tags: [dev, change-reports, plc, hmi]
 status: draft
-generated: { by: claude/claude-opus-5-5, at: 2026-12-29T15:50:40-05:00 }
+generated: { by: claude/claude-opus-5-5, at: 2026-12-29T15:59:55-05:00 }
 ---
 
 # TiaChangeReports internals

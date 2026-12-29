@@ -246,7 +246,7 @@ class Search(Browsed):
 
 class SearchAnArrayElement(Browsed):
     def test_a_member_of_an_array_of_struct_opens_its_row(self):
-        """The key of the row the interface table shows it in: under the first element (xref.row_segs)."""
+        """The key of the row the interface table shows it in: under the first element (xref.row_keys)."""
         self.put(MARKS, ELEMENTS)
         self.assertEqual([(h['label'], h['member']) for h in self.find('jog') + self.find('full') + self.find('cells on')],
                          [('statService.Jog', '#statservice[1].jog'), ('slot.full', '#slot[0].full'),
