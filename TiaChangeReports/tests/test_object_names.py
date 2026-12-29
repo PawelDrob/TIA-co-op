@@ -199,7 +199,7 @@ class ColonInItsOwnName(Repo):
         self.commit({TYPE_PATH: FC})
         self.commit({TYPE_PATH: FC.replace(': Void', ': Int')})
         page = _page('--git', self.repo, 'HEAD~1', 'HEAD')
-        self.assertIn('</span>zzNs:Block</td><td>Int</td>', page)
+        self.assertRegex(page, r'</span>(?:<span class="xrn xr" data-xr="[^"]*">)?zzNs:Block(?:</span>)?</td><td>Int</td>')
 
 
 class FileSafe(unittest.TestCase):

@@ -183,7 +183,7 @@ class TagPath:
 
 
 def _key_part(name):
-    """A name in a key: in quotes where an operand cannot write it without, as normOp of xref_ui.JS does."""
+    """A name in a key: in quotes where an operand cannot write it without."""
     return name if _PART_RE.fullmatch(name) else '"%s"' % name.replace('"', '""')
 
 

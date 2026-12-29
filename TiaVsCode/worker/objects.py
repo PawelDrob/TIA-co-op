@@ -102,7 +102,7 @@ def _called(folder, rel, src):
 def _block(path, folder):
     try:
         blk, src, root, rel = view.block_of(path, folder)
-        drawing = view.block_html(blk, src, rel, root)
+        drawing = view.block_html(blk, src, rel, root, xref=True)
     except Exception as ex:                              # noqa: BLE001 - any error of this file: its text, with why
         return _raw('cannot be drawn: %s' % view.why_unreadable(ex, path))
     read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
@@ -138,7 +138,7 @@ def _tags(path, rel):
         return _raw('cannot be drawn: %s' % (side.skipped[0][1] if side.skipped else 'no tag table'))
     part = plctags.PlcTagPart(diffs, all_=True)
     return {'kind': 'plcTags', 'title': '%s [%s]' % (part.items[0].title(), plctags.KIND_TEXT),
-            'html': fragment(part.sections_html(), css=ONE_SIDE_CSS)}
+            'html': fragment(part.sections_html(True), css=ONE_SIDE_CSS)}
 
 
 def _is_hmi(rel):

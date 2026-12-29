@@ -412,8 +412,16 @@ PROBE = '''TYPE
     END_STRUCT;
 END_TYPE
 '''
-ROW = re.compile(r'<tr[^>]*><td class="nm" data-d="(\d)"( data-u)? style="[^"]*"><span class="tw">([^<]*)</span>(\w+)'
+# A member's row: its name marked for its cross-references where the page has them (xref_marks)
+NAME = r'(?:<span class="xrn xr" data-xr="[^"]*">)?(\w+)(?:</span>)?'
+ROW = re.compile(r'<tr[^>]*><td class="nm" data-d="(\d)"( data-u)? style="[^"]*"><span class="tw">([^<]*)</span>' + NAME +
                  r'(.*?)</tr>')
+
+
+def unmarked(html):
+    """html without the marks of cross-references: what a page draws the same with or without them."""
+    html = re.sub(r'<span class="xrn xr" data-xr="[^"]*">([^<]*)</span>', r'\1', html)
+    return re.sub(r' data-row-xr="[^"]*"', '', html)
 
 
 class UdtMembers(unittest.TestCase):
@@ -675,8 +683,8 @@ class InstanceDb(unittest.TestCase):
             '<ProgrammingLanguage>DB</ProgrammingLanguage></AttributeList></SW.Blocks.InstanceDB></Document>')
         _write(self.dir, {'blocks/LostDb.s7dcl': 'DATA_BLOCK LostDb : Gone\n    on := TRUE;\n    speed := 1;\n'
                                                  'END_DATA_BLOCK\n', 'blocks/LostDb.xml': xml})
-        tables = [re.search(r'<div class="of none">.*?</table>', self.page('blocks/LostDb.' + x), re.S).group(0)
-                  for x in ('s7dcl', 'xml')]
+        tables = [unmarked(re.search(r'<div class="of none">.*?</table>', self.page('blocks/LostDb.' + x),
+                                     re.S).group(0)) for x in ('s7dcl', 'xml')]
         self.assertEqual(tables[0], tables[1])
         self.assertIn('<td>true</td>', tables[0])                  # a row of no type: its Bool read one way
 
@@ -714,7 +722,7 @@ class InstanceDb(unittest.TestCase):
 
     def test_its_simaticml_export_gives_the_same_table(self):
         _write(self.dir, {'blocks/PumpDb.xml': PUMP_DB_XML})
-        tables = [re.search(r'<div class="of">.*?</table>', self.page('blocks/PumpDb.' + x), re.S).group(0)
+        tables = [unmarked(re.search(r'<div class="of">.*?</table>', self.page('blocks/PumpDb.' + x), re.S).group(0))
                   for x in ('s7dcl', 'xml')]
         self.assertEqual(tables[0], tables[1])
         self.assertIn('<td>9</td>', tables[1])
@@ -722,8 +730,8 @@ class InstanceDb(unittest.TestCase):
         _write(self.dir, {'blocks/PumpDb.s7dcl': PUMP_DB.replace('"TRUE"', '"FALSE"'),
                           'blocks/PumpDb.xml': PUMP_DB_XML.replace('"kept" Datatype="Int" Remanence="Retain"',
                                                                    '"kept" Datatype="Int" Remanence="NonRetain"')})
-        self.assertEqual(*[re.search(r'<div class="of">.*?</table>', self.page('blocks/PumpDb.' + x), re.S).group(0)
-                           for x in ('s7dcl', 'xml')])
+        self.assertEqual(*[unmarked(re.search(r'<div class="of">.*?</table>', self.page('blocks/PumpDb.' + x),
+                                              re.S).group(0)) for x in ('s7dcl', 'xml')])
 
     def test_a_db_of_a_udt_from_simaticml_gives_the_same_table(self):
         _write(self.dir, {
@@ -736,7 +744,7 @@ class InstanceDb(unittest.TestCase):
               '<Member Name="down" Datatype="Int" Remanence="Retain"><StartValue>7</StartValue></Member></Section>'
               '</Sections></Interface><Name>ProbeDb</Name><Number>4</Number>'
               '<ProgrammingLanguage>DB</ProgrammingLanguage></AttributeList></SW.Blocks.InstanceDB></Document>'})
-        tables = [re.search(r'<div class="of">.*?</table>', self.page('blocks/ProbeDb.' + x), re.S).group(0)
+        tables = [unmarked(re.search(r'<div class="of">.*?</table>', self.page('blocks/ProbeDb.' + x), re.S).group(0))
                   for x in ('s7dcl', 'xml')]
         self.assertEqual(tables[0], tables[1])
         self.assertIn('<td>7</td>', tables[1])

@@ -86,6 +86,8 @@ NESTED_STATIC = '''        s : STRUCT
         c : Bool;
 '''
 NESTED = (_fb(NESTED_STATIC), _fb(NESTED_STATIC.replace('x : Int;', 'x : DInt;').replace('c : Bool;', 'c : Int;')))
+# A member's name, marked for its cross-references where the page has them (xref_marks)
+MARK = r'(?:<span class="xrn xr" data-xr="[^"]*">)?'
 # A global DB with a UDT member its start value opens, and a Struct of its own.
 UDT = '''TYPE
     Hw : STRUCT
@@ -179,8 +181,8 @@ class Rows(unittest.TestCase):
 
     def test_the_report_gives_every_member_and_unchanged_run_its_level(self):
         html = _report(self.dir, BEFORE, AFTER)
-        self.assertRegex(html, r'<td class="nm" data-d="1" style="[^"]*"><span class="tw">▼</span>s<')
-        self.assertRegex(html, r'<td class="nm" data-d="2" style="[^"]*"><span class="tw">[^<]*</span>b<')
+        self.assertRegex(html, r'<td class="nm" data-d="1" style="[^"]*"><span class="tw">▼</span>%ss<' % MARK)
+        self.assertRegex(html, r'<td class="nm" data-d="2" style="[^"]*"><span class="tw">[^<]*</span>%sb<' % MARK)
         skips = re.findall(r'<tr class="skip"><td colspan="\d+" data-d="(\d+)"', html)
         self.assertEqual(skips, ['2', '1'])         # a, inner, x before b; c, d after it
 
@@ -194,7 +196,8 @@ class Rows(unittest.TestCase):
             report = f.read()
         viewer = view.page(os.path.join(self.dir, 'a', 'LineData.s7dcl'))[0]
         for html in (report, viewer):
-            self.assertEqual(re.findall(r'data-u style="[^"]*"><span class="tw">[^<]*</span>(\w+)<', html), ['low', 'high'])
+            self.assertEqual(re.findall(r'data-u style="[^"]*"><span class="tw">[^<]*</span>%s(\w+)<' % MARK, html),
+                             ['low', 'high'])
 
     def test_collapse_all_without_networks_only_when_something_folds(self):
         """A section folds, so every block with one has the buttons; a UDT has none, so only a member with members."""
@@ -217,7 +220,7 @@ class Rows(unittest.TestCase):
     def test_the_viewer_gives_every_member_its_level(self):
         html = _viewer(self.dir, AFTER)
         for name, level in (('s', 1), ('a', 2), ('inner', 2), ('x', 3), ('b', 2), ('c', 1)):
-            self.assertRegex(html, r'data-d="%d" style="[^"]*"><span class="tw">[^<]*</span>%s<' % (level, name))
+            self.assertRegex(html, r'data-d="%d" style="[^"]*"><span class="tw">[^<]*</span>%s%s<' % (level, MARK, name))
 
 
 class InTheBrowser(unittest.TestCase):

@@ -92,9 +92,10 @@ CSS = """
 @media print{.ldiff .xrfs{display:none!important}}
 """
 
-# Shared JS: lazy hydration of SCL/STL/FBD/interface/PLC-tag operands, the entries of .xrefdata (gzip), of the
-# .xrefpart of a large page (parts_html) or by VS Code RPC,
-# Focus-style overlay with history, access/scope/diff/text filtering, keyboard nav, and jump-to-location reveal.
+# Shared JS: a click on a mark (class xr, its key in data-xr: xref_marks, which the page is written with; this script
+# takes no operand's text apart) asks for the entry of its key: in .xrefdata (gzip), in the .xrefpart of a large page
+# (parts_html) or by VS Code RPC. A section shown gets the links of the blocks it calls (hydrateCalls). Focus-style
+# overlay with history, access/scope/diff/text filtering, keyboard nav, and jump-to-location reveal.
 JS = r"""
 (function(){
 var r=document.currentScript&&document.currentScript.closest('.ldiff');
@@ -107,263 +108,6 @@ var hist=[],hPos=-1,curData=null,curCtx=null,curSel=-1,visibleHits=[],prevOv='',
 var xrSid='xr-'+Math.random().toString(36).slice(2),inXrHist=false,xrDepth=0,ignorePop=false;
 var flt={acc:'all',origins:{},matches:{},state:'all',q:''};
 var shutBr={},shutBand={},allBranchKeys=[];
-
-// A name without quotes, letters of any language, or a slice (%X0): one part of an operand, as xref.parse_operand reads it
-var PART=/^[\p{L}\p{Nl}\p{No}_%][\p{L}\p{N}_%]*/u,
-  NAME='(?:"(?:[^"]|"")*"|'+PART.source.slice(1)+')',MORE='(?:\\s*(?:\\.\\s*'+NAME+'|\\[[^\\]]*\\]|\\^))*',
-  OPERAND=new RegExp('#'+NAME+MORE+'|"(?:[^"]|"")*"'+MORE+'|%[IQMEA](?:[XBWDL]\\d+(?:\\.\\d+)?|\\d+\\.\\d+)(?::P)?|%[TCZ]\\d+|'+
-    '%DB\\d+\\.DB[XBWD]\\d+(?:\\.\\d+)?','giu');
-// As Python's str.casefold for the letters lower case leaves apart
-function low(s){return s.toLowerCase().replace(/\u00df/g,'ss').replace(/\u03c2/g,'\u03c3').replace(/\u00b5/g,'\u03bc')}
-function quoted(n){return '"'+n.replace(/"/g,'""')+'"'}
-// A name in a key, as xref.py's _key_part: in quotes where an operand cannot write it without
-function keyPart(n){var m=PART.exec(n=low(n));return m&&m[0]==n?n:quoted(n)}
-
-function normOp(raw){
-  if(!raw)return null;
-  var s=raw.trim().replace(/^not(?:\s+|$)/i,'').trim();
-  if(!s||s=='...'||/^wire#/i.test(s)||s.toLowerCase()=='eno')return null;
-  if(s[0]=='%'){
-    var m=/^%([iqmea])(?:([xbwdl])(\d+(?:\.\d+)?)|(\d+)\.(\d+))(?::p)?$/i.exec(s);
-    if(m){
-      var a=({e:'i',a:'q'})[m[1].toLowerCase()]||m[1].toLowerCase();
-      if(m[4]!=null)return '%'+a+parseInt(m[4],10)+'.'+parseInt(m[5],10);
-      var sz=(m[2]||'').toLowerCase(),num=m[3];
-      if(num.indexOf('.')>=0){var ps=num.split('.');return '%'+a+parseInt(ps[0],10)+'.'+parseInt(ps[1],10)}
-      return '%'+a+sz+parseInt(num,10);
-    }
-    var mt=/^%([tcz])(\d+)$/i.exec(s);
-    if(mt){var ta=mt[1].toLowerCase()=='z'?'c':mt[1].toLowerCase();return '%'+ta+parseInt(mt[2],10)}
-    var md=/^%db(\d+)\.db([xbwd])(\d+)(?:\.(\d+))?$/i.exec(s);
-    if(md){var dsz=md[2].toLowerCase();return '%db'+parseInt(md[1],10)+'.db'+dsz+parseInt(md[3],10)+(dsz=='x'?'.'+parseInt(md[4]||'0',10):'')}
-    return null;
-  }
-  if(s[0]!='#'&&s[0]!='"')return null;
-  var scope=s[0]=='#'?'local':'global',pos=scope=='local'?1:0,n=s.length;
-  function readId(st){
-    if(st>=n)return [null,st];
-    if(s[st]=='"'){
-      var j=st+1,b='';
-      while(j<n){
-        if(s[j]=='"'){if(j+1<n&&s[j+1]=='"'){b+='"';j+=2;continue}return [b,j+1]}
-        b+=s[j];j++;
-      }
-      return [null,st];
-    }
-    var mr=PART.exec(s.slice(st));
-    return mr?[mr[0],st+mr[0].length]:[null,st];
-  }
-  var rd=readId(pos),root=rd[0];pos=rd[1];
-  if(!root)return null;
-  var out=(scope=='local'?'#'+keyPart(root):'"'+low(root)+'"');
-  while(pos<n){
-    var ch=s[pos];
-    if(/\s/.test(ch)||ch=='^'){pos++;continue}
-    if(ch=='.'){
-      pos++;while(pos<n&&/\s/.test(s[pos]))pos++;
-      var pr=readId(pos);if(!pr[0])break;
-      pos=pr[1];out+='.'+keyPart(pr[0]);continue;
-    }
-    if(ch=='['){
-      var d=1,j=pos+1,qt=null;
-      while(j<n&&d>0){
-        var c=s[j];
-        if(qt){if(c==qt)qt=null}
-        else if(c=='"'||c=="'")qt=c;
-        else if(c=='[')d++;
-        else if(c==']')d--;
-        j++;
-      }
-      if(d!=0)break;
-      var inner=s.slice(pos+1,j-1);pos=j;
-      var parts=inner.split(',').map(function(x){x=x.trim();return /^[+-]?\d+$/.test(x)?String(parseInt(x,10)):'*'});
-      out+='['+parts.join(',')+']';continue;
-    }
-    break;
-  }
-  return out;
-}
-
-function opSegments(raw){
-  // Split compound operand (#ioDrive.Fault, "PlantDb".Conv1.Speed) into per-segment prefix slices [{s,e,key,disp}]
-  var s=raw||'',n=s.length,pos=0,out=[];
-  if(!n||(s[0]!='#'&&s[0]!='"')){
-    var k0=normOp(s);return k0?[{s:0,e:n,key:k0,disp:s}]:[];
-  }
-  function readId(st){
-    if(st>=n)return [null,st];
-    if(s[st]=='"'){
-      var j=st+1;
-      while(j<n){
-        if(s[j]=='"'){if(j+1<n&&s[j+1]=='"'){j+=2;continue}return [s.slice(st,j+1),j+1]}
-        j++;
-      }
-      return [null,st];
-    }
-    var mr=PART.exec(s.slice(st));
-    return mr?[mr[0],st+mr[0].length]:[null,st];
-  }
-  var rStart=0,rd=readId(s[0]=='#'?1:0);
-  if(!rd[0])return [];
-  pos=rd[1];
-  while(pos<n&&s[pos]=='^')pos++;
-  var rk=normOp(s.slice(0,pos));
-  if(rk)out.push({s:rStart,e:pos,key:rk,disp:s.slice(0,pos)});
-  while(pos<n){
-    if(/\s/.test(s[pos])||s[pos]=='^'){pos++;continue}
-    if(s[pos]=='.'){
-      pos++;while(pos<n&&/\s/.test(s[pos]))pos++;
-      var segStart=pos,pr=readId(pos);if(!pr[0])break;
-      pos=pr[1];
-      while(pos<n&&s[pos]=='^')pos++;
-      // Attach immediate [...] index to this segment so Arr[0] clicks as Arr[0]
-      while(pos<n&&s[pos]=='['){
-        var d=1,j=pos+1,qt=null;
-        while(j<n&&d>0){
-          var c=s[j];
-          if(qt){if(c==qt)qt=null}else if(c=='"'||c=="'")qt=c;
-          else if(c=='[')d++;else if(c==']')d--;
-          j++;
-        }
-        if(d!=0)break;
-        pos=j;
-      }
-      var sk=normOp(s.slice(0,pos));
-      if(sk)out.push({s:segStart,e:pos,key:sk,disp:s.slice(0,pos)});
-      continue;
-    }
-    if(s[pos]=='['){
-      var d2=1,j2=pos+1,qt2=null;
-      while(j2<n&&d2>0){
-        var c2=s[j2];
-        if(qt2){if(c2==qt2)qt2=null}else if(c2=='"'||c2=="'")qt2=c2;
-        else if(c2=='[')d2++;else if(c2==']')d2--;
-        j2++;
-      }
-      if(d2!=0)break;
-      pos=j2;
-      if(out.length){
-        var ak=normOp(s.slice(0,pos));
-        if(ak){out[out.length-1].e=pos;out[out.length-1].key=ak;out[out.length-1].disp=s.slice(0,pos)}
-      }
-      continue;
-    }
-    break;
-  }
-  return out;
-}
-
-function hydrateLadGroup(g){
-  if(g._xrh)return;g._xrh=1;
-  var gk=g.getAttribute('data-xr')||'';
-  if(gk.indexOf('.')<0)return;
-  var ops=[].slice.call(g.querySelectorAll('text.l-text'));
-  if(!ops.length)return;
-  ops.sort(function(a,b){return (parseFloat(a.getAttribute('y'))||0)-(parseFloat(b.getAttribute('y'))||0)});
-  var full='',ranges=[];
-  ops.forEach(function(t){
-    var s=t.textContent||'';
-    ranges.push({el:t,s:full.length,e:full.length+s.length,txt:s});
-    full+=s;
-  });
-  var segs=opSegments(full);
-  if(segs.length<=1)return;
-  var NS='http://www.w3.org/2000/svg';
-  ranges.forEach(function(rg){
-    var cur=rg.s,frag=document.createDocumentFragment(),changed=false;
-    segs.forEach(function(sg){
-      if(sg.e<=rg.s||sg.s>=rg.e)return;
-      var a=Math.max(sg.s,rg.s),b=Math.min(sg.e,rg.e);
-      if(a>cur)frag.appendChild(document.createTextNode(rg.txt.slice(cur-rg.s,a-rg.s)));
-      var ts=document.createElementNS(NS,'tspan');
-      ts.setAttribute('class','xr');ts.setAttribute('data-xr',sg.key);
-      ts.textContent=rg.txt.slice(a-rg.s,b-rg.s);
-      frag.appendChild(ts);cur=b;changed=true;
-    });
-    if(changed){
-      if(cur<rg.e)frag.appendChild(document.createTextNode(rg.txt.slice(cur-rg.s)));
-      rg.el.textContent='';rg.el.appendChild(frag);
-    }
-  });
-}
-
-function hydrateSclCell(td){
-  if(td._xrh)return;td._xrh=1;
-  var hasCol=!!td.querySelector('.so,.sl,.sb,.sk,.sx');
-  if(!hasCol){
-    var txt=td.textContent||'';
-    if(!/[#"%]/.test(txt))return;
-    var walker=document.createTreeWalker(td,NodeFilter.SHOW_TEXT,null),nodes=[],nd;
-    while((nd=walker.nextNode()))nodes.push(nd);
-    nodes.forEach(function(tn){
-      var v=tn.nodeValue;if(!v||!/[#"%]/.test(v))return;
-      OPERAND.lastIndex=0;var m,last=0,frag=null;
-      while((m=OPERAND.exec(v))){
-        var segs=opSegments(m[0]);if(!segs.length)continue;
-        if(!frag)frag=document.createDocumentFragment();
-        if(m.index>last)frag.appendChild(document.createTextNode(v.slice(last,m.index)));
-        var cur=0;
-        segs.forEach(function(sg){
-          if(sg.s>cur)frag.appendChild(document.createTextNode(m[0].slice(cur,sg.s)));
-          var sp=document.createElement('span');sp.className='xr';sp.setAttribute('data-xr',sg.key);
-          sp.title='Cross-reference '+sg.disp;sp.textContent=m[0].slice(sg.s,sg.e);
-          frag.appendChild(sp);cur=sg.e;
-        });
-        if(cur<m[0].length)frag.appendChild(document.createTextNode(m[0].slice(cur)));
-        last=m.index+m[0].length;
-      }
-      if(frag){if(last<v.length)frag.appendChild(document.createTextNode(v.slice(last)));tn.parentNode.replaceChild(frag,tn)}
-    });
-    return;
-  }
-  // Collect colour spans in document order, assigning each dotted segment its own cumulative prefix key
-  var toks=[].slice.call(td.querySelectorAll('span[class]'));
-  var INST_M=/^(TON|TOF|TP|TONR|R_TRIG|F_TRIG|CTU|CTD|CTUD|S_RS|S_SR|RS|SR)$/i;
-  for(var i=0;i<toks.length;i++){
-    var el=toks[i],t=el.textContent||'';
-    if(!/^(so|sl|sb)$/.test(el.className)||!/^[#"%]/.test(t))continue;
-    var parts=[t],j=i+1,lastEl=el;
-    var rk=normOp(t);
-    if(rk){el.classList.add('xr');el.setAttribute('data-xr',rk);el.title='Cross-reference '+t}
-    while(j<toks.length){
-      var nx=toks[j],nt=nx.textContent||'';
-      if(nx.className=='sx'&&nt=='^'){parts.push('^');j++;continue}
-      if(nx.className=='sx'&&nt=='.'&&j+1<toks.length&&/^(so|sb)$/.test(toks[j+1].className)){
-        var mt=toks[j+1].textContent||'';
-        if(toks[j+1].className=='sb'&&INST_M.test(mt))break;
-        parts.push('.',mt);
-        var pref=parts.join(''),pk=normOp(pref);
-        lastEl=toks[j+1];
-        if(pk){lastEl.classList.add('xr');lastEl.setAttribute('data-xr',pk);lastEl.title='Cross-reference '+pref}
-        j+=2;continue;
-      }
-      if(nx.className=='sx'&&nt=='['){
-        var dep=1,k=j+1,buf='[';
-        while(k<toks.length&&dep>0){
-          var kt=toks[k].textContent||'';buf+=kt;
-          if(toks[k].className=='sx'){if(kt=='[')dep++;else if(kt==']')dep--}
-          k++;
-        }
-        if(dep==0){
-          parts.push(buf);
-          var apref=parts.join(''),ak=normOp(apref);
-          if(ak&&lastEl){lastEl.setAttribute('data-xr',ak);lastEl.title='Cross-reference '+apref}
-          // Also mark inner operand tokens clickable on their own
-          for(var u=j+1;u<k-1;u++){
-            var ue=toks[u],ut=ue.textContent||'';
-            if(/^(so|sl)$/.test(ue.className)&&/^[#"%]/.test(ut)){
-              var uk=normOp(ut);if(uk){ue.classList.add('xr');ue.setAttribute('data-xr',uk);ue.title='Cross-reference '+ut}
-            }
-          }
-          j=k;continue;
-        }
-        break;
-      }
-      break;
-    }
-    i=j-1;
-  }
-}
 
 function xhost(sec){
   if(sec){
@@ -397,64 +141,11 @@ function hydrateCalls(sec,calls){
   });
 }
 
+// A section shown: the names of the blocks it calls open them. Its marks are the page's own (xref_marks)
 function hydrateSection(sec){
   if(!sec||sec._xrh)return;sec._xrh=1;
-  var host=xhost(sec);
-  var kind=host.getAttribute('data-xkind')||'',bname=host.getAttribute('data-xname')||'';
-  sec.querySelectorAll('table.scl td:not(.ln)').forEach(hydrateSclCell);
-  sec.querySelectorAll('svg.lad g.xr[data-xr]').forEach(hydrateLadGroup);
-  if(sec.classList.contains('ptag')){
-    sec.querySelectorAll('table.itf tr').forEach(function(tr){
-      var td=tr.querySelector('td.tn');if(!td)return;
-      var sp=td.querySelector(':scope>span');if(!sp)return;
-      var nm=(sp.querySelector('.tx.ins')||sp.querySelector('.tx.del')||sp).textContent.trim();
-      var key=nm?normOp(quoted(nm)):null;
-      if(key){sp.classList.add('xr');sp.setAttribute('data-xr',key);tr.setAttribute('data-row-xr',key)}
-    });
-    return;
-  }
-  var calls=host.getAttribute('data-xcalls');
+  var calls=xhost(sec).getAttribute('data-xcalls');
   if(calls)hydrateCalls(sec,JSON.parse(calls));
-  if(!bname)return;
-  var isDb=kind=='DATA_BLOCK'||kind=='DB'||kind=='IDB';
-  sec.querySelectorAll('table.itf').forEach(function(tbl){
-    var stack=[],hasSec=!!tbl.querySelector('tr.sec');
-    [].forEach.call(tbl.rows,function(tr){
-      if(tr.classList.contains('hd')||tr.classList.contains('skip'))return;
-      if(tr.classList.contains('sec')){stack=[];return}
-      var td=tr.querySelector('td.nm[data-d]');if(!td)return;
-      var d=+td.getAttribute('data-d'),depth=hasSec?d-1:d;
-      if(depth<0)return;
-      // Extract member name text (excluding .tw twisty and .ex notes)
-      var ins=td.querySelector(':scope>.tx.ins'),rawNm='';
-      if(ins){rawNm=ins.textContent.trim()}
-      else{
-        for(var c=td.firstChild;c;c=c.nextSibling){
-          if(c.nodeType==3)rawNm+=c.nodeValue;
-          else if(c.nodeType==1&&c.classList.contains('tx')&&!c.classList.contains('del'))rawNm+=c.textContent;
-        }
-        rawNm=rawNm.trim();
-      }
-      if(!rawNm)return;
-      // The table shows a name without quotes; an array's element as its index
-      stack.length=depth;stack[depth]=rawNm.replace(/^[^\[].*?(?=(?:\[[^\]]*\])*$)/,quoted);
-      var full=(isDb?quoted(bname)+'.':'#')+stack.join('.');
-      var key=normOp(full);if(!key)return;
-      tr.setAttribute('data-row-xr',key);
-      // Wrap plain name text node in <span class="xrn xr"> so clicking name opens xref while .tw still folds
-      if(!td.querySelector('.xr')){
-        for(var n=td.firstChild;n;n=n.nextSibling){
-          if(n.nodeType==3&&n.nodeValue.trim()){
-            var sp=document.createElement('span');sp.className='xrn xr';sp.setAttribute('data-xr',key);
-            sp.textContent=n.nodeValue;td.replaceChild(sp,n);break;
-          }
-          if(n.nodeType==1&&n.classList.contains('tx')){
-            n.classList.add('xr');n.setAttribute('data-xr',key);
-          }
-        }
-      }
-    });
-  });
 }
 
 // The entry of a key in a page that holds them in parts, in the order of their keys: a part begins with data-from. The
@@ -546,8 +237,7 @@ function revealInSection(sec,net,line,member){
   if(dv&&dv.hidden){var b=document.querySelector('.vbar .sw button[data-view="drawing"]');if(b)b.click()}
   if(member){
     hydrateSection(sec);
-    var mk=normOp(member)||member;
-    var tr=sec.querySelector('tr[data-row-xr="'+CSS.escape(mk)+'"]');
+    var tr=sec.querySelector('tr[data-row-xr="'+CSS.escape(member)+'"]');
     if(tr){
       var nw=tr.closest('.nw');if(nw){nw.classList.remove('fold');nw.classList.add('all')}
       var tbl=tr.closest('table.itf');if(tbl&&tbl.ldiffFold)tbl.ldiffFold(false);
@@ -1002,11 +692,11 @@ function askXref(ctx){
   });
 }
 
-// For a search over the page (viewer/find.py): the cross-references of an operand, written as in the object of a section,
-// and the jump to a place {pageKey, net, line, memberKey}
-r.ldiffAsk=function(sec,op){
-  var h=xhost(sec),k=normOp(op);
-  if(k)askXref({key:k,blk:h.getAttribute('data-xblk')||'',dev:h.getAttribute('data-xdev')||'',side:'a'});
+// For a search over the page (viewer/find.py): the cross-references of a key, of the object of a section, and the jump
+// to a place {pageKey, net, line, memberKey}
+r.ldiffAsk=function(sec,key){
+  var h=xhost(sec);
+  if(key)askXref({key:key,blk:h.getAttribute('data-xblk')||'',dev:h.getAttribute('data-xdev')||'',side:'a'});
 };
 r.ldiffJump=jumpTo;
 

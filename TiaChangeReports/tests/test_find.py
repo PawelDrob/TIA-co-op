@@ -139,17 +139,18 @@ class WhatIsFound(ThePage):
                                        'plctags:Many', 'plctags:Spare'])
         self.assertEqual(got['Conveyor'], {
             'x': ['Belt between the cells', ''],
-            'm': [['iStart', 'Bool', ''], ['Motor 1', 'Bool', '', '"Motor 1"'],
-                  ['statSpeed', 'Int', 'Revolutions a minute'], ['statDrive', 'Struct', ''],
-                  ['statDrive.Speed', 'Int', ''], ['statDrive.Ready', 'Bool', ''], ['statLevel', 'Int', '']],
+            'm': [['iStart', 'Bool', '', '#istart'], ['Motor 1', 'Bool', '', '#"motor 1"'],
+                  ['statSpeed', 'Int', 'Revolutions a minute', '#statspeed'], ['statDrive', 'Struct', '', '#statdrive'],
+                  ['statDrive.Speed', 'Int', '', '#statdrive.speed'], ['statDrive.Ready', 'Bool', '', '#statdrive.ready'],
+                  ['statLevel', 'Int', '', '#statlevel']],
             'n': [[1, 'Start and stop'], [3, 'Speed control', [['%M21.4', 'M', 172, 1], ['%DB30.DBW2', 'DB30', 16, 16]]]]})
         self.assertEqual((got['LineData']['db'], got['LineData']['m'][-1]),
-                         ('LineData', ['Drive.Ramp up', 'Int', '', '"Drive"."Ramp up"']))
+                         ('LineData', ['Drive.Ramp up', 'Int', '', '"linedata".drive."ramp up"']))
         self.assertEqual(got['PrepareFillData'], {})
         self.assertEqual(got['plctags:Drives']['t'][:3:2], [
-            ['Drive1_Run', 'Bool', '%Q10.0', 'Conveyor contactor', 'Q', 80, 1],
-            ['Drive1_Status', 'Word', '%IW10', 'Status word', 'I', 80, 16]])
-        self.assertEqual(got['plctags:Drives']['c'], [['MAX_SPEED', 'Int', '1500', 'Highest speed']])
+            ['Drive1_Run', 'Bool', '%Q10.0', 'Conveyor contactor', '"drive1_run"', 'Q', 80, 1],
+            ['Drive1_Status', 'Word', '%IW10', 'Status word', '"drive1_status"', 'I', 80, 16]])
+        self.assertEqual(got['plctags:Drives']['c'], [['MAX_SPEED', 'Int', '1500', 'Highest speed', '"max_speed"']])
 
     def test_an_object_by_its_number_title_and_the_letters_of_its_name(self):
         self.assertEqual(self.names('fb120', '120', 'FB 120', 'belt cells', 'prfd', 'db30'), [

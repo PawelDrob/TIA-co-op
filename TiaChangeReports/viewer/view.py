@@ -81,31 +81,32 @@ def own_retain(blk, src, base):
     return any(own[k].retain is True for k, m in base.root.children.items() if k in own and iface.set_by_db(m))
 
 
-def lad_svg(net, blk):
+def lad_svg(net, blk, xref=False):
     """A LAD network's SVG in its frame, as the report draws an unchanged one: at TIA's 100 %, never wider than the
-    window."""
-    return _lad_pane(Layout(net.rungs, blk.interface, blk.callees, net.label), None, NO_MARKS)
+    window. xref: its operands marked for their cross-references."""
+    return _lad_pane(Layout(net.rungs, blk.interface, blk.callees, net.label), None, NO_MARKS, xref=xref)
 
 
-def _lines_table(lines, toks=None):
+def _lines_table(lines, toks=None, xref=False):
     """Text with its line numbers, as one side of the report's SCL table; toks: the SCL tokens of each line
-    (scl_colours.lines), its words then in TIA's colours."""
-    rows = ''.join('<tr><td class="ln">%d</td><td>%s</td></tr>' % (k + 1, _line_html(lines, toks, k) or '&#8203;')
+    (scl_colours.lines), its words then in TIA's colours. xref: its operands marked for their cross-references."""
+    rows = ''.join('<tr><td class="ln">%d</td><td>%s</td></tr>' % (k + 1, _line_html(lines, toks, k, xref) or '&#8203;')
                    for k in range(len(lines)))
     return '<table class="scl"><colgroup><col style="width:3.2em"><col></colgroup>%s</table>' % rows
 
 
-def network_html(net, blk):
-    """One network, as one side of the report's: title bar, comment field, the ladder or the text."""
+def network_html(net, blk, xref=False):
+    """One network, as one side of the report's: title bar, comment field, the ladder or the text. xref: its operands
+    marked for their cross-references."""
     title = ('<div class="nwt"><span class="side"><span class="no">Network %d:</span><span class="ti">%s</span>'
              '</span></div>' % (net.index, escape(net.title)))
     comment = ('<span class="cf">%s</span>' % escape(net.comment) if net.comment
                else '<span class="cf none">Comment</span>')
     if net.lang == 'LAD' and net.rungs is not None:
-        body = '<div class="panes"><div class="pane"><div class="pb">%s</div></div></div>' % lad_svg(net, blk)
+        body = '<div class="panes"><div class="pane"><div class="pb">%s</div></div></div>' % lad_svg(net, blk, xref)
     else:
         lines = scl_lines(net.body)
-        body = _lines_table(lines, of_network(net, lines, blk))
+        body = _lines_table(lines, of_network(net, lines, blk), xref)
     return '<div class="nw">%s<div class="nwc"><span class="side">%s</span></div>%s</div>' % (title, comment, body)
 
 
@@ -142,14 +143,15 @@ def _type_html(name, itf, root, table):
             % (head, kind, table))
 
 
-def block_html(blk, src, rel, root, key=None, xctx='', put=str, networks_first=False):
+def block_html(blk, src, rel, root, key=None, xctx='', put=str, networks_first=False, xref=False):
     """The block drawn: header, properties, interface, every network. The report's Collapse all and Expand all when
     something folds. An instance DB or a DB of a UDT with the members of its FB or UDT (from root), and a line saying
     from which file, or that they could not be read. put: what a page does with all below the header (packed.pack).
-    networks_first: the interface of a block with networks is folded, a click on its header opens it."""
+    networks_first: the interface of a block with networks is folded, a click on its header opens it. xref: its
+    operands and members marked for their cross-references (xref_marks)."""
     name, base = iface.db_type(blk)
     db = None if name is None else base is not None and own_retain(blk, src, base)     # None: no DB of a type
-    itf = iface.html(blk, blk, whole=True, db=db)
+    itf = iface.html(blk, blk, whole=True, db=db, xref=xref)
     bh_id = ' id="blk-%s"' % escape(key) if key else ''
     head = ('<div class="bh"%s><b>%s</b>%s<span class="paths">%s</span>%s%s</div>'
             % (bh_id, escape(heading(blk)), version_html(src.version, src.version), escape(rel),
@@ -160,7 +162,7 @@ def block_html(blk, src, rel, root, key=None, xctx='', put=str, networks_first=F
     if itf:
         parts.append('<div class="nw itfw%s"><div class="nwh"><b>Interface</b><span class="tag">DECLARATION</span></div>'
                      '%s</div>' % (' itff fold' if networks_first and blk.networks else '', itf))
-    parts += [network_html(n, blk) for n in blk.networks]
+    parts += [network_html(n, blk, xref) for n in blk.networks]
     if not blk.networks and not itf:
         parts.append('<div class="empty">No members and no networks.</div>')
     return '<section class="blk">%s%s</section>' % (head, put(''.join(parts)))
@@ -187,7 +189,7 @@ def sources(path):
 def source_html(path):
     parts = []
     for name, text, why in sources(path):
-        body = (_lines_table(text.split('\n') if not text.endswith('\n') else text[:-1].split('\n'))
+        body = (_lines_table(text.split('\n') if not text.endswith('\n') else text[:-1].split('\n'), xref=False)
                 if text is not None else '<div class="empty">Cannot read this file: %s</div>' % escape(why))
         parts.append('<div class="nw"><div class="nwh"><b>%s</b></div>%s</div>' % (escape(name), body))
     return ''.join(parts)
@@ -286,21 +288,21 @@ if(location.hash=='#source')show('source',false)})();
 
 def page(path, theme=None, xref_enabled=True):
     """(html, title) of the viewer's page of path, in theme's colours. A file the readers cannot draw opens on its
-    source, with why."""
+    source, with why. Its operands are marked where the page holds their cross-references."""
     path = os.path.abspath(path)
     drawing, why, title, xattrs, xdata = None, None, os.path.basename(path), '', None
     try:
         blk, src, root, rel = block_of(path)
-        drawing = block_html(blk, src, rel, root)
-        title = heading(blk)
-        read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
-        xattrs = ' data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"' % (
-            escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True), escape(blk.name, True))
         if xref_enabled:
             try:
                 xdata = xref.build_viewer_payload(FolderSnapshot(root), rel)
             except Exception:  # noqa: BLE001 - cross-reference never blocks viewing a block
                 xdata = None
+        drawing = block_html(blk, src, rel, root, xref=bool(xdata))
+        title = heading(blk)
+        read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
+        xattrs = ' data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"' % (
+            escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True), escape(blk.name, True))
     except Exception as ex:                              # noqa: BLE001 - any error of this file: its source, with why
         why = why_unreadable(ex, path)
     button = '<button type="button" data-view="%s" aria-pressed="%s" title="%s (%s)"%s>%s</button>'
@@ -323,15 +325,15 @@ def page(path, theme=None, xref_enabled=True):
     return html, title
 
 
-def _program_tag_section(tbl, rel, key, multi):
-    """Single-column PLC tag table section for a whole-program HTML export."""
+def _program_tag_section(tbl, rel, key, multi, xref=False):
+    """Single-column PLC tag table section for a whole-program HTML export. xref: its tags marked."""
     dev = plc_device(rel)
     head = ('<div class="bh" id="blk-%s" data-xblk="%s" data-xdev="%s"><b>%s [%s]</b>%s'
             '<span class="paths">%s</span></div>'
             % (escape(key), escape(rel, True), escape(dev or '', True), escape(tbl.name), plctags.KIND_TEXT,
                ' <span class="k">%s</span>' % escape(dev) if multi and dev else '', escape(rel)))
     rows = [plctags.Row(e, e) for e in tbl.entries]
-    lists = ''.join(plctags._list_html([r for r in rows if r.m.kind == kind], title, word, kind, full=True)
+    lists = ''.join(plctags._list_html([r for r in rows if r.m.kind == kind], title, word, kind, full=True, xref=xref)
                     for kind, title, word in plctags.LISTS)
     if not lists:
         lists = '<div class="empty">No tags or user constants.</div>'
@@ -350,7 +352,8 @@ def _xrefs_or_none(make):
 
 def program_page(folder, theme=None, xref_enabled=True):
     """(html, title) of a single-column self-contained HTML export of every PLC block, UDT and PLC tag table under
-    folder, with a collapsible TIA project tree sidebar and project-wide cross-references."""
+    folder, with a collapsible TIA project tree sidebar and project-wide cross-references: its operands are marked where
+    the page holds them."""
     root = os.path.abspath(folder)
     snap = FolderSnapshot(root)
     callees = Callees(snap)
@@ -389,7 +392,15 @@ def program_page(folder, theme=None, xref_enabled=True):
     for _, _, _, rel, blk, _ in blocks:
         seen[blk.name] = seen.get(blk.name, 0) + 1
         page_keys[rel] = blk.name if seen[blk.name] == 1 else '%s~%d' % (blk.name, seen[blk.name])
+    multi_tags = len({plc_device(rel) for _, rel, _ in tables}) > 1
+    t_seen = {}
+    for _, rel, tbl in tables:
+        dev = plc_device(rel)
+        base = '%s:plctags:%s' % (dev, tbl.name) if multi_tags and dev else 'plctags:%s' % tbl.name
+        t_seen[base] = t_seen.get(base, 0) + 1
+        page_keys[rel] = base if t_seen[base] == 1 else '%s~%d' % (base, t_seen[base])
     index = _xrefs_or_none(lambda: xref.ProjectIndex.from_snapshot(snap)) if xref_enabled and (blocks or tables) else None
+    entries = _xrefs_or_none(lambda: xref_ui.parts_html(xref.program_entries(index, page_keys))) if index else None
 
     for i, (folders, is_dev, note, rel, blk, src) in enumerate(blocks):
         key = page_keys[rel]
@@ -405,24 +416,17 @@ def program_page(folder, theme=None, xref_enabled=True):
                    escape(blk.name, True), ' data-xcalls="%s"' % escape(json.dumps(
                        {name: page_keys[path] for name, path in sorted(calls.items()) if path in page_keys},
                        ensure_ascii=False), True) if calls else ''))
-        sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx, put=packed.pack, networks_first=True))
+        sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx, put=packed.pack, networks_first=True,
+                                   xref=bool(entries)))
 
-    multi_tags = len({plc_device(rel) for _, rel, _ in tables}) > 1
-    t_seen = {}
     for offset, (folders, rel, tbl) in enumerate(tables):
         i = len(blocks) + offset
-        dev = plc_device(rel)
-        base = '%s:plctags:%s' % (dev, tbl.name) if multi_tags and dev else 'plctags:%s' % tbl.name
-        t_seen[base] = t_seen.get(base, 0) + 1
-        key = base if t_seen[base] == 1 else '%s~%d' % (base, t_seen[base])
-        page_keys[rel] = key
+        key = page_keys[rel]
         li = ('<li><a class="obj same" href="#%s" data-i="%d" data-key="%s" title="%s"><span class="mk"></span>'
               '<span class="nm">%s</span><span class="k">[%s]</span></a></li>'
               % (quote(key, safe=''), i, escape(key), escape(rel), escape(tbl.name), plctags.KIND_TEXT))
         _node(top, folders, ORDER)['objs'].append((tbl.name, i, li))
-        sections.append(_program_tag_section(tbl, rel, key, multi_tags))
-
-    entries = _xrefs_or_none(lambda: xref_ui.parts_html(xref.program_entries(index, page_keys))) if index else None
+        sections.append(_program_tag_section(tbl, rel, key, multi_tags, bool(entries)))
 
     n = len(sections)
     title = name_of(root) or os.path.basename(root)

@@ -12,13 +12,13 @@ networks from three letters on: fewer are in nearly every one.
 
 data_html(blocks, tables, index) -> the packed list the page holds (packed.pack), read on the first letter typed
 JS     r.ldiffFind for rail.js, which asks it on every search and lookup of the page's tree. A tag, a constant and a
-       member open their cross-references, which name the place it is declared (xref_ui.JS); in a page without them the
-       object that holds it. A network opens at its place
+       member open their cross-references by the key the data holds, which name the place it is declared (xref_ui.JS);
+       in a page without them the object that holds it. A network opens at its place
 CSS    what the tree shows below its objects"""
 import json
 import re
 
-from TiaChangeReports import iface, packed, plctags, xref
+from TiaChangeReports import iface, packed, plctags, xref, xref_marks
 
 _PLAIN = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 DEPTH = 12                          # structs in structs, as the cross-references go
@@ -30,17 +30,16 @@ def _bits(address, type_=None):
     return [a.area, a.start, a.length] if a else []
 
 
-def _members(node, parts=()):
-    """[name, data type, comment] of every member, a member of a struct as Struct.Member; and the operand's text where a
-    part of the name stands in quotes there."""
+def _members(node, db=None, parts=()):
+    """[name, data type, comment, key] of every member, a member of a struct as Struct.Member; the key its cross-
+    references are asked with (xref_marks), of a DB's member with db its name."""
     for m in node.children.values():
         own = parts + (m.name,)
-        row = ['.'.join(own), iface.tia_type(m.type), m.comment or '']
-        if not all(_PLAIN.fullmatch(p) for p in own):
-            row.append('.'.join('"%s"' % p.replace('"', '""') for p in own))
-        yield row
+        text = '.'.join(p if _PLAIN.fullmatch(p) else '"%s"' % p.replace('"', '""') for p in own)
+        yield ['.'.join(own), iface.tia_type(m.type), m.comment or '',
+               xref.operand_key(('"%s".' % db.replace('"', '""') if db is not None else '#') + text)]
         if len(own) <= DEPTH:
-            yield from _members(m, own)
+            yield from _members(m, db, own)
 
 
 def _addresses(index, path):
@@ -59,7 +58,7 @@ def _block(blk, path, index):
     held = _addresses(index, path)
     out = {
         'x': [blk.props.get(k) or '' for k in ('S7_BlockTitle', 'S7_BlockComment')],
-        'm': list(_members(blk.interface.root)),
+        'm': list(_members(blk.interface.root, blk.name if blk.kind == 'DATA_BLOCK' else None)),
         'n': [[n.index, n.title or '', *([held[n.index]] if n.index in held else [])]
               for n in blk.networks if n.title or n.index in held],
     }
@@ -71,10 +70,12 @@ def _block(blk, path, index):
 
 
 def _table(tbl):
+    """[name, data type, address or value, comment, key] of each tag and constant, a tag's memory after (_bits)."""
     return {
-        't': [[e.name, e.type, e.where, e.comment or '', *_bits(e.where, e.type)]
+        't': [[e.name, e.type, e.where, e.comment or '', xref_marks.tag_key(e.name), *_bits(e.where, e.type)]
               for e in tbl.entries if e.kind == plctags.TAG],
-        'c': [[e.name, e.type, e.where, e.comment or ''] for e in tbl.entries if e.kind == plctags.CONSTANT],
+        'c': [[e.name, e.type, e.where, e.comment or '', xref_marks.tag_key(e.name)]
+              for e in tbl.entries if e.kind == plctags.CONSTANT],
     }
 
 
@@ -110,12 +111,11 @@ function load(){if(rows)return;var by=[],secs=r.querySelectorAll('section.blk');
   var at=o.name+' '+o.k;o.rest=o.no.slice(0,1).concat(d.x||[]).join('\n').toLowerCase();
   function add(g,name,rest,k,pt,more){var x={g:g,o:o,name:name,low:name.toLowerCase(),rest:rest.join('\n').toLowerCase(),k:k,pt:pt};
    for(var p in more)x[p]=more[p];rows.push(x)}
-  function q(s){return '"'+s.replace(/"/g,'""')+'"'}
-  (d.t||[]).forEach(function(t){add(0,t[0],[t[2],t[3]],join([t[2],t[1]]),join([t[3],o.name]),{op:q(t[0]),mem:t.slice(4)})});
-  (d.c||[]).forEach(function(c){add(1,c[0],[c[2],c[3]],join([c[2],c[1]]),join([c[3],o.name]),{op:q(c[0])})});
-  (d.m||[]).forEach(function(m){var op=m[3]||m[0];
+  (d.t||[]).forEach(function(t){add(0,t[0],[t[2],t[3]],join([t[2],t[1]]),join([t[3],o.name]),{key:t[4],mem:t.slice(5)})});
+  (d.c||[]).forEach(function(c){add(1,c[0],[c[2],c[3]],join([c[2],c[1]]),join([c[3],o.name]),{key:c[4]})});
+  (d.m||[]).forEach(function(m){
    add(MEMBERS,m[0],[m[2]],m[1],join([m[2],at]),
-    d.db?{op:q(d.db)+'.'+op,full:(d.db+'.'+m[0]).toLowerCase()}:d.ty?{row:'#'+op}:{op:'#'+op})});
+    d.db?{key:m[3],full:(d.db+'.'+m[0]).toLowerCase()}:d.ty?{row:m[3]}:{key:m[3]})});
   (d.n||[]).forEach(function(n){if(n[1])add(NETWORKS,n[1],[],'Network '+n[0],at,{net:n[0]});
    (n[2]||[]).forEach(function(a){add(NETWORKS,a[0],[],'Network '+n[0],join([at,n[1]]),{net:n[0],mem:a.slice(1)})})})})}
 // The words typed, without what an operand's text has around its names: #Drive.Speed, "PlantDb".Speed
@@ -150,7 +150,7 @@ function found(text){load();var w=words(text),m=w.length==1?memory(w[0]):null,ou
  return out.sort(function(p,q){var x=p[1],y=q[1];return p[0]-q[0]||x.g-y.g||(p[0]<0?x.mem[1]-y.mem[1]:0)||
   x.name.length-y.name.length||(x.low<y.low?-1:x.low>y.low?1:0)})}
 function open(x){
- if(x.op&&r.ldiffAsk){r.ldiffAsk(x.o.sec,x.op);return}
+ if(x.key&&r.ldiffAsk){r.ldiffAsk(x.o.sec,x.key);return}
  if(r.ldiffJump){r.ldiffJump({pageKey:x.o.a.getAttribute('data-key'),net:x.net,memberKey:x.row});return}
  location.hash=x.o.a.getAttribute('href');
  if(x.net)setTimeout(function(){[].some.call(x.o.sec.querySelectorAll('.nw'),function(n){var no=n.querySelector('.nwt .no');

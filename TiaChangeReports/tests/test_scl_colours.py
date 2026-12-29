@@ -35,6 +35,12 @@ def uncoloured(html):
     return COLOUR_SPAN.sub(r'\1', html)
 
 
+def unmarked(html):
+    """The HTML without the marks of cross-references on its text (xref_marks), a colour span kept."""
+    html = re.sub(r'<span class="xr" data-xr="[^"]*"(?: title="[^"]*")?>([^<]*)</span>', r'\1', html)
+    return re.sub(r'<span class="(s[a-z]) xr" data-xr="[^"]*"(?: title="[^"]*")?>', r'<span class="\1">', html)
+
+
 def colour_block(ext):
     return view.block_of(os.path.join(COLOURS, 'zzBenSclColours' + ext))[0]
 
@@ -344,7 +350,9 @@ class TextAndMarksUnchanged(unittest.TestCase):
                 assert report([v1, v2, '--all', '-o', os.path.join(d, 'p.html')]) == 0
             coloured, plain = (_read(os.path.join(d, n)) for n in ('c.html', 'p.html'))
         self.assertIn('<span class="sk">', coloured)
-        self.assertEqual(uncoloured(coloured), plain)
+        self.assertIn('class="so xr"', coloured)
+        # Their marks of cross-references differ: in text without colours an index is marked with the name before it
+        self.assertEqual(uncoloured(unmarked(coloured)), unmarked(plain))
 
     def test_a_changed_word_keeps_its_mark_and_its_colours_inside(self):
         b, a = '#x := #a + 1;', '#x := #b + 1;'

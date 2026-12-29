@@ -488,7 +488,7 @@ class Changes:
 
     def _render(self, m, diffs=(), **parts):
         return render(list(diffs), m.before.label, m.after.label, fragment=True, lang=m.lang,
-                      plc_tags=parts.pop('plc_tags', plctags.PlcTagPart([])), theme=TIA, **parts)
+                      plc_tags=parts.pop('plc_tags', plctags.PlcTagPart([])), theme=TIA, host_xref=True, **parts)
 
     def _draw_block(self, m, paths):
         """The block with the blocks of its name in the manifest, paired as there: a program block and its library

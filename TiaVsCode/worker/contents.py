@@ -6,7 +6,7 @@
                                     XML reader raises, and a ValueError for a file that holds no HMI object
 
   tagtable      its tags: the columns of TAG_COLUMNS, without those no tag fills. A tag's PLC tag opens its
-                cross-references, as an operand of a block does (TiaChangeReports.xref_ui: class xr, data-xr)
+                cross-references, as an operand of a block does (TiaChangeReports.xref_marks: class xr, data-xr)
   graphiclist   its entries: the value or range of values, and the graphic
   connection, cycle, script, and any other   its settings and links in the file's order, a text of several lines (a
                 script's code) as it is written

@@ -307,7 +307,8 @@ class Tables(Report):
         by = {t['name']: t['rows'][0] for t in tags}
         self.assertEqual(('removed', 'B'), (by['A']['state'], by['A']['movedTo']))
         self.assertEqual(('added', 'A'), (by['B']['state'], by['B']['movedFrom']))
-        self.assertIn('<td class="tn"><span>run</span><div class="ex">moved to table B</div></td>', section(html, 'A'))
+        self.assertIn('<td class="tn"><span class="xr" data-xr="&quot;run&quot;">run</span><div class="ex">moved to table B'
+                      '</div></td>', section(html, 'A'))
         self.assertIn('moved from table A', section(html, 'B'))
         self.assertIn('moved to table B', listing)
 

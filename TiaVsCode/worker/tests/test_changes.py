@@ -16,6 +16,7 @@ from html import unescape
 from unittest import mock
 
 from TiaChangeReports import hmi, plctags, source
+from TiaChangeReports import __main__ as report_main
 from TiaChangeReports.__main__ import main as report
 from TiaChangeReports.page import NOT_SHOWN
 from TiaChangeReports.tests.test_change_reports import LIB_META, META, RES, SRC, _git, _put
@@ -71,9 +72,11 @@ def commit(repo, files, message='change'):
 
 
 def cli_fragment(repo, tmp, *revs):
-    """The report's --fragment of a --git repo, as a user runs it, in TIA's colours."""
-    out = os.path.join(tmp, 'cli.html')
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    """The report's --fragment of a --git repo, as a user runs it, in TIA's colours, and with the marks of
+    cross-references the worker's page always has (page.render host_xref): a fragment holds no cross-references."""
+    out, real = os.path.join(tmp, 'cli.html'), report_main.render
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+            mock.patch.object(report_main, 'render', lambda *a, **k: real(*a, host_xref=True, **k)):
         code = report(['--git', repo, *revs, '--fragment', '--theme', 'tia', '-o', out])
     assert code == 0
     with open(out, encoding='utf-8') as f:

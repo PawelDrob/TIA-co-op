@@ -25,6 +25,7 @@ from html import escape, unescape
 from types import SimpleNamespace
 from typing import Optional
 
+from . import xref_marks
 from .names import decl_name, decl_type
 from .render_lad import default_value
 from .s7dcl import Interface, Member, SET_IN_IDB, f_block, type_name
@@ -793,15 +794,16 @@ def _comment_html(m):
     return '<span class="inh">%s</span>' % escape(inh) if inh else ''
 
 
-def _both(b, a, sep=' '):
+def _both(b, a, sep=' ', key=None):
     """Content that differs (HTML), as a changed network title: the before content in a light red
     field, the after content in a light green one, the changed words of a plain text stronger; a side without
-    content left out."""
+    content left out. key: each side marked for the cross-references of that key (a member's name)."""
     if '<' not in b + a:
         from .page import _inline
         b, a = _inline(unescape(b), unescape(a))
-    return sep.join(x for x in ('<span class="tx del">%s</span>' % b if b else '',
-                                '<span class="tx ins">%s</span>' % a if a else '') if x)
+    xr = ' xr" data-xr="%s' % escape(key) if key else ''
+    return sep.join(x for x in ('<span class="tx del%s">%s</span>' % (xr, b) if b else '',
+                                '<span class="tx ins%s">%s</span>' % (xr, a) if a else '') if x)
 
 
 def _cell(r, show, changed=True):
@@ -850,14 +852,16 @@ def declaration_html(before, after):
             % _both(escape(before), escape(after)))
 
 
-def html(bblock, ablock, whole=False, db=None):
+def html(bblock, ablock, whole=False, db=None, xref=False):
     """The interface as TIA's editor shows it: the changed members with their parents, the unchanged ones folded;
     whole, every member open, every member of a UDT type opened onto the UDT's members, from its file, and a DB of an
     FB or UDT (db not None: the retain the DB sets itself) with every member of it; an arrow only where something
-    opens (the viewer's one block, compared with itself)."""
+    opens (the viewer's one block, compared with itself). xref: each member's name marked for its cross-references,
+    and its row given its key (data-row-xr), where a jump to the member finds it (xref_marks.member_key)."""
     rs = block_rows(bblock, ablock, unfold=whole, db=db)
     blk = ablock or bblock
     kind = blk.kind if blk else ''
+    owner = (blk.name if kind in ('DATA_BLOCK', 'DB', 'IDB') else None) if xref and blk else False
     vhead, has_retain, has_attrs = _columns(kind)
     safety = kind != 'TYPE' and f_block(blk.props)      # an F-DB or F-FB
     ncols = 4 + has_retain + 4 * has_attrs
@@ -888,10 +892,11 @@ def html(bblock, ablock, whole=False, db=None):
                         j += 1
                     body.append(_skip(j - k, ncols, top + len(r.path) - 1,
                                       top + min(len(x.path) for x in srows[k:j]) - 1))
-                    body += [_row(x, 'ctx', top, parents, kind, has_retain, has_attrs, safety) for x in srows[k:j]]
+                    body += [_row(x, 'ctx', top, parents, kind, has_retain, has_attrs, safety, owner=owner)
+                             for x in srows[k:j]]
                     k = j
                     continue
-                body.append(_row(r, '', top, parents, kind, has_retain, has_attrs, safety, whole))
+                body.append(_row(r, '', top, parents, kind, has_retain, has_attrs, safety, whole, owner))
                 k += 1
         parts.append('<table class="itf"%s>%s</table>' % (' data-folds' if folds else '', ''.join(body)))
     return ''.join(parts)
@@ -923,13 +928,17 @@ def _opened(r):
     return isinstance(r.m, Inner) and len(r.path) > 1
 
 
-def _row(r, ctx, top, parents, kind, has_retain, has_attrs, safety=False, whole=False):
+def _row(r, ctx, top, parents, kind, has_retain, has_attrs, safety=False, whole=False, owner=False):
+    """owner: the name of the DB the member is of, None for a block's own (#), False: no marks."""
     cls = ' '.join(x for x in ({'added': 'ins', 'removed': 'del', 'changed': 'chg', 'moved': 'mov',
                                 'same': ''}[r.state], ctx) if x)
     depth = len(r.path)
+    key = xref_marks.member_key(r.path, owner) if owner is not False else None
     name = escape(r.path[-1])
     if 'name' in r.changes:
-        name = _both(escape(r.bpath[-1]), name)
+        name = _both(escape(r.bpath[-1]), name, key=key)
+    elif key and name.strip():
+        name = '<span class="xrn xr" data-xr="%s">%s</span>' % (escape(key), name)
     tw = '▼' if r.path in parents else ('▶' if structured(r.m.type) and not whole else '')
     extra = []
     if 'order' in r.changes:
@@ -957,4 +966,5 @@ def _row(r, ctx, top, parents, kind, has_retain, has_attrs, safety=False, whole=
         cells += [_td(_cell(r, lambda m, i=i: _boxes(m, safety)[i], bool({'attrs', 'section', 'type'} & r.changes)),
                       False, 'c') for i in range(4)]
     cells.append('<td>%s</td>' % _cell(r, _comment_html, 'comment' in r.changes))
-    return '<tr%s>%s</tr>' % (' class="%s"' % cls if cls else '', ''.join(cells))
+    return '<tr%s%s>%s</tr>' % (' class="%s"' % cls if cls else '', ' data-row-xr="%s"' % escape(key) if key else '',
+                                ''.join(cells))

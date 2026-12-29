@@ -8,7 +8,7 @@ import sys
 from html import escape, unescape
 from urllib.parse import quote
 
-from . import render_lad, scl_colours, theme as themes, xref_ui
+from . import render_lad, scl_colours, theme as themes, xref_marks, xref_ui
 from .render_lad import Layout
 from .s7dcl import scl_lines
 from .seqmatch import SequenceMatcher
@@ -380,23 +380,25 @@ def _word_marks(a, b):
     return ma, mb
 
 
-def _inline(a, b, toks_a=None, toks_b=None):
+def _inline(a, b, toks_a=None, toks_b=None, xref=False):
     """Word-level highlight of one paired line (_word_marks), each changed word in a plain <span>. toks_a, toks_b: the
     SCL tokens of line a and of line b (scl_colours.lines), its words then in their colours inside and outside the
-    marks."""
+    marks. xref: a line of code, its operands marked for their cross-references (xref_marks.of_line)."""
     marks_a, marks_b = _word_marks(a, b)
-    return _marked(a, marks_a, toks_a), _marked(b, marks_b, toks_b)
+    return _marked(a, marks_a, toks_a, xref), _marked(b, marks_b, toks_b, xref)
 
 
-def _marked(text, marks, toks=None):
-    if toks is None:
-        toks = [(None, text)]
-    return scl_colours.html(toks, marks)
+def _marked(text, marks, toks=None, xref=False):
+    xrefs = xref_marks.of_line(text, toks) if xref else ()
+    return scl_colours.html([(None, text)] if toks is None else toks, marks, xrefs)
 
 
-def _line_html(lines, toks, i):
-    """One line of a side, escaped, in its colours where the side has them."""
-    return scl_colours.html(toks[i]) if toks and toks[i] is not None else escape(lines[i])
+def _line_html(lines, toks, i, xref=False):
+    """One line of a side, escaped, in its colours where the side has them; xref: its operands marked."""
+    tk = toks[i] if toks else None
+    if not xref and tk is None:
+        return escape(lines[i])
+    return _marked(lines[i], (), tk, xref)
 
 
 def _pair_lines(bl, al, i1, i2, j1, j2, minratio=0.5):
@@ -433,22 +435,22 @@ def _pair_lines(bl, al, i1, i2, j1, j2, minratio=0.5):
     return rows
 
 
-def scl_table(bl, al, context=3, kb=None, ka=None):
+def scl_table(bl, al, context=3, kb=None, ka=None, xref=False):
     """Before and after, a line of each side by side, a row per line: a long line folds in its row, with its one
     number. kb, ka: the SCL tokens of each line of a side (scl_colours.lines; None for a side or a line without
-    colours)."""
+    colours). xref: the operands marked for their cross-references."""
     rows = []                                   # (ctx?, lnb, cls_b, html_b, lna, cls_a, html_a)
     sm = SequenceMatcher(None, [l.rstrip() for l in bl], [l.rstrip() for l in al], autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == 'equal':
             for i, j in zip(range(i1, i2), range(j1, j2)):
-                rows.append([True, i + 1, '', _line_html(bl, kb, i), j + 1, '', _line_html(al, ka, j)])
+                rows.append([True, i + 1, '', _line_html(bl, kb, i, xref), j + 1, '', _line_html(al, ka, j, xref)])
             continue
         for i, j in _pair_lines(bl, al, i1, i2, j1, j2):
-            hb = _line_html(bl, kb, i) if i is not None else ''
-            ha = _line_html(al, ka, j) if j is not None else ''
+            hb = _line_html(bl, kb, i, xref) if i is not None else ''
+            ha = _line_html(al, ka, j, xref) if j is not None else ''
             if i is not None and j is not None:
-                hb, ha = _inline(bl[i], al[j], toks_a=kb[i] if kb else None, toks_b=ka[j] if ka else None)
+                hb, ha = _inline(bl[i], al[j], toks_a=kb[i] if kb else None, toks_b=ka[j] if ka else None, xref=xref)
             rows.append([False, i + 1 if i is not None else '', 'del' if i is not None else 'nil', hb,
                          j + 1 if j is not None else '', 'ins' if j is not None else 'nil', ha])
     # context: unchanged rows near a change stay visible
@@ -482,13 +484,13 @@ def _row(r, cls):
             % (' class="%s"' % cls if cls else '', r[1], r[2], r[3] or '&#8203;', r[4], r[5], r[6] or '&#8203;'))
 
 
-def _lad_pane(lay, other, d, side=None):
+def _lad_pane(lay, other, d, side=None, xref=False):
     """One pane; in fit mode both panes of a network share one scale (width relative to the wider drawing). side:
-    Layout.marks'."""
+    Layout.marks'. xref: Layout.svg's."""
     if lay is None:
         return '<div class="empty">no network</div>'
     widest = max(lay.width, other.width if other else 0)
-    svg = lay.svg(d.status, d.other, side=side, partner=other)
+    svg = lay.svg(d.status, d.other, side=side, partner=other, xref=xref)
     natural = re.search(r' width="(\d+)"', svg).group(1)        # TIA's 100%: a narrow ladder is not blown up
     return svg.replace('<svg ', '<svg style="--fw:%.2f%%;max-width:%spx" ' % (100.0 * lay.width / widest, natural), 1)
 
@@ -545,7 +547,8 @@ def _comment(pair):
         '<span class="side">%s</span>' % (f or '') for f in _fields(pair, 'comment', 'cf', 'Comment'))
 
 
-def network_html(pair, bblock, ablock):
+def network_html(pair, bblock, ablock, xref=False):
+    """xref: the operands marked for their cross-references (xref_marks)."""
     b, a = pair.before, pair.after
     head = _title_bar(pair)
     if pair.lad is not None:
@@ -553,7 +556,7 @@ def network_html(pair, bblock, ablock):
         la = Layout(a.rungs, ablock.interface, ablock.callees, a.label, pair.label_state, pair.lad.other) if a else None
         body = ('<div class="panes"><div class="pane"><div class="pb">%s</div></div>'
                 '<div class="pane"><div class="pb">%s</div></div></div>'
-                % (_lad_pane(lb, la, pair.lad, 'removed'), _lad_pane(la, lb, pair.lad, 'added')))
+                % (_lad_pane(lb, la, pair.lad, 'removed', xref), _lad_pane(la, lb, pair.lad, 'added', xref)))
     else:
         bl = scl_lines(b.body) if b else []
         al = scl_lines(a.body) if a else []
@@ -561,7 +564,7 @@ def network_html(pair, bblock, ablock):
         if b and a and b.lang != a.lang:
             bl = ['(%s network)' % b.lang] + bl
             kb = kb and [None] + kb
-        body = scl_table(bl, al, kb=kb, ka=ka)
+        body = scl_table(bl, al, kb=kb, ka=ka, xref=xref)
     return '<div class="nw">%s%s%s</div>' % (head, _comment(pair), body)
 
 
@@ -640,14 +643,14 @@ def listed(d, full=False, draw_added_removed=True):
     return not full and (d.state in ('version', 'moved') or (d.state in ADDED_OR_REMOVED and not draw_added_removed))
 
 
-def block_html(d, full=False, key=None, draw_added_removed=True):
+def block_html(d, full=False, key=None, draw_added_removed=True, xref=False):
     """One block: header, properties and interface when changed, the networks to show; listed() by its heading.
     A new block drawn shows its members and code as added, a deleted one as removed. key: from block_keys (default
-    the name)."""
+    the name). xref: its operands and members marked for their cross-references (xref_marks)."""
     from . import iface
     b = d.block
     head_only = listed(d, full, draw_added_removed)
-    itf = iface.html(d.before, d.after) if d.itf_changed and not head_only else ''
+    itf = iface.html(d.before, d.after, xref=xref) if d.itf_changed and not head_only else ''
     dev = plc_device(d.path_a or d.path_b) if (d.path_a or d.path_b) else ''
     xctx = '<span class="xctx" hidden data-xblk="%s"%s data-xdev="%s" data-xkind="%s" data-xname="%s"></span>' % (
         escape(d.path_a or d.path_b or '', True),
@@ -676,7 +679,7 @@ def block_html(d, full=False, key=None, draw_added_removed=True):
     if d.itf_changed:                                      # also of a new or deleted block drawn: as the list says
         parts.append('<div class="nw itfw"><div class="nwh"><b>Interface</b><span class="tag">%s</span></div>%s</div>'
                      % ('DECLARATION', itf))
-    parts += [network_html(p, d.before or d.after, d.after or d.before) for p in d.nets]
+    parts += [network_html(p, d.before or d.after, d.after or d.before, xref) for p in d.nets]
     return '<section class="blk">%s</section>' % ''.join(parts)
 
 
@@ -1126,7 +1129,7 @@ def _names_html(head, names, folded):
 
 def render(diffs, before_label, after_label, fragment=False, title=None, full=False, hmi=None, lang='en-US',
            draw_added_removed=True, plc_tags=None, not_compared=(), source_note=None, other_files=(), across=(),
-           theme=None, xref_data=None):
+           theme=None, xref_data=None, host_xref=False):
     """diffs: [compare.BlockDiff]. fragment: only the <div class="ldiff"> (with its style and script). hmi: an
     hmi.HmiPart, its objects after the blocks (tree, sections, summary). draw_added_removed: as listed(). plc_tags: a
     plctags.PlcTagPart, its tables between the blocks and the HMI objects. not_compared: [(path, why)] of the files
@@ -1135,8 +1138,11 @@ def render(diffs, before_label, after_label, fragment=False, title=None, full=Fa
     (otherfiles.py), the same as not_compared. across: the names of the blocks read from .s7dcl on one side and
     SimaticML on the other (across_names), after "No changes." where nothing changed. theme: a theme.Theme, None
     TIA's native one; its block of the palette goes into the <style>, on :root for a page of its own, and a page of its
-    own not in TIA's colours says so under its title (theme.note)."""
+    own not in TIA's colours says so under its title (theme.note). xref_data: the cross-references the page holds
+    (xref.build_report_payload); host_xref: a host answers a click for them (the VS Code extension). With neither the
+    page has no marks."""
     from . import hmi as hmipart
+    xref = bool(xref_data) or host_xref
     others = (plc_tags.items if plc_tags else []) + (hmi.items if hmi else [])
     n = len(diffs) + len(others)
     body = [columns_html(before_label, after_label), LEGEND]
@@ -1144,8 +1150,8 @@ def render(diffs, before_label, after_label, fragment=False, title=None, full=Fa
         body.append(summary_html(diffs))
     if len(others) > 1 or (diffs and others):
         body += [part.summary_html() for part in (plc_tags, hmi) if part]
-    body += [block_html(d, full, k, draw_added_removed) for d, k in zip(diffs, block_keys(diffs))]
-    body += [part.sections_html() for part in (plc_tags, hmi) if part]
+    body += [block_html(d, full, k, draw_added_removed, xref) for d, k in zip(diffs, block_keys(diffs))]
+    body += [part.sections_html(xref) if part is plc_tags else part.sections_html() for part in (plc_tags, hmi) if part]
     if not_compared:
         body.append(_not_compared_html(not_compared))
     if other_files:

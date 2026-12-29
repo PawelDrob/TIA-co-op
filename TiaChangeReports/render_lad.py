@@ -46,7 +46,7 @@ zzBenEnds, zzBenContacts, zzLadControl and zzLadConvert):
 import re
 from html import escape
 
-from . import instructions
+from . import instructions, xref_marks
 from .diff import Graph, RAIL, SINK, changed_params, compared_params
 from .s7dcl import CMP, Rung, _segments, type_name, wire_of
 from .xref import operand_key
@@ -120,10 +120,15 @@ def wrap(s, width, size=FONT, bold=False, maxlines=None):
     return lines
 
 
-def _t(x, y, s, kind=C_OP, anchor='middle', bold=False, size=FONT):
+def _t(x, y, s, kind=C_OP, anchor='middle', bold=False, size=FONT, marks=()):
+    """marks: (start, end, key) of the parts of an operand in s, each a tspan that opens its cross-references."""
     w = ' font-weight="bold"' if bold else ''
+    out, at = [], 0
+    for a, b, key in marks:
+        out += [escape(s[at:a]), '<tspan class="xr" data-xr="%s">%s</tspan>' % (escape(key, True), escape(s[a:b]))]
+        at = b
     return '<text x="%.1f" y="%.1f" class="%s" text-anchor="%s" font-size="%s"%s>%s</text>' % (
-        x, y, kind, anchor, size, w, escape(s))
+        x, y, kind, anchor, size, w, ''.join(out) + escape(s[at:]))
 
 
 def _ln(x1, y1, x2, y2, part=C_WIRE, w=1.2):
@@ -205,22 +210,27 @@ def operand_lines(op, itf, width, below=False, types=None):
     return out
 
 
-def _stack_up(lines, x, ybottom, anchor='middle'):
-    """Draw lines so that the last one sits on ybottom."""
+def _stack_up(lines, x, ybottom, anchor='middle', marks=None):
+    """Draw lines so that the last one sits on ybottom. marks: {k: _t's marks of lines[k]}."""
     out = []
+    n = len(lines)
     for k, (s, c, b) in enumerate(reversed(lines)):
-        out.append(_t(x, ybottom - k * LINE, s, c, anchor, b))
+        out.append(_t(x, ybottom - k * LINE, s, c, anchor, b, marks=(marks or {}).get(n - 1 - k, ())))
     return out
 
 
-def _stack_down(lines, x, ytop, anchor='middle'):
-    return [_t(x, ytop + k * LINE, s, c, anchor, b) for k, (s, c, b) in enumerate(lines)]
+def _stack_down(lines, x, ytop, anchor='middle', marks=None):
+    return [_t(x, ytop + k * LINE, s, c, anchor, b, marks=(marks or {}).get(k, ())) for k, (s, c, b) in enumerate(lines)]
 
 
-def _xr_group(parts, key):
-    if not parts or not key:
-        return parts
-    return ['<g class="xr" data-xr="%s">%s</g>' % (escape(key, True), ''.join(parts))]
+def _xr_group(stack, lines, key, xref, *at):
+    """lines of an operand drawn by stack (_stack_up or _stack_down) at at; with xref, in a group that opens the
+    cross-references of key, and each part of an operand of more parts its own (xref_marks.in_lines)."""
+    if not xref or not key or not lines:
+        return stack(lines, *at)
+    texts = [k for k, (_, c, _) in enumerate(lines) if c == C_OP]
+    marks = dict(zip(texts, xref_marks.in_lines(key, [lines[k][0] for k in texts])))
+    return ['<g class="xr" data-xr="%s">%s</g>' % (escape(key, True), ''.join(stack(lines, *at, marks=marks)))]
 
 
 def _text_box(lines, x, ybottom, anchor='middle'):
@@ -778,8 +788,9 @@ class View:
         return max(5, max([tw(s, size, True) for s in lines] + [0]) / 2 + 2 - bulge), size
 
     # ---- drawing
-    def draw(self, x, y, inbox=''):
-        """inbox: svg drawn on the fill of a box, below its texts (the diff marks of its pins)."""
+    def draw(self, x, y, inbox='', xref=False):
+        """inbox: svg drawn on the fill of a box, below its texts (the diff marks of its pins). xref: its operands
+        marked for their cross-references."""
         k = self.el.kind
         out = []
         if k in ('contact', 'compare'):
@@ -788,7 +799,7 @@ class View:
             g, h = _symbol(self.el)
             out += [_ln(x, y, cx - g, y), _ln(cx + g, y, x + self.w, y),
                     _ln(cx - g, y - h, cx - g, y + h, w=1.6), _ln(cx + g, y - h, cx + g, y + h, w=1.6)]
-            out += _xr_group(_stack_up(self.top, cx, y - h - 5), self.top_xr)
+            out += _xr_group(_stack_up, self.top, self.top_xr, xref, cx, y - h - 5)
             ins = self.el.instr
             if k == 'compare':
                 out.append(_t(cx, y - 2, CMP[ins], C_OP, bold=True, size=9))
@@ -796,7 +807,7 @@ class View:
                     out.append('<rect x="%.1f" y="%.1f" width="%.1f" height="9" class="l-cmptype"/>'
                                % (cx - g + 1.5, y + 2, 2 * g - 3))
                     out.append(_t(cx, y + 9.5, typ, C_OP, bold=True, size=8))
-                out += _xr_group(_stack_down(self.bot, cx, y + h + 12), self.bot_xr)
+                out += _xr_group(_stack_down, self.bot, self.bot_xr, xref, cx, y + h + 12)
             elif instructions.contact_text(ins) and ins != 'Not':
                 out.append(_t(cx, y + 4, instructions.contact_text(ins), bold=True))
             elif ins.startswith('I_'):
@@ -808,7 +819,7 @@ class View:
             if k == 'contact':
                 yb = self._bot_y(y)
                 for (_, rlines), rxr in zip(self.botrows, self.bot_xrs):
-                    out += _xr_group(_stack_down(rlines, cx, yb), rxr)
+                    out += _xr_group(_stack_down, rlines, rxr, xref, cx, yb)
                     yb += len(rlines) * LINE
         elif k == 'coil':
             cx = x + self.w / 2
@@ -828,16 +839,16 @@ class View:
             lines = self._coil_lines()
             for s, yt in zip(lines, (y - 2, y + 10) if self.tall else (y + 4,)):
                 out.append(_t(cx, yt, s, bold=True, size=size))
-            out += _xr_group(_stack_up(self.top, cx, y - 14 - self.tall), self.top_xr)
+            out += _xr_group(_stack_up, self.top, self.top_xr, xref, cx, y - 14 - self.tall)
             yb = self._bot_y(y)
             for (_, rlines), rxr in zip(self.botrows, self.bot_xrs):
-                out += _xr_group(_stack_down(rlines, cx, yb), rxr)
+                out += _xr_group(_stack_down, rlines, rxr, xref, cx, yb)
                 yb += len(rlines) * LINE
         else:
-            out += self._draw_box(x, y, inbox)
+            out += self._draw_box(x, y, inbox, xref)
         return out
 
-    def _draw_box(self, x, y, inbox=''):
+    def _draw_box(self, x, y, inbox='', xref=False):
         out = []
         bx = x + self.lw
         bt = y - self.head
@@ -872,7 +883,7 @@ class View:
             out.append(_t(bx + self.bw / 2, ty + 14 + 14 * (bool(self.sub) + bool(self.second) + k), s))
         above, cx, yb = self._above(x, y)
         if above:
-            out += _xr_group(_stack_up(above, cx, yb), self.inst_xr)
+            out += _xr_group(_stack_up, above, self.inst_xr, xref, cx, yb)
         if not self.noeno:                                # to wire_end
             out.append(_ln(bx + self.bw, y, self.wire_end(x), y))
         if self.expr:
@@ -885,7 +896,7 @@ class View:
             if r:
                 wired = r in self.wirepins
                 out.append(_ln(bx - 8, py, bx, py, C_WIRE if wired else C_PIN, 1.2 if wired else 1))
-                out += _xr_group(_stack_up(L, bx - 10, py + 4, 'end'), self.left_xrs.get(r))
+                out += _xr_group(_stack_up, L, self.left_xrs.get(r), xref, bx - 10, py + 4, 'end')
             if r in self.conv:
                 out += _conversion(bx, py)
         for r, (n, L) in enumerate(self.rights):
@@ -897,8 +908,8 @@ class View:
                 out.append(_ln(bx + tw(self.lefts[0][0]) + 9, y, bx + self.bw - tw(n) - 9, y, C_OFF, 1))
             if r or self.noeno:
                 out.append(_ln(bx + self.bw, py, bx + self.bw + 8, py, C_PIN, 1))
-                out += _xr_group(_stack_up(L, bx + self.bw + 10, py + 4, 'start'), self.right_xrs.get(r))
-        out += _xr_group(_stack_down(self.under, bx + self.bw / 2, self._under_y(y)), self.under_xr)
+                out += _xr_group(_stack_up, L, self.right_xrs.get(r), xref, bx + self.bw + 10, py + 4, 'start')
+        out += _xr_group(_stack_down, self.under, self.under_xr, xref, bx + self.bw / 2, self._under_y(y))
         return out
 
     def wire_end(self, x):
@@ -1345,7 +1356,8 @@ class Layout:
             out += [(el.eid, fill) + m for m in self.views[el.eid].marks(ex, y, st, keys, o)]
         return out
 
-    def svg(self, status=None, other=None, scale=1.0, side=None, partner=None):
+    def svg(self, status=None, other=None, scale=1.0, side=None, partner=None, xref=False):
+        """xref: its operands marked for their cross-references (xref_marks)."""
         status = status or {}
         other = other or {}
         segs, _ = self.wiring()
@@ -1363,7 +1375,7 @@ class Layout:
         for el, ex, y in self._placed():
             st = status.get(el.eid, 'same')
             body.append('<g class="el"><title>%s</title>' % escape(_tip(el, other.get(el.eid), st)))
-            body += self.views[el.eid].draw(ex, y, inbox.get(el.eid, ''))
+            body += self.views[el.eid].draw(ex, y, inbox.get(el.eid, ''), xref)
             body.append('</g>')
         w, h = self.width, self.height
         if self.label:

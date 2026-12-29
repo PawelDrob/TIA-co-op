@@ -11,6 +11,7 @@ import unittest
 from html import unescape
 
 from TiaChangeReports import __main__ as cli, xref
+from TiaChangeReports.source import FolderSnapshot
 from TiaChangeReports.tests import host_styles, test_xref
 from TiaChangeReports.viewer import view
 
@@ -96,29 +97,26 @@ class XrefInBrowser(InBrowser):
         return view.page(os.path.join(proj, 'plc', 'blocks', 'FB_Names.s7dcl'))[0]
 
     def test_each_name_opens_its_own_references(self):
-        """The script's key of an operand is the index's (xref.operand_key), in the interface, in coloured text and in
-        text without colours, and its list is that member's."""
+        """A click on a mark, in the interface, the ladder or the text, opens the list of its key, as the index has it
+        (the keys themselves: test_xref_marks)."""
         html = self._names_page()
-        plain = re.sub(r'<table class="scl">.*?</table>', lambda m: re.sub(r'</?span[^>]*>', '', m.group(0)), html, flags=re.S)
-        self.assertNotEqual(plain, html)
-        want = {xref.operand_key(raw): [shown, count] for raw, (count, shown) in test_xref.NAMES.items()}
-        for text in (html, plain):
-            got = self._run(text, """async function(){
-                var out={rows:[],ladder:[],code:[],lists:{}},ov=document.querySelector('.xrfs');
-                document.querySelectorAll('svg.lad .xr').forEach(function(x){out.ladder.push(x.getAttribute('data-xr'))});
-                document.querySelectorAll('table.itf .xr').forEach(function(x){out.rows.push(x.getAttribute('data-xr'))});
-                for(var x of document.querySelectorAll('table.scl .xr')){
-                  var key=x.getAttribute('data-xr'),raw=x.title.replace('Cross-reference ','');out.code.push([key,raw]);
-                  x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
-                  await new Promise(function(f){setTimeout(f,30)});
-                  out.lists[key]=[ov.querySelector('.xrtit').textContent,+ov.querySelector('.xrcnt').textContent.split(' ')[0]];
-                  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))}
-                return out}""")
-            self.assertEqual([k for k, _ in got['code']], [xref.operand_key(raw) for _, raw in got['code']])
-            self.assertEqual(got['lists'], want)
-            self.assertEqual(sorted(got['rows']), sorted(k for k in want if k.startswith('#')))
-            self.assertEqual(got['ladder'], ['#"fall zur\u00fcck"."x y"', '#"fall zur\u00fcck"', '#"fall zur\u00fcck"."x y"',
-                                             '#\u00fcbung'])
+        idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(os.path.join(self.dir, 'names')))
+        got = self._run(html, """async function(){
+            var out=[],ov=document.querySelector('.xrfs');
+            for(var x of document.querySelectorAll('table.itf .xr,svg.lad g.xr,svg.lad tspan.xr,table.scl .xr')){
+              x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+              await new Promise(function(f){setTimeout(f,30)});
+              out.push([x.getAttribute('data-xr'),ov.hidden?null:ov.querySelector('.xrtit').textContent,
+                        ov.hidden?null:+ov.querySelector('.xrcnt').textContent.split(' ')[0]]);
+              document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))}
+            return out}""")
+        want = {}
+        for key, _, _ in got:
+            res = idx.query(key, block_path='plc/blocks/FB_Names.s7dcl')
+            want[key] = [res.display, len(res.hits)]
+        self.assertGreater(len(got), 30)
+        self.assertEqual({k for k, _, _ in got}, {xref.operand_key(raw) for raw in test_xref.NAMES})
+        self.assertEqual([[k, title, n] for k, title, n in got], [[k] + want[k] for k, _, _ in got])
 
     def test_declared_in_shows_the_row_of_a_member_in_a_struct(self):
         got = self._run(self._names_page(), """async function(){

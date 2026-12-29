@@ -85,9 +85,10 @@ reads a parameter). Not settled by any picture (NotSettledByAPicture): a call on
 (#arr[1](, #arr an operand), an address after a quoted tag ("Tag":P, P of no colour of its own), NULL (none), a type
 test as a CASE selector (its labels none).
 
-html(tokens, marks) writes one line: a span with the kind's class around a coloured word, none around a word whose kind
-has no class; a plain <span> around each range of marks (the changed words, page._word_marks) with the colours inside
-it, so a mark that cuts a coloured word gives two spans of its colour (TextAndMarksUnchanged)."""
+html(tokens, marks, xrefs) writes one line: a span with the kind's class around a coloured word, none around a word
+whose kind has no class; a plain <span> around each range of marks (the changed words, page._word_marks) with the
+colours inside it, so a mark that cuts a coloured word gives two spans of its colour (TextAndMarksUnchanged); class xr
+on what the marks of cross-references hold (xref_marks)."""
 import re
 from html import escape
 
@@ -442,22 +443,32 @@ def _name_kind(name):
     return None
 
 
-def html(toks, marks=()):
+def html(toks, marks=(), xrefs=()):
     """One line's HTML: marks are (start, end) character ranges, each written as a plain <span> (the report's changed
-    word) with the coloured words inside it; a coloured word a mark cuts is two spans."""
+    word) with the coloured words inside it; a coloured word a mark cuts is two spans. xrefs: the marks of cross-
+    references (xref_marks: start, end, key, title), each piece of text in one with class xr, the key in data-xr and
+    the title, a coloured piece in its colour's span, another in a span of its own: a changed word that cuts an operand
+    leaves each piece of it a mark."""
     text = ''.join(t for _, t in toks)
     kind_at = dict(zip(_starts(toks), (k for k, _ in toks)))
-    cuts = sorted({0, len(text)} | {p for m in marks for p in m} | set(kind_at))
+    cuts = sorted({0, len(text)} | {p for m in marks for p in m} | {p for x in xrefs for p in x[:2]} | set(kind_at))
     open_marks = {s: e for s, e in marks}
-    out, kind, in_mark = [], None, None
+    out, kind, in_mark, xr = [], None, None, iter(sorted(xrefs))
+    x = next(xr, None)
     for a, b in zip(cuts, cuts[1:]):
         kind = kind_at.get(a, kind)
         if in_mark is None and a in open_marks:
             in_mark = open_marks[a]
             out.append('<span>')
+        while x is not None and x[1] <= a:
+            x = next(xr, None)
         cls = KINDS[kind][0] if kind else None
         piece = escape(text[a:b])
-        out.append('<span class="%s">%s</span>' % (cls, piece) if cls else piece)
+        if x is not None and x[0] <= a:
+            out.append('<span class="%s" data-xr="%s"%s>%s</span>' % (
+                cls + ' xr' if cls else 'xr', escape(x[2]), ' title="%s"' % escape(x[3]) if x[3] else '', piece))
+        else:
+            out.append('<span class="%s">%s</span>' % (cls, piece) if cls else piece)
         if in_mark == b:
             out.append('</span>')
             in_mark = None

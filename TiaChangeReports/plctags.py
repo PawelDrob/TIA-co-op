@@ -33,7 +33,7 @@ from types import SimpleNamespace
 from typing import Optional
 from urllib.parse import quote
 
-from . import iface, s7dcl
+from . import iface, s7dcl, xref_marks
 from .compare import _other_texts_differ
 from .diff import out_of_order
 from .page import ADDED_OR_REMOVED, NET_NOT_SHOWN, NOT_SHOWN, ORDER, _folders
@@ -396,14 +396,18 @@ def _notes(r):
     return out
 
 
-def _row_html(r, ctx='', still_used=0):
+def _row_html(r, ctx='', still_used=0, xref=False):
+    """xref: the name marked for its cross-references, the row given its key (data-row-xr)."""
     cls = ' '.join(x for x in (ROW_CLASS[r.state], ctx) if x)
     m = r.m
-    name = iface._both(escape(r.b.name), escape(r.a.name)) if 'name' in r.changes else escape(m.name)
+    renamed = 'name' in r.changes
+    name = iface._both(escape(r.b.name), escape(r.a.name)) if renamed else escape(m.name)
+    key = xref_marks.tag_key(r.a.name if renamed else m.name) if xref else None
     notes = ''.join('<div class="ex">%s</div>' % escape(x) for x in _notes(r))
     if still_used:
         notes += '<div class="ex warn">Deleted, still used in %d place%s</div>' % (still_used, '' if still_used == 1 else 's')
-    cells = ['<td class="tn"><span>%s</span>%s</td>' % (name, notes),          # a removed name struck through, not its notes
+    cells = ['<td class="tn"><span%s>%s</span>%s</td>'                         # a removed name struck through, not its notes
+             % (' class="xr" data-xr="%s"' % escape(key) if key else '', name, notes),
              '<td>%s</td>' % iface._cell(r, lambda e: escape(e.type, False), 'type' in r.changes),
              '<td>%s</td>' % iface._cell(r, lambda e: escape(e.where, False), WHERE[m.kind][1] in r.changes)]
     if m.kind == TAG:
@@ -411,7 +415,8 @@ def _row_html(r, ctx='', still_used=0):
             cells.append(iface._td(iface._cell(r, lambda e, k=k: iface._box(e.boxes[k], k > 0 and not e.boxes[0]),
                                                box[1] in r.changes), k > 0 and not m.boxes[0], 'c'))
     cells.append('<td>%s</td>' % iface._cell(r, lambda e: escape(e.comment, False), 'comment' in r.changes))
-    return '<tr%s>%s</tr>' % (' class="%s"' % cls if cls else '', ''.join(cells))
+    return '<tr%s%s>%s</tr>' % (' class="%s"' % cls if cls else '', ' data-row-xr="%s"' % escape(key) if key else '',
+                                ''.join(cells))
 
 
 def _skip(n, ncols, word):
@@ -419,8 +424,9 @@ def _skip(n, ncols, word):
             % (ncols, n, word, '' if n == 1 else 's'))
 
 
-def _list_html(rows, title, word, kind, full, still_used=None, device=None):
-    """A list of the table as TIA's editor has it, the changed rows, the unchanged ones folded in place (full: shown)."""
+def _list_html(rows, title, word, kind, full, still_used=None, device=None, xref=False):
+    """A list of the table as TIA's editor has it, the changed rows, the unchanged ones folded in place (full: shown).
+    xref: _row_html's."""
     if not rows or not (full or any(r.state != 'same' for r in rows)):
         return ''
     heads = ['Name', 'Data type', WHERE[kind][1].capitalize()]
@@ -435,14 +441,14 @@ def _list_html(rows, title, word, kind, full, still_used=None, device=None):
         return still_used.get((device, row.b.name.casefold()), 0)
     while k < len(rows):
         if rows[k].state != 'same' or full:
-            body.append(_row_html(rows[k], still_used=_su(rows[k])))
+            body.append(_row_html(rows[k], still_used=_su(rows[k]), xref=xref))
             k += 1
             continue
         j = k
         while j < len(rows) and rows[j].state == 'same':
             j += 1
         body.append(_skip(j - k, len(heads), word))
-        body += [_row_html(x, 'ctx') for x in rows[k:j]]
+        body += [_row_html(x, 'ctx', xref=xref) for x in rows[k:j]]
         k = j
     return ('<div class="nw itfw"><div class="nwh"><b>%s</b></div><table class="itf">%s</table></div>'
             % (title, ''.join(body)))
@@ -501,7 +507,8 @@ class Item:
                    escape('%s: %s%s' % (d.path_a or d.path_b, self.state, '; ' + NOT_SHOWN if d.not_shown else '')),
                    escape(self.name), KIND_TEXT, ' not shown' if d.not_shown else ''))
 
-    def section(self):
+    def section(self, xref=False):
+        """xref: its tags and constants marked for their cross-references."""
         d = self.d
         pb, pa = d.path_b, d.path_a
         head = ('<div class="bh" id="blk-%s" data-xblk="%s" data-xdev="%s"><b>%s [%s]</b>%s%s%s<span class="paths">%s</span></div>'
@@ -513,7 +520,7 @@ class Item:
                    escape(pa or pb if pb == pa or not (pa and pb) else '%s → %s' % (pb, pa))))
         rows = d.rows if self.opened else self.shown()
         lists = ''.join(_list_html([r for r in rows if r.m.kind == kind], title, word, kind, self.full,
-                                   self.still_used, d.device)
+                                   self.still_used, d.device, xref)
                         for kind, title, word in LISTS)
         return '<section class="blk ptag">%s%s</section>' % (head, lists)
 
@@ -537,8 +544,8 @@ class PlcTagPart:
     def __len__(self):
         return len(self.items)
 
-    def sections_html(self):
-        return ''.join(it.section() for it in self.items)
+    def sections_html(self, xref=False):
+        return ''.join(it.section(xref) for it in self.items)
 
     def summary_html(self):
         devices = any(it.d.device for it in self.items)
