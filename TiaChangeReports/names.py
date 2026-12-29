@@ -9,6 +9,17 @@ def decl_name(decl):
     return m.group(1).replace('""', '"').strip() if m.group(1) is not None else m.group(2).strip()
 
 
+def quoted(name):
+    """A name in quotes, a quote in it doubled, as an operand writes it."""
+    return '"%s"' % name.replace('"', '""')
+
+
+def unquoted(text):
+    """The name a text in quotes holds, its doubled quotes one again; None for a text that is no one name in quotes."""
+    m = re.fullmatch(r'"((?:[^"]|"")*)"', text)
+    return m.group(1).replace('""', '"') if m else None
+
+
 def decl_type(decl):
     """What the rest of a declaration line says the block is of, as written ('"FillerDb" : "Filler"': '"Filler"', a
     function's return type); '' when it says nothing. A colon in a quoted name is the name's."""

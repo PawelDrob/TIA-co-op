@@ -9,8 +9,8 @@ from typing import Optional
 
 import yaml
 
-from . import instructions
-from .names import decl_name, object_name
+from . import instructions, names
+from .names import decl_name, object_name, unquoted
 
 LANG = 'en-US'
 SET_IN_IDB = 'Set in IDB'      # the retain of a DB_SPECIFIC section's members (SimaticML: Remanence="SetInIDB")
@@ -473,7 +473,7 @@ LAD_KEYWORDS = SCL_KEYWORDS | set('interlock interface remote entry timer overri
 def part_text(n, quoted=False, keywords=LAD_KEYWORDS):
     """A name as both readers write it in an operand or a member's path: in quotes when quoted, when it is no
     identifier or is a keyword."""
-    return '"%s"' % n if quoted or not _IDENT.match(n) or n.lower() in keywords else n
+    return names.quoted(n) if quoted or not _IDENT.match(n) or n.lower() in keywords else n
 
 
 # A part in quotes after a dot or a # (a member, a local, a local constant, in an index too), or what is kept whole: a
@@ -487,7 +487,7 @@ def operand_text(text):
     nothing of its quotes, and .s7dcl writes the same name in quotes or not (`"zzInvBen"."step"`, `"zzInvBen".c[24]`,
     both declared in quotes): only the quotes go, the name stays as written. A global, the first part, a string and a
     pragma's value are kept whole, whatever they hold."""
-    return _QUOTED_PART.sub(lambda m: m.group(0) if m.group(1) is None else part_text(m.group(1)), text)
+    return _QUOTED_PART.sub(lambda m: m.group(0) if m.group(1) is None else part_text(m.group(1).replace('""', '"')), text)
 
 
 # ---------------------------------------------------------------- LAD
@@ -802,11 +802,11 @@ def _element(eid, head, params, templates, itf=None):
                      or _instance_of(itf, base, last)):
             return Element(eid, last, base, params, templates)
         return Element(eid, 'CALL', head, params, templates, call=None)     # multi-instance FB call
-    m = re.match(r'^("[^"]+")\.(\w+)$', head)
+    m = re.match(r'^("(?:[^"]|"")+")\.(\w+)$', head)
     if m:                                                                    # "DB".ESTOP1: single-instance DB
         return Element(eid, m.group(2), m.group(1), params, templates)
     if head.startswith('"'):
-        return Element(eid, 'CALL', None, params, templates, call=head.strip('"'))
+        return Element(eid, 'CALL', None, params, templates, call=unquoted(head) or head.strip('"'))   # the name as TIA has it
     if '.' in head and not head.startswith('#'):
         base, _, last = head.rpartition('.')                                 # single-instance DB.TON etc.
         return Element(eid, last, base, params, templates)

@@ -5,9 +5,10 @@ the operands made up. From the repo root: python -m unittest discover -s TiaChan
 import os
 import re
 import unittest
+from html import escape
 from itertools import dropwhile
 
-from TiaChangeReports import diff, instructions, render_lad, twoformats
+from TiaChangeReports import diff, instructions, render_lad, twoformats, xref
 from TiaChangeReports.compare import compare_blocks
 from TiaChangeReports.page import render
 from TiaChangeReports.render_lad import Layout
@@ -1051,7 +1052,7 @@ END_FUNCTION_BLOCK
 
     class Dbs:
         """A snapshot's documents: two DBs of one system block, one of a block of the project."""
-        OF = {'db1': 'PID_Compact', 'db2': 'PID_Compact', 'db3': '"MyFb"', 'db4': 'Other_Block'}
+        OF = {'db1': 'PID_Compact', 'db2': 'PID_Compact', 'db3': '"MyFb"', 'db4': 'Other_Block', 'q"db': 'PID_Compact'}
 
         def __call__(self, name):
             return None
@@ -1091,14 +1092,20 @@ END_FUNCTION_BLOCK
             self.assertEqual(v.instlines, [])
             self.assertIn(v.title, ('"Db1"', '"Unknown"'))
 
+    def test_a_db_whose_name_holds_a_quote(self):
+        """Both readers give the name as TIA has it; the DB above the box is marked by its key, the quote doubled."""
+        for lay, el in self.layouts('Q"Db', self.Dbs()):
+            v = lay.views[el.eid]
+            self.assertEqual((el.call, v.title, v.inst, v.inst_xr), ('Q"Db', '"PID_Compact"', '"Q""Db"', '"q""db"'))
+
     class OtherBlock(Dbs):
         """The other version of the snapshot: Db1 is the instance of another block now."""
         OF = {'db1': 'Other_Block', 'db3': '"OtherFb"'}
 
     def layouts(self, db, callees):
         n = cr.NegatedPins('test_taken_away')
-        call = self.CALL.replace('<Instance Scope="LocalVariable" UId="30"><Component Name="inst" />', '<Instance Scope="GlobalVariable" UId="30"><Component Name="%s" />' % db)
-        sd = self.SD_CALL.replace('#inst(', '"%s"(' % db) % 'PID_Compact'
+        call = self.CALL.replace('<Instance Scope="LocalVariable" UId="30"><Component Name="inst" />', '<Instance Scope="GlobalVariable" UId="30"><Component Name="%s" />' % escape(db))
+        sd = self.SD_CALL.replace('#inst(', xref.quoted(db) + '(') % 'PID_Compact'
         out = []
         for src in (BlockSource('Sample', sd, None, 'Sample.s7dcl'), cr._xml_src(n.net(call, self.WIRES, 'LAD'))):
             blk = parse_block(src)

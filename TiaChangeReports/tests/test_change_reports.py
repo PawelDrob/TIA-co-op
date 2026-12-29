@@ -1920,6 +1920,16 @@ END_FUNCTION_BLOCK
         self.assertEqual((r.instr, r.instance), ('RCVDP', '"RcvDb"'))
         self.assertEqual((c.instr, c.call, c.params), ('CALL', 'Drive', [('iSq01/05', ':=', '#x')]))
 
+    def test_s7dcl_a_quote_in_the_name_of_a_global_instance(self):
+        """A DB's or a block's name with a quote, doubled in the text: an instance as an operand writes it, a call's name as
+        TIA has it, as SimaticML gives it."""
+        def first(head):
+            return parse_block(src('FUNCTION "F" : Void\n    { S7_Language := "LAD" }\n    NETWORK\n        RUNG wire#powerrail\n'
+                                   '            %s( IN := #x )\n        END_RUNG\n    END_NETWORK\nEND_FUNCTION\n' % head, '')
+                               ).networks[0].rungs[0].items[0]
+        e, c = first('"Q""Db".TON'), first('"Q""Db"')
+        self.assertEqual((e.instr, e.instance, c.instr, c.call), ('TON', '"Q""Db"', 'CALL', 'Q"Db'))
+
 
 # Each coil written with more than one operand, as the two exports write it (the bed of the two formats, start state):
 # (SimaticML part, its rung-in, its second pin; .s7dcl name, its signal pin, its second pin). .s7dcl writes the signal

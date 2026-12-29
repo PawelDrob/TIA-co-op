@@ -9,7 +9,7 @@ from typing import Optional
 
 from .beside import align, unread_beside
 from .diff import Graph, NetDiff, out_of_order
-from .names import decl_name, decl_type, file_safe
+from .names import decl_name, decl_type, file_safe, unquoted
 from .s7dcl import (Network, _norm, lad_lines as _lad_lines, numbered as _numbered, pin_key, scl_lines, texts_for_keys,
                     wire_of)
 from .seqmatch import SequenceMatcher
@@ -736,7 +736,9 @@ class Callees:
 
 
 def _key(name):
-    return file_safe((name or '').strip().strip('"')).lower()
+    """A block's name as TIA has it or in quotes as an operand writes it: the key of its file."""
+    name = (name or '').strip()
+    return file_safe(unquoted(name) or name.strip('"')).lower()
 
 
 def versions_differ(vb, va):

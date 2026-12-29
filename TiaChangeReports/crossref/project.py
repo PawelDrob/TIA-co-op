@@ -204,9 +204,8 @@ def _pattern(tag):
     where an element's text begins with it, as a word of a comment is no tag."""
     if tag.scope == 'address':
         return re.compile(re.escape(tag.addr.raw) + r'(?![\w.])', re.I)
-    quoted, plain = re.escape(tag.root.replace('"', '""')), re.escape(tag.root)
-    parts = [r'(?:"%s"|(?<=>)%s(?!\w))' % (quoted, plain)]
-    parts += [r'(?:"%s"|%s(?!\w))' % (re.escape(x.replace('"', '""')), re.escape(x))
+    parts = [r'(?:%s|(?<=>)%s(?!\w))' % (re.escape(xref.quoted(tag.root)), re.escape(tag.root))]
+    parts += [r'(?:%s|%s(?!\w))' % (re.escape(xref.quoted(x)), re.escape(x))
               for kind, x in tag.segs if kind == 'f']
     return re.compile(r'(?:\[[^\]]*\])*\s*\.\s*'.join(parts), re.I)
 

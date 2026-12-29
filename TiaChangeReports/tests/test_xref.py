@@ -304,6 +304,25 @@ QUOTED_LAD = '''FUNCTION "Lad" : Void
     END_NETWORK
 END_FUNCTION
 '''
+QUOTED_CALL = '''FUNCTION "Main" : Void
+    { S7_Language := "LAD" }
+    NETWORK
+        RUNG wire#powerrail
+            "Q""Db"( Enable := "a" )
+        END_RUNG
+    END_NETWORK
+END_FUNCTION
+'''
+QUOTED_DB = {'plc/blocks/Drive.s7dcl': '''FUNCTION_BLOCK "Drive"
+    VAR_INPUT
+        Enable : Bool;
+    END_VAR
+    { S7_Language := "SCL" }
+    NETWORK
+        ;
+    END_NETWORK
+END_FUNCTION_BLOCK
+''', 'plc/blocks/Q_Db.s7dcl': 'DATA_BLOCK "Q""Db" : "Drive"\nEND_DATA_BLOCK\n'}
 
 
 def make_names_project(root):
@@ -337,6 +356,23 @@ class NamesThatNeedQuotes(unittest.TestCase):
             self.assertEqual((res.key, [h.operand for h in res.hits], res.definition.member_key),
                              ('"a""b"', ['"A""b"'], '"a""b"'))
             self.assertEqual([ek for ek, _ in xref.program_entries(idx, {})], ['|"a"', '|"a""b"'])
+
+    def test_a_call_of_a_db_whose_name_holds_a_quote_is_a_use_of_that_db(self):
+        """A ladder call with the instance DB Q"Db, from each reader: a use of Q"Db under its key, of no DB Q."""
+        from TiaChangeReports.tests import test_change_reports as cr
+        call = ('<Call UId="25"><CallInfo Name="Drive" BlockType="FB"><Instance Scope="GlobalVariable" UId="30">'
+                '<Component Name="Q&quot;Db" /></Instance><Parameter Name="Enable" Section="Input" Type="Bool" />'
+                '</CallInfo></Call>')
+        xml = cr.NegatedPins('test_taken_away').net(call, ['<Powerrail /><NameCon UId="25" Name="en" />',
+                                                           '<IdentCon UId="21" /><NameCon UId="25" Name="Enable" />'], 'LAD')
+        for path, text in (('plc/blocks/Main.s7dcl', QUOTED_CALL), ('plc/blocks/Main.xml', xml)):
+            with self.subTest(path), tempfile.TemporaryDirectory() as d:
+                _write_tree(d, {path: text, **QUOTED_DB})
+                idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(d))
+                keys = xref.collect_block_keys(idx.blocks[path], idx)
+                self.assertIn('"q""db"', keys)
+                self.assertNotIn('"q"', keys)
+                self.assertEqual([(h.block_name, h.operand) for h in idx.query('"q""db"').hits], [('Main', '"Q""Db"')])
 
     def test_each_member_has_its_own_references(self):
         with tempfile.TemporaryDirectory() as d:

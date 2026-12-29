@@ -21,7 +21,7 @@ import xml.etree.ElementTree as ET
 
 from . import instructions, s7dcl
 from .iface import setpoint_default
-from .names import object_name
+from .names import object_name, quoted
 from .s7dcl import RELATIONS, SCL_KEYWORDS, Block, Element, Interface, Member, Network, Rung, instr_kind, part_text, wire_of
 
 KINDS = {'SW.Blocks.OB': 'ORGANIZATION_BLOCK', 'SW.Blocks.FB': 'FUNCTION_BLOCK', 'SW.Blocks.FC': 'FUNCTION',
@@ -567,7 +567,7 @@ def operand(acc):
     if scope == 'LocalConstant':
         return '#' + part_text(_constant(acc))
     if scope == 'GlobalConstant':
-        return '"%s"' % _constant(acc)
+        return quoted(_constant(acc))
     if scope == 'Label':                                      # a jump label: its name, as .s7dcl writes it
         return (_kid(acc, 'Label').get('Name') or '') if _kid(acc, 'Label') is not None else ''
     if scope == 'SystemType':                                 # a type constant: its name, as .s7dcl writes it
@@ -704,7 +704,7 @@ def _text_walker(out, lang, stl=False):
                 if inst is not None:
                     _scl_access(inst, out, walk)
                 elif c.get('Name'):
-                    out.append('"%s"' % c.get('Name'))
+                    out.append(quoted(c.get('Name')))
                 walk(c)
             elif t == 'Instance':                            # a CallInfo writes its name, an Instruction does not
                 write_comments(c)
@@ -1293,7 +1293,7 @@ def parse_block(src, lang=None):
     plang = _text(al, 'ProgrammingLanguage')
     safety = plang.startswith('F_')
     itf = _interface(blk, lang, [])
-    decl = '"%s"' % name
+    decl = quoted(name)
     ret = None
     for x in al.iter():
         if _local(x.tag) == 'Section' and x.get('Name') == 'Return':
@@ -1405,7 +1405,7 @@ def rungs_text(rungs):
                 pragmas.append('S7_Expression := "%s"' % it.expression)
             if pragmas:
                 out.append('    { %s }' % '; '.join(pragmas))
-            head = it.instr if it.instr != 'CALL' else (it.instance or '"%s"' % it.call)
+            head = it.instr if it.instr != 'CALL' else (it.instance or quoted(it.call))
             if it.instr != 'CALL' and it.instance:
                 head = '%s.%s' % (it.instance, it.instr)
             params = ['%s %s %s' % p if p[0] else p[2] for p in it.params]     # an unnamed one: the operand

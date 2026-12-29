@@ -49,7 +49,7 @@ from html import escape
 from . import instructions, xref_marks
 from .diff import Graph, RAIL, SINK, changed_params, compared_params
 from .s7dcl import CMP, Rung, _segments, type_name, wire_of
-from .xref import operand_key
+from .xref import operand_key, quoted
 
 FONT = 11
 LINE = 13
@@ -469,7 +469,7 @@ class View:
             of = getattr(self.callees, 'instance_of', None)
             self.dbcall = (of(el.call) or None) if el.call and of else None
             if self.dbcall:
-                self.inst = '"%s"' % el.call.strip('"')
+                self.inst = quoted(el.call)
             self.title = '"%s"' % (self.dbcall or el.call or self._fb_type(el.instance) or (el.instance or '').lstrip('#')).strip('"')
         types = instructions.fixed_types(el.instr)        # what the instruction fixes, an export's own over it
         types.update(el.templates)
@@ -578,7 +578,7 @@ class View:
             if len(side) > 1:
                 first = max(first, (len(side[1][1]) - 1) * LINE + 10 - ys[1])
         self.instlines = wrap(display_operand(self.inst), self.w - 10) if self.inst else []
-        bare_inst = bool(re.fullmatch(r'"[^"]+"', self.inst or ''))
+        bare_inst = bool(re.fullmatch(r'"(?:[^"]|"")+"', self.inst or ''))
         db = self.callees.db(self.inst) if (el.instr in TIMERS or el.instr == 'CALL' or self.dbcall) and bare_inst \
             and getattr(self.callees, 'db', None) else None     # TIA: %DB7 above "IEC_Timer_0_DB" / FB instance DB
         pt_inst = self.callees.tag(self.inst) if self.abovekey and bare_inst \

@@ -29,7 +29,7 @@ from html import unescape
 from typing import Optional
 
 from . import instructions, s7dcl, scl_colours
-from .names import decl_name, decl_type, file_safe
+from .names import decl_name, decl_type, file_safe, quoted
 
 MAX_DEPTH = 16
 LIMITS_NOTE = ('From exported PLC blocks and tag tables; HMI links, know-how protected bodies, '
@@ -185,11 +185,6 @@ class TagPath:
 def global_key(name):
     """The key of a global name, a PLC tag's, a user constant's or a DB's (TagPath.key)."""
     return TagPath('global', name.casefold()).key()
-
-
-def quoted(name):
-    """A name in quotes, a quote in it doubled, as an operand writes it."""
-    return '"%s"' % name.replace('"', '""')
 
 
 def _key_part(name):
@@ -900,11 +895,11 @@ def _extract_rungs(rungs, net_index, net_title, blk, callees, xml_secs, refs, ca
                 elif el.call:
                     inst_fb = callees.instance_of(el.call) if callees else None
                     if inst_fb:
-                        inst_tag = add_op('"%s"' % el.call.strip('"'), 'R/W', snip, is_call_instance=True)
+                        inst_tag = add_op(quoted(el.call), 'R/W', snip, is_call_instance=True)
                         callee_name = inst_fb.strip('"')
                         callee_itf = callees(callee_name) if callees else None
                     else:
-                        callee_name = el.call.strip('"')
+                        callee_name = el.call
                         callee_itf = callees(callee_name) if callees else None
 
                 bindings = []
