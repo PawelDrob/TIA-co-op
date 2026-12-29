@@ -23,15 +23,8 @@ Opens one PLC block export — or exports an entire PLC program folder — into 
   other exports of the project the file is in (the folder that holds `plc`, `hmi` and `library`, else the git repo,
   else the file's own folder).
 - **Whole-program HTML export:** Give an exported project or PLC folder instead of a single file to export every PLC
-  block, UDT, and PLC tag table into one self-contained HTML page with a collapsible TIA project tree sidebar, a search,
-  and clickable project-wide cross-references that jump directly across blocks and tag tables. A click on the name of a
-  called FB or FC opens it, in a ladder and in text. A block with networks opens at them: its interface is folded above
-  them until you click its header or press E. Print, and `?all` at the end of the address, show everything.
-- Searches that page, in the box above the tree or with `Ctrl+K` or `/`: an object by letters of its name in order, its
-  number (`FB120`), its title or its comment; a PLC tag, a user constant or a member by its name, address or value, and
-  comment; a network by its title. An address (`%IW10`, `M3.4`) finds every tag that shares its memory and every network
-  that names such memory without a tag. A tag, a constant and a member open their cross-references, a network opens at
-  its place. With `--no-xref` they open the object that holds them, and an address finds tags only.
+  block, UDT, and PLC tag table into one self-contained HTML page with a collapsible TIA project tree sidebar, fuzzy
+  search (`Ctrl+K` or `/`), and clickable project-wide cross-references that jump directly across blocks and tag tables.
 - Shows PLC tag cross-references in a full-window overlay when you click any operand label (or individual dotted segment
   such as `#ioDrive` vs. `Fault`), interface member, or PLC tag: layered directional bands (Upstream / Direct & inside
   calls / Bit & AT overlaps), resolved operand + local alias columns, absolute addresses (`%M10.4`, `%DB10`, ...), and
