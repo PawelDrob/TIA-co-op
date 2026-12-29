@@ -1468,7 +1468,9 @@ def extract_block(blk, src, path, device, callees):
         xml_secs = _xml_call_sections(net.raw[1]) if (net.raw and net.raw[0] == 'xml') else None
         if net.lang == 'LAD' and net.rungs is not None:
             _extract_rungs(net.rungs, net.index, net.title, blk, callees, xml_secs, bx.refs, bx.calls)
-            left = _operands_of(net.unread)
+            # each piece on its own, as they are pieces, no text; a pragma as written left out, as the rest after
+            # its } is a piece of its own (s7dcl.lad_read)
+            left = [t for piece in net.unread if not piece.startswith('{') for t in _operands_of([piece])]
             if left:
                 unread(net, left)
         elif net.lang == 'FBD' and net.raw and net.raw[0] == 'xml':

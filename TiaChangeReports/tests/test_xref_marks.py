@@ -87,7 +87,8 @@ class TextWithoutColours(unittest.TestCase):
                          [[('#a', '#a')], [], [('#d', '#d')], [('#e', '#e')], [('#g', '#g')]])
 
     def test_the_index_counts_what_is_marked(self):
-        """xref._operands_of reads text without colours as the marks do: a use where a mark is, none elsewhere."""
+        """xref._operands_of reads text without colours as the marks do: a use of each operand marked, none outside what
+        the marks read as code (an operand in an index is counted, though marked with the name before it)."""
         texts = ["L 'x #y' // #z", "L 'a // #x", 'A #a (/* x', '#b */) A #c', '{ #p := 1 } A #d', 'L W#16#FF',
                  'L P#DBX0.0', 'L P#DIX0.0 BYTE 4', 'L P##q', 'T "Tag 1"', 'L %MW10']
         marked = [key for marks in xref_marks.of_texts(texts) for _, _, key, _ in marks]

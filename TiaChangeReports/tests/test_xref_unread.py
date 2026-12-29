@@ -374,6 +374,15 @@ class WhatNoReaderReads(OfAFolder):
         [part] = idx.blocks['plc/blocks/Copy.s7dcl'].unread
         self.assertEqual((part.network, part.lang, [t.display for t in part.tags]), (1, 'LAD', ['"Recipe".Weight']))
 
+    def test_each_piece_of_a_ladder_network_on_its_own(self):
+        """What a ladder network's reader reads nothing from is pieces, no text: a comment left open in one hides no
+        other, and the rest after a pragma's } counts once, though the pragma's line stands there too."""
+        odd = COPY.replace('        END_RUNG\n', '        END_RUNG\n        (* "Recipe".Active\n        "Recipe".Weight ->\n'
+                           '        { S7_Foo := "1" } "Recipe".Active\n', 1)
+        idx = self.index({'plc/blocks/Recipe.s7dcl': DATA, 'plc/blocks/Copy.s7dcl': odd})
+        [part] = idx.blocks['plc/blocks/Copy.s7dcl'].unread
+        self.assertEqual([t.display for t in part.tags], ['"Recipe".Weight', '"Recipe".Active'])
+
     def test_a_block_that_reads_whole_has_none(self):
         idx = self.index({'plc/blocks/Recipe.s7dcl': DATA, 'plc/blocks/Copy.s7dcl': COPY})
         copy = idx.blocks['plc/blocks/Copy.s7dcl']

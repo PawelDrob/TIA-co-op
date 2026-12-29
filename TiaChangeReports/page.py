@@ -395,10 +395,7 @@ def _marked(text, marks, toks=None, xrefs=()):
 def _line_html(lines, toks, i, xrefs=None):
     """One line of a side, escaped, in its colours where the side has them; xrefs: the marks of cross-references of
     each line of the side (xref_marks.of_lines), None for none."""
-    tk = toks[i] if toks else None
-    if xrefs is None and tk is None:
-        return escape(lines[i])
-    return _marked(lines[i], (), tk, xrefs[i] if xrefs is not None else ())
+    return _marked(lines[i], (), toks[i] if toks else None, xrefs[i] if xrefs else ())
 
 
 def _pair_lines(bl, al, i1, i2, j1, j2, minratio=0.5):
@@ -453,7 +450,7 @@ def scl_table(bl, al, context=3, kb=None, ka=None, xref=False):
             ha = _line_html(al, ka, j, xa) if j is not None else ''
             if i is not None and j is not None:
                 hb, ha = _inline(bl[i], al[j], toks_a=kb[i] if kb else None, toks_b=ka[j] if ka else None,
-                                 xrefs_a=xb[i] if xref else (), xrefs_b=xa[j] if xref else ())
+                                 xrefs_a=xb[i] if xb else (), xrefs_b=xa[j] if xa else ())
             rows.append([False, i + 1 if i is not None else '', 'del' if i is not None else 'nil', hb,
                          j + 1 if j is not None else '', 'ins' if j is not None else 'nil', ha])
     # context: unchanged rows near a change stay visible
