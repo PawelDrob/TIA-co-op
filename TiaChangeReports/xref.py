@@ -1445,6 +1445,19 @@ def _operands_of(lines):
     return out
 
 
+def _without_pragmas(pieces):
+    """The pieces of a ladder network's unread (s7dcl.lad_read) without the lines of a pragma as written, which it holds
+    for the pragmas after the last box: from a piece that starts with { up to the one that holds its }, as lad_read
+    reads a pragma. The rest after its } stays, as it is a piece of its own (take_pragmas)."""
+    out, inside = [], False
+    for piece in pieces:
+        if inside or piece.startswith('{'):
+            inside = '}' not in piece
+        else:
+            out.append(piece)
+    return out
+
+
 def extract_block(blk, src, path, device, callees):
     """Extract all declarations, direct references, call sites, and multi-instances of one Block."""
     from . import simaticml
@@ -1468,9 +1481,8 @@ def extract_block(blk, src, path, device, callees):
         xml_secs = _xml_call_sections(net.raw[1]) if (net.raw and net.raw[0] == 'xml') else None
         if net.lang == 'LAD' and net.rungs is not None:
             _extract_rungs(net.rungs, net.index, net.title, blk, callees, xml_secs, bx.refs, bx.calls)
-            # each piece on its own, as they are pieces, no text; a pragma as written left out, as the rest after
-            # its } is a piece of its own (s7dcl.lad_read)
-            left = [t for piece in net.unread if not piece.startswith('{') for t in _operands_of([piece])]
+            # each piece read on its own, as they are pieces, no text
+            left = [t for piece in _without_pragmas(net.unread) for t in _operands_of([piece])]
             if left:
                 unread(net, left)
         elif net.lang == 'FBD' and net.raw and net.raw[0] == 'xml':

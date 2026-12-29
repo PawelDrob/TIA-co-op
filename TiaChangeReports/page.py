@@ -434,9 +434,8 @@ def _pair_lines(bl, al, i1, i2, j1, j2, minratio=0.5):
 
 def scl_table(bl, al, context=3, kb=None, ka=None, xref=False):
     """Before and after, a line of each side by side, a row per line: a long line folds in its row, with its one
-    number. kb, ka: the SCL tokens of each line of a side (scl_colours.lines; None for a side or a line without
-    colours). xref: the operands marked for their cross-references, each side's lines read together
-    (xref_marks.of_lines)."""
+    number. kb, ka: the SCL tokens of each line of a side (scl_colours.lines; None for a side without colours). xref:
+    the operands marked for their cross-references, each side's lines read together (xref_marks.of_lines)."""
     rows = []                                   # (ctx?, lnb, cls_b, html_b, lna, cls_a, html_a)
     xb, xa = (xref_marks.of_lines(bl, kb), xref_marks.of_lines(al, ka)) if xref else (None, None)
     sm = SequenceMatcher(None, [l.rstrip() for l in bl], [l.rstrip() for l in al], autojunk=False)

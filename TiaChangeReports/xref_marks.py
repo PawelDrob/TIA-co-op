@@ -8,12 +8,12 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
                           slice; each the key of the operand up to it. An address, one
   of_texts(texts)         the operands of each line of text without colours (STL, a network of another language), the
                           lines read together: of_operand of each found where scl_colours.code_only leaves code, read
-                          from the line itself, as the index (xref._operands_of) reads them; none in a comment, also of
-                          more lines, a pragma, a string or a constant, where the index counts no use
+                          from the line itself, as the index (xref._operands_of) reads them; none in a comment, also one
+                          over lines, a pragma, a string or a constant, where the index counts no use
   of_scl(toks)            the operands of a coloured SCL line (scl_colours.lines): each name its whole token, the index
                           after it in its key but not marked; an operand in an index marked by its first part alone
-  of_lines(texts, toks)   the marks of each line of a side: of_scl of a line with its tokens (toks None: a side without
-                          colours; an item None: a line without), of_texts of the others read together
+  of_lines(texts, toks)   the marks of each line of a side: of_scl of each line's tokens, or of_texts of them all where
+                          the side has no colours (toks None)
   in_lines(texts)         a ladder operand drawn in lines (render_lad): where its marks fall in each, [] for each where
                           the operand has no more than one part, as its group (class xr, key) is the mark then
   member_key(path, db)    an interface row's: path its names as the table shows them, an array element after its
@@ -129,9 +129,7 @@ def of_scl(toks):
 
 
 def of_lines(texts, toks=None):
-    toks = toks or [None] * len(texts)
-    plain = iter(of_texts([t for t, k in zip(texts, toks) if k is None]))
-    return [next(plain) if k is None else of_scl(k) for k in toks]
+    return of_texts(texts) if toks is None else [of_scl(k) for k in toks]
 
 
 def in_lines(texts):
