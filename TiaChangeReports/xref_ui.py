@@ -112,9 +112,9 @@ var shutBr={},shutBand={},allBranchKeys=[];
 function xhost(sec){
   if(sec){
     var x=sec.querySelector(':scope>.bh>.xctx,:scope>.xctx');if(x)return x;
-    if(sec.hasAttribute('data-xblk')||sec.hasAttribute('data-xdev')||sec.hasAttribute('data-xkind'))return sec;
+    if(sec.hasAttribute('data-xblk')||sec.hasAttribute('data-xdev'))return sec;
     var bh=sec.querySelector(':scope>.bh');
-    if(bh&&(bh.hasAttribute('data-xblk')||bh.hasAttribute('data-xdev')||bh.hasAttribute('data-xkind')))return bh;
+    if(bh&&(bh.hasAttribute('data-xblk')||bh.hasAttribute('data-xdev')))return bh;
   }
   return r.querySelector(':scope>.xctx')||r;
 }

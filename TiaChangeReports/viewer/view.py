@@ -302,8 +302,7 @@ def page(path, theme=None, xref_enabled=True):
         drawing = block_html(blk, src, rel, root, xref=bool(xdata))
         title = heading(blk)
         read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
-        xattrs = ' data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"' % (
-            escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True), escape(blk.name, True))
+        xattrs = ' data-xblk="%s" data-xdev="%s"' % (escape(rel, True), escape(plc_device(rel) or '', True))
     except Exception as ex:                              # noqa: BLE001 - any error of this file: its source, with why
         why = why_unreadable(ex, path)
     button = '<button type="button" data-view="%s" aria-pressed="%s" title="%s (%s)"%s>%s</button>'
@@ -412,9 +411,8 @@ def program_page(folder, theme=None, xref_enabled=True):
               % (quote(key, safe=''), i, escape(key), escape(rel), escape(blk.name), escape(kind)))
         _node(top, folders, ORDER if is_dev else None)['objs'].append((blk.name, i, li))
         calls = index.called(rel) if index else {}
-        xctx = ('<span class="xctx" hidden data-xblk="%s" data-xdev="%s" data-xkind="%s" data-xname="%s"%s></span>'
-                % (escape(rel, True), escape(plc_device(rel) or '', True), escape(blk.kind, True),
-                   escape(blk.name, True), ' data-xcalls="%s"' % escape(json.dumps(
+        xctx = ('<span class="xctx" hidden data-xblk="%s" data-xdev="%s"%s></span>'
+                % (escape(rel, True), escape(plc_device(rel) or '', True), ' data-xcalls="%s"' % escape(json.dumps(
                        {name: page_keys[path] for name, path in sorted(calls.items()) if path in page_keys},
                        ensure_ascii=False), True) if calls else ''))
         sections.append(block_html(blk, src, rel, root, key=key, xctx=xctx, put=packed.pack, networks_first=True,

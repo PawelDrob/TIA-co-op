@@ -652,10 +652,10 @@ def block_html(d, full=False, key=None, draw_added_removed=True, xref=False):
     head_only = listed(d, full, draw_added_removed)
     itf = iface.html(d.before, d.after, xref=xref) if d.itf_changed and not head_only else ''
     dev = plc_device(d.path_a or d.path_b) if (d.path_a or d.path_b) else ''
-    xctx = '<span class="xctx" hidden data-xblk="%s"%s data-xdev="%s" data-xkind="%s" data-xname="%s"></span>' % (
+    xctx = '<span class="xctx" hidden data-xblk="%s"%s data-xdev="%s"></span>' % (
         escape(d.path_a or d.path_b or '', True),
         ' data-xblk-b="%s"' % escape(d.path_b, True) if d.path_b and d.path_b != (d.path_a or d.path_b) else '',
-        escape(dev or '', True), escape(b.kind, True), escape(b.name, True))
+        escape(dev or '', True))
     head = ('<div class="bh" id="blk-%s"><b>%s [%s%s]</b>%s%s<span class="paths">%s</span>%s%s</div>'
             % (escape(key or b.name), escape(d.name), escape(d.kind), escape(b.props.get('S7_BlockNumber') or ''),
                version_html(d.ver_b, d.ver_a) + library_html(d),

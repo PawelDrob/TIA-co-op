@@ -89,8 +89,10 @@ class LadderLines(unittest.TestCase):
 
 class Rows(unittest.TestCase):
     def test_an_interface_row(self):
+        # An array element's row: iface._row passes the array's name before the element. Its key repeats the
+        # name, as main's did; 454 makes it '#arr[0].v'.
         for path, db, want in ((['s', 'v'], None, '#s.v'), (['Ramp up'], 'LineData', '"linedata"."ramp up"'),
-                               (['arr[0]', 'v'], None, '#arr[0].v'), (['a"b'], None, '#"a""b"')):
+                               (['arr', 'arr[0]', 'v'], None, '#arr.arr[0].v'), (['a"b'], None, '#"a""b"')):
             with self.subTest(path):
                 self.assertEqual(xref_marks.member_key(path, db), want)
 

@@ -107,7 +107,7 @@ def _block(path, folder):
         return _raw('cannot be drawn: %s' % view.why_unreadable(ex, path))
     read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))
     xctx = '<span class="xctx" hidden %s></span>' % ' '.join('data-%s="%s"' % (k, escape(v, True)) for k, v in (
-        ('xblk', rel), ('xdev', plc_device(rel) or ''), ('xkind', blk.kind), ('xname', blk.name),
+        ('xblk', rel), ('xdev', plc_device(rel) or ''),
         ('xcalls', json.dumps(_called(folder, rel, src), sort_keys=True))))
     return {'kind': 'block', 'title': view.heading(blk), 'root': root,
             'html': fragment(xctx + drawing + read, css=view.DRAWING_CSS)}
