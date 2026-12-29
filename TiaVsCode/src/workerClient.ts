@@ -563,6 +563,7 @@ export interface ProjectObject {
     safety?: boolean;
     version?: string;
     inWork?: boolean;
+    member?: string;            // a DB's key in the cross-references
 }
 
 export interface ProjectAnswer {

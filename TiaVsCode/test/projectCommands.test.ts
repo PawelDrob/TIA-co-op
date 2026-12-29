@@ -256,14 +256,14 @@ test('with no repo open a search says what to open', async (t) => {
     assert.deepEqual(said(), ['Open the folder of a TIA project repo first.']);
 });
 
-test("a block's cross-references: who calls or holds it and what it calls, to go to one; a DB's in the TIA Viewer; none, or "
-    + 'no block, said', async (t) => {
+test("a block's cross-references: who calls or holds it and what it calls, to go to one; a DB's in the TIA Viewer, by the key "
+    + 'the worker gives it; none, or no block, said', async (t) => {
     let uses: Record<string, Hit[]> = {
         calledBy: [hit('network', 'Main, network 3', 'plc/blocks/Main.xml', { net: 3, line: 7 })], instances: [], usedIn: [],
         calls: [hit('object', 'B', OTHER, { note: 'FC20', type: 'FC' })],
     };
     const v = await shown(t, (a) => (a.method === 'projectUses' ? uses : undefined),
-        [...PLANT, object('plc/blocks/A_DB.s7dcl', { type: 'DB', number: '1' })]);
+        [...PLANT, object('plc/blocks/A_DB.s7dcl', { type: 'DB', number: '1', name: 'A"DB', member: '"a""db"' })]);
     jobsUi.answers = ['$(list-flat) Main, network 3'];
     await run('tiaCoop.objectUses', await v.node('A'));
     assert.deepEqual(v.of('projectUses')[0].args, [v.top, BLOCK[0]]);
@@ -271,8 +271,8 @@ test("a block's cross-references: who calls or holds it and what it calls, to go
     assert.deepEqual(labels, ['Called by', '$(list-flat) Main, network 3', 'Calls', '$(symbol-method) B']);
     assert.deepEqual([options!.title, options!.placeHolder], ['Cross-references of A [FB10]', '1 call, 0 instances']);
     assert.deepEqual(await revealed(t, v.top), { type: XREF_REVEAL, net: 3, line: 7, member: null });
-    await run('tiaCoop.objectUses', await v.node('A_DB'));
-    assert.deepEqual(await revealed(t, v.top), { type: XREF_REVEAL, net: null, line: null, member: '"a_db"', xref: true });
+    await run('tiaCoop.objectUses', await v.node('A"DB'));
+    assert.deepEqual(await revealed(t, v.top), { type: XREF_REVEAL, net: null, line: null, member: '"a""db"', xref: true });
     assert.equal(v.of('projectUses').length, 1);
     uses = { calledBy: [], instances: [], usedIn: [], calls: [] };
     await run('tiaCoop.objectUses', await v.node('B'));

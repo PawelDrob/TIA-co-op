@@ -11,8 +11,8 @@ files that changed (TiaChangeReports.kept, xref.KeptIndex); the TIA Viewer's dra
                       changed in TIA since then is not in the files, so neither in the tree
     objects           every object the exports hold, in the order of the tree: folders before objects, each by name,
                       TIA's own folders as TIA has them. {path, files, kind, type, name, number, folder, at}, and of
-                      those it has: of (the FB or UDT a DB is of), safety (an F-block), version and inWork (a library
-                      type)
+                      those it has: of (the FB or UDT a DB is of), member (a DB's key in the cross-references),
+                      safety (an F-block), version and inWork (a library type)
       kind            what view_object makes of it: block, plcTags, hmi; file: nothing, VS Code opens it
       type            FB, FC, OB, DB, UDT; tags; an HMI object's kind (screen, tagtable, ...); file
       folder          the names of its folders from the device down
@@ -152,6 +152,8 @@ class Project:
         for path in self.folder.paths():
             d = self.folder.declares(path)
             more = {k: v for k, v in (('of', d.of), ('safety', d.safety)) if v}
+            if d.kind == 'DATA_BLOCK':
+                more['member'] = xref.global_key(d.name)        # its key in the cross-references
             info = stem(path) + '.libinfo'
             if self.folder.stamp(info):
                 v = lib_version(self.folder.read(info))

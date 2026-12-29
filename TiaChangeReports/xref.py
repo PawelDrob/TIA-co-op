@@ -2663,8 +2663,8 @@ def program_entries(idx, page_keys):
         for key in collect_block_keys(bx, idx):
             own = key.startswith('#')
             asked.setdefault('%s|%s' % (bp if own else bx.device or '', key), (key, bp if own else None, bx.device))
-    for dev, name_lower in idx.plc_tags:
-        key = global_key(name_lower)
+    for dev, name in idx.plc_tags:
+        key = global_key(name)
         asked.setdefault('%s|%s' % (dev or '', key), (key, None, dev))
     for ek in sorted(asked, key=lambda k: k.encode('utf-16-be', 'surrogatepass')):
         key, bp, dev = asked[ek]

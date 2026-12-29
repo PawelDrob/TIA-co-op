@@ -21,7 +21,8 @@ from typing import Optional
 
 from .. import s7dcl, xref
 from ..iface import tia_type
-from .names import block_label, does_not_read, numbers, object_what, quoted, said, tag_what
+from ..xref import quoted
+from .names import block_label, does_not_read, numbers, object_what, said, tag_what
 
 CODE = 160                                          # characters of a line of code given
 TITLES = {'tags': 'tag', 'writes': 'write', 'passed': 'passed on', 'reads': 'read', 'calledWith': 'called with it',

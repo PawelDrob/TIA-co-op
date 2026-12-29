@@ -182,8 +182,8 @@ export function registerProject(s: ProjectCommandServices, delays: ProjectDelays
 
     const uses = async (n: ObjectNode): Promise<void> => {
         const { object: o, top } = n;
-        if (o.type === 'DB') {
-            await go(top, { path: o.path, net: null, member: `"${o.name.toLowerCase()}"` }, true);
+        if (o.member) {
+            await go(top, { path: o.path, net: null, member: o.member }, true);
             return;
         }
         if (o.kind !== 'block') {

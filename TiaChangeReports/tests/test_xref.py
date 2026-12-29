@@ -327,7 +327,7 @@ class NamesThatNeedQuotes(unittest.TestCase):
         self.assertEqual(xref.operand_key('"A""b".c'), '"a""b".c')        # a quote in a global name doubled
 
     def test_a_quote_in_a_tags_name_is_doubled_in_every_key_the_index_gives(self):
-        """The tag a"b: the key of its use, of its definition and of its row in the page's data read back as it."""
+        """The tag A"b: the key of its use, of its definition and of its row in the page's data read back as it."""
         with tempfile.TemporaryDirectory() as d:
             _write_tree(d, {'plc/blocks/Lad.s7dcl': QUOTED_LAD, 'plc/tags/T.xml': _tag_table_xml(
                 'T', [('A"b', 'Bool', '%M0.0', ''), ('a', 'Bool', '%M0.1', '')])})

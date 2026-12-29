@@ -156,20 +156,25 @@ QUOTED = {'plc/blocks/Lad.s7dcl': QUOTED_LAD, 'plc/tags/T.xml': table('T', tag('
 
 class AQuoteInATagsName(OnThePage):
     def test_its_key_has_the_quote_doubled_and_a_click_opens_its_list(self):
-        """The tag A"b: its row in the search's data, a click on its row in the table and on its use in a ladder."""
+        """The tag A"b: its row in the search's data, a click on its row in the table, on its use in a ladder and on
+        it found."""
         with tempfile.TemporaryDirectory() as d:
             _write_tree(d, QUOTED)
             html = view.program_page(d)[0]
         self.assertEqual([t[::4] for t in held(html)['plctags:T']['t']], [['A"b', '"a""b"'], ['a', '"a"']])
-        got = self.do("""async function ask(sel){var x=document.querySelector('section.blk.on '+sel+' .xr[data-xr="'+
-                CSS.escape('"a""b"')+'"]');x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+        got = self.do(ThePage.LOOK + """async function ask(act){act();
               await wait(function(){return !document.querySelector('.xrfs').hidden});
               var out=[document.querySelector('.xrlim').textContent].concat([].map.call(
                 document.querySelectorAll('.xrfs tr.xrhit td:first-child'),function(td){return td.textContent}));
               key('Escape');return out}
-            await open('plctags:T');var out=[await ask('table')];await open('Lad');out.push(await ask('svg.lad'));
+            function mark(sel){var x=document.querySelector('section.blk.on '+sel+' .xr[data-xr="'+CSS.escape('"a""b"')+
+              '"]');return function(){x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))}}
+            await open('plctags:T');var out=[await ask(mark('table'))];await open('Lad');out.push(await ask(mark('svg.lad')));
+            out.push(await ask(function(){look('A');[].find.call(document.querySelectorAll('.lch li'),function(li){
+              return li.querySelector('.nm').textContent=='A"b'}).click()}));
             return out""", html)
-        self.assertEqual([['No cross-reference entry' in lim, *hits] for lim, *hits in got], [[False, 'Lad [FC]plc/blocks/Lad.s7dcl']] * 2)
+        self.assertEqual([['No cross-reference entry' in lim, *hits] for lim, *hits in got],
+                         [[False, 'Lad [FC]plc/blocks/Lad.s7dcl']] * 3)
 
 
 class ThePage(OnThePage):

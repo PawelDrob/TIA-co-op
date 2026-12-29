@@ -105,7 +105,8 @@ class Tree(Browsed):
         alpha, db = t['objects'][0], t['objects'][2]
         self.assertEqual(['plc/blocks/units/Alpha.s7dcl', 'plc/blocks/units/Alpha.s7res'], alpha['files'])
         self.assertEqual(self.time // 1_000_000, alpha['at'], 'its last file written')
-        self.assertEqual('Zone', db['of'])
+        self.assertEqual(('Zone', '"zone_db"'), (db['of'], db['member']))
+        self.assertNotIn('member', alpha)
 
     def test_a_repo_of_several_plcs_holds_each_ones_objects_under_its_name(self):
         self.put(MARKS, {'tiabridge.json': '{"plcDevices": ["PLC_1", "PLC_2"]}',

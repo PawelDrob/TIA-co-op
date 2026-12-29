@@ -18,6 +18,7 @@ from ..compare import KINDS
 from ..iface import tia_type
 from ..names import file_safe
 from ..source import stem
+from ..xref import quoted
 
 _NUMBER = re.compile(r'(FB|FC|OB|DB)(\d+)\Z', re.I)
 _NAME_END = re.compile(r'[.\[]')
@@ -43,9 +44,6 @@ class Found:
     name: str                           # as it is asked for
     what: str
     path: str
-
-
-quoted = xref.quoted
 
 
 def block_label(bx):
