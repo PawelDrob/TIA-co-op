@@ -320,7 +320,7 @@ def _once(hits):
 def _tag_hit(td):
     return _hit(td.kind, td.name, ' '.join(x for x in (td.where, td.data_type) if x),
                 ' \u00b7 '.join(x for x in (td.comment, td.table_name) if x), td.table_path, None,
-                '"%s"' % td.name.casefold())
+                xref.global_key(td.name))
 
 
 def _by_address(p, text, ready):

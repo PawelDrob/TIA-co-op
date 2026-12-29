@@ -294,6 +294,18 @@ NAMES = {
     '#"Fall zur\u00fcck".x': (1, '#"Fall zur\u00fcck".x'), '"Gr\u00f6\u00dfe"': (1, '"Gr\u00f6\u00dfe"')}
 
 
+QUOTED_LAD = '''FUNCTION "Lad" : Void
+    { S7_Language := "LAD" }
+    NETWORK
+        RUNG wire#powerrail
+            Contact( "A""b" )
+            Coil( "a" )
+        END_RUNG
+    END_NETWORK
+END_FUNCTION
+'''
+
+
 def make_names_project(root):
     _write_tree(root, {'plc/blocks/FB_Names.s7dcl': NAMES_FB,
                        'plc/tags/Default.xml': _tag_table_xml('Default', [('Gr\u00f6\u00dfe', 'Int', '%MW4', '')])})
@@ -303,7 +315,8 @@ class NamesThatNeedQuotes(unittest.TestCase):
     """A key names one member, whatever its name holds, and reads back as that member."""
 
     def test_a_key_reads_back_as_the_same_operand(self):
-        for raw in [*NAMES, '"Db"."Fall zur\u00fcck".x', '#"a.b"."c[1]"[2].d', '#a.b', '#Inst.Cmd.%X0', '#"%odd"', '"Db"."say ""x"""']:
+        for raw in [*NAMES, '"Db"."Fall zur\u00fcck".x', '#"a.b"."c[1]"[2].d', '#a.b', '#Inst.Cmd.%X0', '#"%odd"', '"Db"."say ""x"""',
+                    '"a""b"', '"A""b".c[1]', '"""x""".%X1']:
             tag = xref.parse_operand(raw)[0]
             again = xref.parse_operand(tag.key())[0]
             self.assertEqual((again.scope, again.root, again.segs, again.slice, again.key()),
@@ -311,6 +324,19 @@ class NamesThatNeedQuotes(unittest.TestCase):
         self.assertEqual(len({xref.operand_key(raw) for raw in NAMES}), len(NAMES))
         self.assertEqual(xref.operand_key('#"stat\u00dcbung"'), xref.operand_key('#stat\u00dcbung'))      # quotes or not
         self.assertEqual(xref.operand_key('#"Motor"."Speed"'), '#motor.speed')
+        self.assertEqual(xref.operand_key('"A""b".c'), '"a""b".c')        # a quote in a global name doubled
+
+    def test_a_quote_in_a_tags_name_is_doubled_in_every_key_the_index_gives(self):
+        """The tag a"b: the key of its use, of its definition and of its row in the page's data read back as it."""
+        with tempfile.TemporaryDirectory() as d:
+            _write_tree(d, {'plc/blocks/Lad.s7dcl': QUOTED_LAD, 'plc/tags/T.xml': _tag_table_xml(
+                'T', [('A"b', 'Bool', '%M0.0', ''), ('a', 'Bool', '%M0.1', '')])})
+            idx = xref.ProjectIndex.from_snapshot(FolderSnapshot(d))
+            self.assertEqual(sorted(xref.collect_block_keys(idx.blocks['plc/blocks/Lad.s7dcl'], idx)), ['"a"', '"a""b"'])
+            res = idx.query('"a""b"')
+            self.assertEqual((res.key, [h.operand for h in res.hits], res.definition.member_key),
+                             ('"a""b"', ['"A""b"'], '"a""b"'))
+            self.assertEqual([ek for ek, _ in xref.program_entries(idx, {})], ['|"a"', '|"a""b"'])
 
     def test_each_member_has_its_own_references(self):
         with tempfile.TemporaryDirectory() as d:

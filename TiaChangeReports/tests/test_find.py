@@ -12,7 +12,7 @@ from TiaChangeReports import xref
 from TiaChangeReports.source import FolderSnapshot
 from TiaChangeReports.tests.test_plc_tags import const, table, tag
 from TiaChangeReports.tests.test_program_page import OnThePage
-from TiaChangeReports.tests.test_xref import _write_tree
+from TiaChangeReports.tests.test_xref import QUOTED_LAD, _write_tree
 from TiaChangeReports.tests.test_xref_marks import ELEMENTS
 from TiaChangeReports.viewer import view
 
@@ -149,6 +149,27 @@ class AnArrayElementOnThePage(OnThePage):
             ['#statService[1].Sub[-1, 0].b', False, '#statservice[1].sub[-1,0].b'],
             ['#statService[1].Jog', False, '#statservice[1].jog'],
             ['"LaneDb".cells[3].on', False, '"lanedb".cells[3].on']])
+
+
+QUOTED = {'plc/blocks/Lad.s7dcl': QUOTED_LAD, 'plc/tags/T.xml': table('T', tag('A"b', '%M0.0'), tag('a', '%M0.1'))}
+
+
+class AQuoteInATagsName(OnThePage):
+    def test_its_key_has_the_quote_doubled_and_a_click_opens_its_list(self):
+        """The tag A"b: its row in the search's data, a click on its row in the table and on its use in a ladder."""
+        with tempfile.TemporaryDirectory() as d:
+            _write_tree(d, QUOTED)
+            html = view.program_page(d)[0]
+        self.assertEqual([t[::4] for t in held(html)['plctags:T']['t']], [['A"b', '"a""b"'], ['a', '"a"']])
+        got = self.do("""async function ask(sel){var x=document.querySelector('section.blk.on '+sel+' .xr[data-xr="'+
+                CSS.escape('"a""b"')+'"]');x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+              await wait(function(){return !document.querySelector('.xrfs').hidden});
+              var out=[document.querySelector('.xrlim').textContent].concat([].map.call(
+                document.querySelectorAll('.xrfs tr.xrhit td:first-child'),function(td){return td.textContent}));
+              key('Escape');return out}
+            await open('plctags:T');var out=[await ask('table')];await open('Lad');out.push(await ask('svg.lad'));
+            return out""", html)
+        self.assertEqual([['No cross-reference entry' in lim, *hits] for lim, *hits in got], [[False, 'Lad [FC]plc/blocks/Lad.s7dcl']] * 2)
 
 
 class ThePage(OnThePage):

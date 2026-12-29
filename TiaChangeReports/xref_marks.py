@@ -23,7 +23,7 @@ line is read as code."""
 import re
 
 from . import scl_colours
-from .xref import TagPath, operand_key, read_operand
+from .xref import TagPath, global_key, operand_key, quoted, read_operand
 
 TITLE = 'Cross-reference %s'
 
@@ -34,10 +34,6 @@ _OPERAND = re.compile(r'#%s%s|"(?:[^"]|"")*"%s|%%[IQMEA](?:[XBWDL]\d+(?:\.\d+)?|
                       r'%%DB\d+\.DB[XBWD]\d+(?:\.\d+)?' % (_NAME, _MORE, _MORE), re.I)
 _STARTS = ('operand', 'local constant', 'block call')       # the kinds of a token an operand starts with in SCL
 _QUOTE_HEAD = re.compile(r'^[^\[].*?(?=(?:\[[^\]]*\])*$)')    # a member's name before the indexes of an element
-
-
-def _quoted(name):
-    return '"%s"' % name.replace('"', '""')
 
 
 def _names(op):
@@ -152,14 +148,14 @@ def in_lines(texts):
 def member_key(path, db=None):
     names = []
     for k, part in enumerate(path):
-        name = _QUOTE_HEAD.sub(lambda m: _quoted(m.group()), part, count=1)
+        name = _QUOTE_HEAD.sub(lambda m: quoted(m.group()), part, count=1)
         if k and part.startswith(path[k - 1] + '['):        # an element stands for its array: ('arr', 'arr[0]')
             names[-1] = name
         else:
             names.append(name)
-    return operand_key((_quoted(db) + '.' if db is not None else '#') + '.'.join(names))
+    return operand_key((quoted(db) + '.' if db is not None else '#') + '.'.join(names))
 
 
 def tag_key(name):
     name = name.strip()
-    return operand_key(_quoted(name)) if name else None
+    return global_key(name) if name else None

@@ -263,6 +263,12 @@ class SearchAnArrayElement(Browsed):
             ('Bay.lane', '#lane'), ('LaneDb.lanes', '"lanedb".lanes'), ('Rack.bays.lane', '#bays[1].lane')])
 
 
+class SearchAQuotedName(Browsed):
+    def test_a_tag_with_a_quote_in_its_name_has_the_key_the_index_holds(self):
+        self.put(MARKS, {'plc/tags/T.xml': table('T', tag('A"b', '%M0.0'))})
+        self.assertEqual([(h['label'], h['member']) for h in self.find('a"b')], [('A"b', '"a""b"')])
+
+
 class UsesOf(Browsed):
     """On the project of the cross-references' own tests (TiaChangeReports.tests.test_xref)."""
 

@@ -45,8 +45,7 @@ class Found:
     path: str
 
 
-def quoted(name):
-    return '"%s"' % name.replace('"', '""')
+quoted = xref.quoted
 
 
 def block_label(bx):

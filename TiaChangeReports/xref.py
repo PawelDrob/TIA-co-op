@@ -164,7 +164,7 @@ class TagPath:
         the same tag: a name that needs quotes in an operand has them in the key."""
         if self.scope == 'address':
             return self.root
-        head = '#' + _key_part(self.root) if self.scope == 'local' else '"%s"' % self.root
+        head = '#' + _key_part(self.root) if self.scope == 'local' else quoted(self.root)
         parts = [head]
         for kind, val in self.segs:
             if kind == 'f':
@@ -182,9 +182,19 @@ class TagPath:
         return TagPath(new_scope, new_root.casefold(), segs, self.slice, None, disp)
 
 
+def global_key(name):
+    """The key of a global name, a PLC tag's, a user constant's or a DB's (TagPath.key)."""
+    return TagPath('global', name.casefold()).key()
+
+
+def quoted(name):
+    """A name in quotes, a quote in it doubled, as an operand writes it."""
+    return '"%s"' % name.replace('"', '""')
+
+
 def _key_part(name):
     """A name in a key: in quotes where an operand cannot write it without."""
-    return name if _PART_RE.fullmatch(name) else '"%s"' % name.replace('"', '""')
+    return name if _PART_RE.fullmatch(name) else quoted(name)
 
 
 def _fmt_part(name, global_root=False):
@@ -504,7 +514,7 @@ def parse_plc_name(name):
     if name.startswith(('"', '%')):
         return parse_operand(name)[0]
     head = _UNQUOTED_HEAD_RE.match(name).group(0)
-    return parse_operand('"%s"%s' % (head.replace('"', '""'), name[len(head):]))[0]
+    return parse_operand(quoted(head) + name[len(head):])[0]
 
 
 # ---------------------------------------------------------------- matching: exact / child / parent / bit_overlap
@@ -1844,7 +1854,7 @@ class ProjectIndex:
                     return DefinitionInfo(
                         kind='plc_tag', path=td.table_path, object_name=td.table_name,
                         object_kind='PLC tag table', object_number='', device=td.device,
-                        member_key='"%s"' % td.name.casefold(), data_type=td.data_type,
+                        member_key=global_key(td.name), data_type=td.data_type,
                         where=td.where, comment=td.comment,
                     )
             if tag.addr.area.startswith('DB'):
@@ -1852,7 +1862,7 @@ class ProjectIndex:
                 if db is not None:
                     return DefinitionInfo(
                         kind='db', path=db.path, object_name=db.name, object_kind=db.kind,
-                        object_number=db.number, device=db.device, member_key='"%s"' % db.name.casefold(),
+                        object_number=db.number, device=db.device, member_key=global_key(db.name),
                     )
             return DefinitionInfo(
                 kind='address', path=None, object_name=tag.addr.raw, object_kind='Address',
@@ -1865,7 +1875,7 @@ class ProjectIndex:
             return DefinitionInfo(
                 kind='plc_const' if td.kind == 'constant' else 'plc_tag',
                 path=td.table_path, object_name=td.table_name, object_kind='PLC tag table',
-                object_number='', device=td.device, member_key='"%s"' % td.name.casefold(),
+                object_number='', device=td.device, member_key=global_key(td.name),
                 data_type=td.data_type, where=td.where, comment=td.comment,
             )
         db = self._resolve_block(tag.root, device, kinds=('DATA_BLOCK',))
@@ -1874,7 +1884,7 @@ class ProjectIndex:
                 return DefinitionInfo(
                     kind='idb' if db.decl_type else 'db', path=db.path, object_name=db.name,
                     object_kind='IDB' if db.decl_type else 'DB', object_number=db.number,
-                    device=db.device, member_key='"%s"' % db.name.casefold(),
+                    device=db.device, member_key=global_key(db.name),
                     data_type=db.decl_type or '',
                 )
             md = self._lookup_member_def(db, tag.segs)
@@ -1894,7 +1904,7 @@ class ProjectIndex:
             return DefinitionInfo(
                 kind='plc_tag', path=td.table_path, object_name=td.table_name,
                 object_kind='PLC tag table', object_number='', device=td.device,
-                member_key='"%s"' % td.name.casefold(), data_type=td.data_type,
+                member_key=global_key(td.name), data_type=td.data_type,
                 where=td.where, comment=td.comment,
             )
         return None
@@ -2568,7 +2578,7 @@ def _element_segs(bx, members):
     firsts = _firsts(bx)
     out = {_with_firsts(firsts, segs) for segs in members}
     out |= {_with_firsts(firsts, segs) + (seg,) for segs, seg in firsts.items() if segs in members}
-    head = '"%s".' % bx.name.replace('"', '""') if bx.kind == 'DATA_BLOCK' else '#'
+    head = quoted(bx.name) + '.' if bx.kind == 'DATA_BLOCK' else '#'
     for path, _ in bx.starts:
         tag = parse_operand(head + path)[0]
         if tag is None or tag.scope == 'address':
@@ -2615,7 +2625,7 @@ def collect_block_keys(bx, idx=None):
                 members.add(segs)
                 if md.data_type:
                     add_nested_members(segs, md.data_type)
-    keys = {'"%s"' % bx.name.casefold()} if is_db else set()
+    keys = {global_key(bx.name)} if is_db else set()
     keys.update(_key_of(bx, segs) for segs in members | _element_segs(bx, members))
     for ref in bx.refs:
         if ref.tag.scope == 'address' and parse_pointer(ref.operand_text) is not None:
@@ -2654,7 +2664,7 @@ def program_entries(idx, page_keys):
             own = key.startswith('#')
             asked.setdefault('%s|%s' % (bp if own else bx.device or '', key), (key, bp if own else None, bx.device))
     for dev, name_lower in idx.plc_tags:
-        key = '"%s"' % name_lower
+        key = global_key(name_lower)
         asked.setdefault('%s|%s' % (dev or '', key), (key, None, dev))
     for ek in sorted(asked, key=lambda k: k.encode('utf-16-be', 'surrogatepass')):
         key, bp, dev = asked[ek]
@@ -2693,13 +2703,13 @@ def build_report_payload(before_snap, after_snap, diffs, plc_tag_diffs=(), page_
         dev = td.device
         for r in td.rows:
             if r.b:
-                k = '"%s"' % r.b.name.casefold()
+                k = global_key(r.b.name)
                 queries['%s|%s' % (dev or '', k)] = (k, None, None, dev)
             if r.a:
-                k = '"%s"' % r.a.name.casefold()
+                k = global_key(r.a.name)
                 queries['%s|%s' % (dev or '', k)] = (k, None, None, dev)
             if r.state == 'removed' and not r.moved_to and r.b:
-                k = '"%s"' % r.b.name.casefold()
+                k = global_key(r.b.name)
                 ares = a_idx.query(k, device=dev)
                 if ares.hits:
                     still_used[(dev, r.b.name.casefold())] = len(ares.hits)

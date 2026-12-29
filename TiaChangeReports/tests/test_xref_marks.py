@@ -167,7 +167,8 @@ class Rows(unittest.TestCase):
         for path, db, want in ((['s', 'v'], None, '#s.v'), (['Ramp up'], 'LineData', '"linedata"."ramp up"'),
                                (['arr', 'arr[0]', 'v'], None, '#arr[0].v'), (['arr', 'arr[0]'], None, '#arr[0]'),
                                (['s', 'sub', 'sub[-1,0]', 'b'], 'Db', '"db".s.sub[-1,0].b'),
-                               (['a b', 'a b[1]', 'c', 'c[2]'], None, '#"a b"[1].c[2]'), (['a"b'], None, '#"a""b"')):
+                               (['a b', 'a b[1]', 'c', 'c[2]'], None, '#"a b"[1].c[2]'), (['a"b'], None, '#"a""b"'),
+                               (['x'], 'Q"Db', '"q""db".x')):
             with self.subTest(path):
                 self.assertEqual(xref_marks.member_key(path, db), want)
 
@@ -200,8 +201,8 @@ class Rows(unittest.TestCase):
         self.assertEqual(written['OneLane'], ['"onelane".slot', '"onelane".slot[2]', '"onelane".slot[2].full'])
 
     def test_a_tag_row(self):
-        self.assertEqual([xref_marks.tag_key(n) for n in ('Drive1_Run', ' Tag 1 ', '')],
-                         ['"drive1_run"', '"tag 1"', None])
+        self.assertEqual([xref_marks.tag_key(n) for n in ('Drive1_Run', ' Tag 1 ', '', 'a"b')],
+                         ['"drive1_run"', '"tag 1"', None, '"a""b"'])
 
 
 MARK = re.compile(r'data-xr=|class="[^"]*\bxr\b')
