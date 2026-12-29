@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from TiaChangeReports import packed, page, scl_colours, xref_marks
+from TiaChangeReports import packed, page, scl_colours, xref, xref_marks
 from TiaChangeReports.tests.test_scl_colours import report
 from TiaChangeReports.viewer import view
 
@@ -80,11 +80,11 @@ class ColouredScl(unittest.TestCase):
 
 class LadderLines(unittest.TestCase):
     def test_the_parts_where_each_line_holds_them(self):
-        self.assertEqual(xref_marks.in_lines('"db".a.b', ['"Db".', 'a.b']),
+        self.assertEqual(xref_marks.in_lines(['"Db".', 'a.b']),
                          [[(0, 4, '"db"')], [(0, 1, '"db".a'), (2, 3, '"db".a.b')]])
 
     def test_one_part_is_its_group(self):
-        self.assertEqual(xref_marks.in_lines('"tag 1"', ['"Tag 1"']), [[]])
+        self.assertEqual(xref_marks.in_lines(['"Tag 1"']), [[]])
 
 
 class Rows(unittest.TestCase):
@@ -115,6 +115,16 @@ class NoCrossReferencesNoMarks(unittest.TestCase):
                     html = f.read()
                 self.assertEqual(bool(MARK.search(html)), marked, flag)
                 self.assertIn('<svg', html)
+
+    def test_the_viewers_page_of_one_block(self):
+        block = os.path.join(FIXTURES, 'plant', 'v2', 'plc', 'blocks', 'Safety', 'HatchLogic.s7dcl')
+        self.assertTrue(MARK.search(view.page(block)[0]))
+        self.assertFalse(MARK.search(view.page(block, xref_enabled=False)[0]))
+        real = xref.build_viewer_payload
+        with mock.patch.object(xref, 'build_viewer_payload', lambda *a: dict(real(*a), entries={})):
+            html = view.page(block)[0]                                          # nothing to look up
+        self.assertFalse(MARK.search(html))
+        self.assertNotIn('class="xrefdata"', html)
 
     def test_the_program_page(self):
         plant, real = os.path.join(FIXTURES, 'plant', 'v2'), packed.pack

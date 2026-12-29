@@ -16,11 +16,9 @@ JS     r.ldiffFind for rail.js, which asks it on every search and lookup of the 
        in a page without them the object that holds it. A network opens at its place
 CSS    what the tree shows below its objects"""
 import json
-import re
 
 from TiaChangeReports import iface, packed, plctags, xref, xref_marks
 
-_PLAIN = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 DEPTH = 12                          # structs in structs, as the cross-references go
 
 
@@ -35,9 +33,7 @@ def _members(node, db=None, parts=()):
     references are asked with (xref_marks), of a DB's member with db its name."""
     for m in node.children.values():
         own = parts + (m.name,)
-        text = '.'.join(p if _PLAIN.fullmatch(p) else '"%s"' % p.replace('"', '""') for p in own)
-        yield ['.'.join(own), iface.tia_type(m.type), m.comment or '',
-               xref.operand_key(('"%s".' % db.replace('"', '""') if db is not None else '#') + text)]
+        yield ['.'.join(own), iface.tia_type(m.type), m.comment or '', xref_marks.member_key(own, db)]
         if len(own) <= DEPTH:
             yield from _members(m, db, own)
 

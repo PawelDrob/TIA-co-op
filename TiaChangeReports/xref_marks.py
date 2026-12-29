@@ -10,7 +10,7 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
   of_scl(toks)            the operands of a coloured SCL line (scl_colours.lines): each name its whole token, the index
                           after it in its key but not marked; an operand in an index marked by its first part alone
   of_line(text, toks)     of_scl, or of_text where the line has no colours
-  in_lines(key, texts)    a ladder operand drawn in lines (render_lad): where its marks fall in each, [] for each where
+  in_lines(texts)         a ladder operand drawn in lines (render_lad): where its marks fall in each, [] for each where
                           the operand has no more than one part, as its group (class xr, key) is the mark then
   member_key(path, db)    an interface row's: path its names as the table shows them, db the DB's name or None (#)
   tag_key(name)           a PLC tag's or user constant's
@@ -131,7 +131,7 @@ def of_line(text, toks=None):
     return of_text(text) if toks is None else of_scl(toks)
 
 
-def in_lines(key, texts):
+def in_lines(texts):
     """texts: the lines of the operand's text, top to bottom, which give it joined."""
     marks = of_operand(''.join(texts))
     out, at = [], 0

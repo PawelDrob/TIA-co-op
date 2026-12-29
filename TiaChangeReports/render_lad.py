@@ -229,7 +229,7 @@ def _xr_group(stack, lines, key, xref, *at):
     if not xref or not key or not lines:
         return stack(lines, *at)
     texts = [k for k, (_, c, _) in enumerate(lines) if c == C_OP]
-    marks = dict(zip(texts, xref_marks.in_lines(key, [lines[k][0] for k in texts])))
+    marks = dict(zip(texts, xref_marks.in_lines([lines[k][0] for k in texts])))
     return ['<g class="xr" data-xr="%s">%s</g>' % (escape(key, True), ''.join(stack(lines, *at, marks=marks)))]
 
 

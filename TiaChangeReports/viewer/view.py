@@ -189,7 +189,7 @@ def sources(path):
 def source_html(path):
     parts = []
     for name, text, why in sources(path):
-        body = (_lines_table(text.split('\n') if not text.endswith('\n') else text[:-1].split('\n'), xref=False)
+        body = (_lines_table(text.split('\n') if not text.endswith('\n') else text[:-1].split('\n'))
                 if text is not None else '<div class="empty">Cannot read this file: %s</div>' % escape(why))
         parts.append('<div class="nw"><div class="nwh"><b>%s</b></div>%s</div>' % (escape(name), body))
     return ''.join(parts)
@@ -298,6 +298,7 @@ def page(path, theme=None, xref_enabled=True):
                 xdata = xref.build_viewer_payload(FolderSnapshot(root), rel)
             except Exception:  # noqa: BLE001 - cross-reference never blocks viewing a block
                 xdata = None
+            xdata = xdata if xdata and xdata['entries'] else None          # nothing to look up: no marks either
         drawing = block_html(blk, src, rel, root, xref=bool(xdata))
         title = heading(blk)
         read = '<p class="read">Calls and types read from %s</p>' % escape(name_of(root))

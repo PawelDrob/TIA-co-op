@@ -861,7 +861,7 @@ def html(bblock, ablock, whole=False, db=None, xref=False):
     rs = block_rows(bblock, ablock, unfold=whole, db=db)
     blk = ablock or bblock
     kind = blk.kind if blk else ''
-    owner = (blk.name if kind in ('DATA_BLOCK', 'DB', 'IDB') else None) if xref and blk else False
+    owner = (blk.name if kind == 'DATA_BLOCK' else None) if xref and blk else False
     vhead, has_retain, has_attrs = _columns(kind)
     safety = kind != 'TYPE' and f_block(blk.props)      # an F-DB or F-FB
     ncols = 4 + has_retain + 4 * has_attrs
