@@ -234,12 +234,8 @@ def lines(texts, itf=None):
 
 def comments(line):
     """[(start, end)] of each comment in one line by pass 1, the line on its own: a comment left open runs to its end."""
-    out, at = [], 0
-    for group, t in _cut(line, {'end': None}):
-        if group == 'comment':
-            out.append((at, at + len(t)))
-        at += len(t)
-    return out
+    toks = _cut(line, {'end': None})
+    return [(at, at + len(t)) for at, (group, t) in zip(_starts(toks), toks) if group == 'comment']
 
 
 def _constants(itf):
