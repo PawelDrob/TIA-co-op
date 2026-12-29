@@ -7,8 +7,8 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
   of_operand(text)        the marks of one operand: its root and each member, the index after a name with that name, a
                           slice; each the key of the operand up to it. An address, one
   of_text(line)           the operands in text without colours (STL, a network of another language): of_operand of each
-                          outside the line's comments (scl_colours.comments: //, (* *), (/* */); one in a string or
-                          a quoted name is none), as the index counts none in a comment
+                          outside the line's comments (scl_colours.comments: //, (* *) and (/* */), none of them in a
+                          string or a quoted name), where the index counts no use
   of_scl(toks)            the operands of a coloured SCL line (scl_colours.lines): each name its whole token, the index
                           after it in its key but not marked; an operand in an index marked by its first part alone
   of_line(text, toks)     of_scl, or of_text where the line has no colours
@@ -69,8 +69,8 @@ def of_operand(text):
 
 def of_text(line):
     code = line
-    for a, b in scl_colours.comments(line):     # a comment's characters as spaces: a name in it is none
-        code = code[:a] + ' ' * (b - a) + code[b:]
+    for start, end in scl_colours.comments(line):     # a comment's characters as spaces: no name in it is marked
+        code = code[:start] + ' ' * (end - start) + code[end:]
     return [(m.start() + a, m.start() + b, key, title)
             for m in _OPERAND.finditer(code) for a, b, key, title in of_operand(m.group())]
 
