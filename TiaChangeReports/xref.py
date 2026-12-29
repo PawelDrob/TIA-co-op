@@ -448,8 +448,8 @@ def parse_plc_name(name):
     """The TagPath of a PLC tag as an HMI tag names it (ControllerTag), or None for no name. That name has no quotes
     round its first part, but where the part needs them: a part that itself holds a bracket or a dot stands in quotes,
     so the first bracket or dot outside quotes ends it (Lanes[3].mode is "Lanes"[3].mode), and a quote in it is
-    doubled in its quotes (A"B.c is "A""B".c). An address reads as one,
-    and spaces round the name are not of it."""
+    doubled once the part stands in quotes (A"B.c is "A""B".c). An address (%M0.0) reads as one, and spaces round
+    the name are not of it."""
     name = name.strip()
     if not name:
         return None
