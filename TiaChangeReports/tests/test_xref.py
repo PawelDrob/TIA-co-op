@@ -71,6 +71,22 @@ class OperandParsingAndMatching(unittest.TestCase):
         tag, _ = xref.parse_operand('NOT #inStop')
         self.assertEqual(tag.key(), '#instop')
 
+    def test_a_plc_name_as_an_hmi_tag_writes_it(self):
+        """Without quotes round its first part, but where the part holds a bracket or a dot: one outside quotes ends it."""
+        for name, key in (('Motor', '"motor"'),
+                          ('LineData.Run', '"linedata".run'),
+                          ('Lanes[3].mode', '"lanes"[3].mode'),
+                          ('Grid[1, 2].cell[4].x', '"grid"[1,2].cell[4].x'),
+                          ('"Lanes[3]".mode', '"lanes[3]".mode'),
+                          ('"Line.1".Run', '"line.1".run'),
+                          ('Db."a.b"', '"db"."a.b"'),
+                          ('%M0.0', '%m0.0'),
+                          ('%DB1.DBX0.0', '%db1.dbx0.0')):
+            tag = xref.parse_plc_name(name)
+            self.assertEqual(key, tag.key(), name)
+            self.assertEqual('address' if name.startswith('%') else 'global', tag.scope, name)
+        self.assertIsNone(xref.parse_plc_name(''))
+
     def test_address_intervals_and_german_aliases(self):
         i00 = xref.parse_address('%I0.0')
         e00 = xref.parse_address('%E0.0:P')

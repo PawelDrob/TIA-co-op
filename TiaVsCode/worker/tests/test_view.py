@@ -177,6 +177,14 @@ class Contents(unittest.TestCase):
                 '</ObjectList></Hmi.Tag.TagTable>' % link('ControllerTag', 'LineData.Run'))
         self.assertIn('data-xr="&quot;linedata&quot;.run"', self.shown('hmi/tags/T.xml', body)[1])
 
+    def test_a_plc_tag_on_an_element_without_quotes_is_its_db_indexed(self):
+        """A bracket outside quotes is an index: the DB's name ends at it."""
+        body = ('<Hmi.Tag.TagTable ID="0"><AttributeList><Name>T</Name></AttributeList><ObjectList><Hmi.Tag.Tag ID="1" '
+                'CompositionName="Tags"><AttributeList><Name>A</Name></AttributeList><LinkList>%s</LinkList></Hmi.Tag.Tag>'
+                '</ObjectList></Hmi.Tag.TagTable>' % link('ControllerTag', 'Lanes[3].mode'))
+        self.assertEqual(['&quot;lanes&quot;[3].mode'],
+                         re.findall('class="xr" data-xr="([^"]*)"', self.shown('hmi/tags/T.xml', body)[1]))
+
     def test_a_graphic_list_its_values_and_graphics(self):
         entry = ('<Hmi.TextGraphicList.GraphicListEntry ID="1" CompositionName="Entries"><AttributeList><From>%s</From><To>%s'
                  '</To></AttributeList><LinkList>%s</LinkList></Hmi.TextGraphicList.GraphicListEntry>')

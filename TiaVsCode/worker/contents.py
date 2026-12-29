@@ -31,12 +31,11 @@ def _comment(el, lang):
 
 
 def _plc_tag(name):
-    first, dot, rest = name.partition('.')
-    key = xref.operand_key(name) or xref.operand_key('"%s"%s%s' % (first, dot, rest))
-    if not name or key is None:
+    tag = xref.parse_plc_name(name)
+    if tag is None:
         return escape(name)
     return '<span class="xr" data-xr="%s" title="Cross-reference %s">%s</span>' % (
-        escape(key, True), escape(name, True), escape(name))
+        escape(tag.key(), True), escape(name, True), escape(name))
 
 
 # A column of the tags: its title, and what it shows of a tag's (attributes, links, element, lang), as html

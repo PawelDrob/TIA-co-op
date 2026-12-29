@@ -69,16 +69,6 @@ class Use:
     where: str                          # the object in it and how it uses the tag: 'btnAuto (Button) Press: SetBit'
 
 
-def _operand(name):
-    """The TagPath of a PLC tag as an HMI tag names it: without quotes, but round a name that needs them."""
-    if not name:
-        return None
-    if name.startswith(('"', '%')):
-        return xref.parse_operand(name)[0]
-    head = re.match(r'[^.\[]*', name).group(0)
-    return xref.parse_operand('"%s"%s' % (head, name[len(head):]))[0]
-
-
 def _split(name):
     """(the HMI tag a link names, in lower case; the segments of the member of it, as xref.TagPath has them)."""
     name = name.strip()
@@ -198,7 +188,7 @@ class Hmi:
         for path, doc in self._documents.items():
             device, _, kind, _, document = self._classified[path]
             for name in dict.fromkeys(doc.plc):
-                plc = _operand(name)
+                plc = xref.parse_plc_name(name)
                 if plc is not None and any(xref.match_tags(want, plc) for want in asked):
                     out.append(Use(device, kind, document, path, name))
         return out
@@ -239,7 +229,7 @@ def _tags_of(text, device, table, path):
         name, plc = _attribute(el, 'Name'), (links.get('ControllerTag') or _attribute(el, 'LogicalAddress')).strip()
         if name:
             out.append(HmiTag(device, name, links.get('DataType') or links.get('HmiDataType', ''),
-                              links.get('Connection', ''), table, path, _operand(plc), plc))
+                              links.get('Connection', ''), table, path, xref.parse_plc_name(plc), plc))
     return out
 
 

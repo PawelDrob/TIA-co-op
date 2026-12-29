@@ -443,6 +443,18 @@ def operand_key(raw):
     return tag.key() if tag is not None else None
 
 
+def parse_plc_name(name):
+    """The TagPath of a PLC tag as an HMI tag names it (ControllerTag), or None for no name. That name has no quotes
+    round its first part, but where the part needs them: a part that itself holds a bracket or a dot stands in quotes,
+    so the first bracket or dot outside quotes ends it (Lanes[3].mode is "Lanes"[3].mode). An address reads as one."""
+    if not name:
+        return None
+    if name.startswith(('"', '%')):
+        return parse_operand(name)[0]
+    head = re.match(r'[^.\[]*', name).group(0)
+    return parse_operand('"%s"%s' % (head, name[len(head):]))[0]
+
+
 # ---------------------------------------------------------------- matching: exact / child / parent / bit_overlap
 
 def _seg_equal(a, b):
