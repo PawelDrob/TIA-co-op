@@ -131,7 +131,8 @@ class AnArrayElementOnThePage(OnThePage):
     def test_its_row_and_its_member_found_open_their_list_and_jump_to_the_row(self):
         """A click on the row of an element and of a member under it, and on the member found: the list of every
         element's uses (no "no entry"), and Declared in opens the row. A click on a use of an element in the code: the
-        list of that element's, and Declared in opens the row the table shows it in, on the DB's page too."""
+        list of that element's, and Declared in opens the row the table shows it in, on the DB's page too; where the
+        table shows the member under no element, the array's row."""
         with tempfile.TemporaryDirectory() as d:
             _write_tree(d, ELEMENTS)
             html = view.program_page(d)[0]
@@ -154,8 +155,9 @@ class AnArrayElementOnThePage(OnThePage):
             await open('Bay');out.push(await ask(mark('table.scl','#statservice[2].jog')));
             await open('LaneDb');out.push(await ask(mark('tr[data-row-xr="'+CSS.escape('"lanedb".cells[3].on')+'"]',
               '"lanedb".cells[*].on')));
-            for(var k of ['"lanedb".cells[2].on','"lanedb".lanes[2].q']){
+            for(var k of ['"lanedb".cells[2].on','"lanedb".lanes[2].q','"lanedb".levels[3]']){
               await open('Uses');out.push(await ask(mark('table.scl',k)))}
+            await open('Bay');out.push(await ask(mark('table.scl','#motors[2].q')));
             return out""", html)
         self.assertEqual([[t, 'No cross-reference entry' in lim, len(hits), at] for t, lim, hits, at in got], [
             ['#statService[*]', False, 3, '#statservice[*]'], ['#statService[*].Jog', False, 2, '#statservice[*].jog'],
@@ -164,7 +166,8 @@ class AnArrayElementOnThePage(OnThePage):
             ['#statService[2].Jog', False, 1, '#statservice[*].jog'],
             ['"LaneDb".cells[*].on', False, 2, '"lanedb".cells[*].on'],
             ['"LaneDb".cells[2].on', False, 1, '"lanedb".cells[*].on'],
-            ['"LaneDb".lanes[2].q', False, 1, '"lanedb".lanes[1].q']])
+            ['"LaneDb".lanes[2].q', False, 1, '"lanedb".lanes[1].q'],
+            ['"LaneDb".levels[3]', False, 1, '"lanedb".levels'], ['#motors[2].q', False, 1, '#motors']])
 
 
 QUOTED = {'plc/blocks/Lad.s7dcl': QUOTED_LAD, 'plc/tags/T.xml': table('T', tag('A"b', '%M0.0'), tag('a', '%M0.1'))}

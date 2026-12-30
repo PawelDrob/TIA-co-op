@@ -1913,11 +1913,13 @@ class ProjectIndex:
         return None
 
     def _row_key(self, bx, segs, sl):
-        """The key of the row bx's interface table shows a member in, by an operand's segs and slice (row_finder)."""
+        """The key of the row bx's interface table shows a member in, by an operand's segs and slice (row_finder); an
+        array's row, shorter than segs, without the slice."""
         held = self._row_finders.get(bx.path)
         if held is None or held[0] is not bx:                           # a block read again
             held = self._row_finders[bx.path] = (bx, row_finder(_drawn(_firsts(bx), _started(bx))))
-        return _key_of(bx, held[1](segs), sl)
+        row = held[1](segs)
+        return _key_of(bx, row, sl if len(row) == len(segs) else None)
 
     def _lookup_member_path(self, bx, segs):
         """Resolve (MemberDef, cased_field_names) along segs, following DB decl_type and nested UDTs."""
@@ -2658,9 +2660,10 @@ def row_finder(drawn):
     a block's interface table shows the member in, where a jump to it goes; drawn: the elements the table shows
     (_drawn). Of the rows of the member under any element the table shows, at each array from the outside in: the
     operand's own element, else the first element, which stands for every element, else the first element with members
-    under it. Where the table shows the member under no element, segs as they are, a row the table does not show.
-    The elements with members are grouped by their array once, and the last choice is kept for each array and the
-    rest of the operand, as it does not depend on the operand's index: a jump costs no more with more elements."""
+    under it. Where the table shows the member under no element, the row of the innermost array on the way to it, by
+    the same choice of elements (array_row), shorter than segs. The elements with members are grouped by their array
+    once, and the last choice is kept for each array and the rest of the operand, as it does not depend on the
+    operand's index: a jump costs no more with more elements."""
     by_array, kept = {}, {}
     for element, has_members in drawn.items():
         if has_members:
@@ -2685,7 +2688,20 @@ def row_finder(drawn):
                                     if found is not None), None)
         return kept[out, rest]
 
-    return lambda segs: under((), tuple(segs)) or segs
+    def array_row(segs):                    # at most one step for each part of segs
+        out, row = (), segs
+        for seg in segs:
+            if seg[0] == 'i':
+                row = out
+                at = next((at for at in (seg, _every(seg)) if drawn.get(out + (at,))),
+                          next(iter(by_array.get(out, ())), None))
+                if at is None:
+                    break
+                seg = at
+            out += (seg,)
+        return row
+
+    return lambda segs: under((), tuple(segs)) or array_row(tuple(segs))
 
 
 def collect_block_keys(bx, idx=None):
