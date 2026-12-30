@@ -862,7 +862,8 @@ def html(bblock, ablock, whole=False, db=None, xref=False):
     whole, every member open, every member of a UDT type opened onto the UDT's members, from its file, and a DB of an
     FB or UDT (db not None: the retain the DB sets itself) with every member of it; an arrow only where something
     opens (the viewer's one block, compared with itself). xref: each member's name marked for its cross-references,
-    and its row given its key (data-row-xr), where a jump to the member finds it (xref_marks.member_key, _keys)."""
+    and its row given its key (data-row-xr), where a jump to the member finds it (xref_marks.member_key, _keys); a UDT's
+    rows only their key, which the program page's search jumps to (viewer\\find.py): the index lists no use of them."""
     rs = block_rows(bblock, ablock, unfold=whole, db=db)
     blk = ablock or bblock
     kind = blk.kind if blk else ''
@@ -874,7 +875,7 @@ def html(bblock, ablock, whole=False, db=None, xref=False):
         if r.state != 'same':
             keep.update(r.path[:k] for k in range(1, len(r.path) + 1))    # the row and its parents
     parents = {r.path[:-1] for r in rs}
-    keys = _keys(rs, parents, blk.name if kind == 'DATA_BLOCK' else None) if xref and blk else {}
+    keys = _keys(rs, parents, blk.name if kind == 'DATA_BLOCK' else None, kind != 'TYPE') if xref and blk else {}
     parts, folds = [], False
     if keep:
         body = ['<tr class="hd"><td>Name</td><td>Data type</td><td>%s</td>%s%s<td>Comment</td></tr>'
@@ -933,19 +934,20 @@ def _opened(r):
     return isinstance(r.m, Inner) and len(r.path) > 1
 
 
-def _keys(rs, parents, db):
-    """{path: (the key a click on its name asks, the key of its row)} of each row (_row), of a member of the DB db or of
-    a block's own (None). A member under an element of an array of struct or of a UDT asks the uses of every element:
-    of the first element, the row a jump from an element without a row of its own finds, and of one a start value names,
-    whose row is found by its own index (xref.row_finder)."""
+def _keys(rs, parents, db, clicks=True):
+    """{path: (the key a click on its name asks, None without clicks; the key of its row)} of each row (_row), of a
+    member of the DB db or of a block's own (None). A member under an element of an array of struct or of a UDT asks
+    the uses of every element: of the first element, the row a jump from an element without a row of its own finds, and
+    of one a start value names, whose row is found by its own index (xref.row_finder)."""
     firsts = {r.path for r in rs if getattr(r.m, 'is_first', False)}
     elements = {p for p in parents if len(p) > 1 and p[-1].startswith(p[-2] + '[')}       # with members under
-    return {r.path: (xref_marks.member_key(r.path, db, elements), xref_marks.member_key(r.path, db, firsts))
-            for r in rs}
+    return {r.path: (xref_marks.member_key(r.path, db, elements) if clicks else None,
+                     xref_marks.member_key(r.path, db, firsts)) for r in rs}
 
 
 def _row(r, ctx, top, parents, kind, has_retain, has_attrs, safety=False, whole=False, keys=None):
-    """keys: (the key a click on its name asks, the key of its row) (_keys), None: no marks."""
+    """keys: (the key a click on its name asks, the key of its row) (_keys), None: no marks; the first None: none on
+    its name."""
     cls = ' '.join(x for x in ({'added': 'ins', 'removed': 'del', 'changed': 'chg', 'moved': 'mov',
                                 'same': ''}[r.state], ctx) if x)
     depth = len(r.path)

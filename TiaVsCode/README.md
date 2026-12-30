@@ -11,9 +11,9 @@ A VS Code extension for your TIA Portal project repos: what an export holds and 
   **Find in Project** (`Ctrl+Alt+T`), **Follow Agents** (shows each object an agent writes in TIA Diff), and per-object
   history, changes and (for PLC blocks) cross-references.
 - **TIA Viewer:** an `.s7dcl` file, or the `.xml` of a TIA object in a folder `plc`, `hmi` or `library`, opens drawn: a
-  block, a PLC tag table, an HMI screen. It draws again when the file changes on disk. Clicking a PLC operand label or
-  interface member opens cross-references across the project (including child and bit overlaps and propagation across
-  interfaces and FB instances) and jumps to the target block and network. **Open Raw Source** in its title bar opens
+  block, a PLC tag table, an HMI screen. It draws again when the file changes on disk. Clicking a PLC operand label or an
+  interface member of a block or DB opens cross-references across the project (including child and bit overlaps and
+  propagation across interfaces and FB instances) and jumps to the target block and network. **Open Raw Source** in its title bar opens
   the text. For any other `.xml`: right-click, **Open With...**, **TIA Viewer (any XML file)**.
 - **TIA Changes** and **TIA History,** in the Source Control sidebar beside Git's own view: the TIA objects that
   changed, each block with its `.s7res` and `.libinfo` as one, staged and not staged, and the commits with the objects

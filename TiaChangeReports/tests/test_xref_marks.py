@@ -9,7 +9,7 @@ from unittest import mock
 from TiaChangeReports import iface, packed, page, scl_colours, xref, xref_marks
 from TiaChangeReports.compare import Callees
 from TiaChangeReports.s7dcl import Network, parse_block
-from TiaChangeReports.source import FolderSnapshot
+from TiaChangeReports.source import BlockSource, FolderSnapshot
 from TiaChangeReports.tests.test_scl_colours import network_pair, report
 from TiaChangeReports.tests.test_xref import _write_tree
 from TiaChangeReports.viewer import view
@@ -289,9 +289,10 @@ class Rows(unittest.TestCase):
         found by, and every element under its name, the viewer's table (whole) and the report's alike."""
         pages, idx = _element_pages(self)
         for name, (rows, clicks, bx) in pages.items():
-            if bx.kind == 'TYPE':               # a UDT's own page asks the index for none of its rows
-                continue
             with self.subTest(name):
+                if bx.kind == 'TYPE':           # a UDT's own page: no click on a row (UdtsOwnPage)
+                    self.assertEqual(clicks, [None] * len(rows))
+                    continue
                 self.assertEqual([k for k in rows + clicks if k not in xref.collect_block_keys(bx, idx)], [])
         self.assertEqual(pages['Bay'][0], ['#statservice', '#statservice[*]', '#statservice[*].jog',
                                            '#statservice[*].sub', '#statservice[*].sub[*,*]',
@@ -317,10 +318,50 @@ class Rows(unittest.TestCase):
         self.assertEqual(pages['OneLane'][1], ['"onelane".slot', '"onelane".slot[*]', '"onelane".slot[*].full'])
 
 
+UDT_ROWS = ['#q', '#slot', '#slot[*]', '#slot[*].full']           # typeLane of ELEMENTS, its table whole
+
+
+class UdtsOwnPage(unittest.TestCase):
+    """A UDT's own page: no row of its interface table carries a mark (no hover, no click, no "No cross-reference entry
+    recorded"), in the report, the viewer, which the VS Code extension shows, and the program page. Each row keeps its
+    key, which the program page's search jumps to (viewer\\find.py). The rows of a block or DB with a member of the UDT
+    keep their marks (Rows.test_the_index_holds_each_key_a_row_gives)."""
+
+    def test_the_report_changed_and_new(self):
+        text = ELEMENTS['plc/types/typeLane.s7dcl']
+        before = parse_block(BlockSource('typeLane', text, None, 'typeLane'))
+        after = parse_block(BlockSource('typeLane', text.replace('q : Bool;', 'qq : Bool;')
+                                        .replace('full : Bool;', 'full : Int;'), None, 'typeLane'))
+        for blk, name in ((before, 'q'), (after, 'qq')):                    # renamed: both names on one row
+            blk.interface.root.children[name].comment = 'Run'
+        for b, a in ((before, after), (None, after)):
+            with self.subTest(new=b is None):
+                html = iface.html(b, a, xref=True)
+                self.assertIn('data-row-xr="#slot[*].full"', html)
+                self.assertNotIn('data-xr', html)
+                self.assertNotRegex(html, r'class="[^"]*\bxr\b')
+
+    def test_the_viewer_and_the_program_page(self):
+        real = packed.pack
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(
+                packed, 'pack', lambda text, kind=packed.CLASS, **a: text if kind == packed.CLASS
+                else real(text, kind, **a)):                               # its objects as they are drawn, unpacked
+            _write_tree(d, ELEMENTS)
+            rel = 'plc/types/typeLane.s7dcl'
+            blk = parse_block(FolderSnapshot(d).load(rel))
+            blk.callees = Callees(FolderSnapshot(d)).at(rel)
+            for name, html in (('viewer', view.block_html(blk, FolderSnapshot(d).load(rel), rel, d, xref=True)),
+                               ('program page', view.program_page(d)[0])):
+                with self.subTest(name):
+                    rows = re.findall(r'data-row-xr="([^"]*)"', html)
+                    self.assertLessEqual(set(UDT_ROWS), set(rows))
+                    self.assertEqual([k for k in re.findall(r'data-xr="([^"]*)"', html) if k in UDT_ROWS], [])
+
+
 def _element_pages(case, tree=ELEMENTS, report_rows=None):
-    """({block name: (the keys a jump finds its rows by, the keys a click on their names asks, its BlockXref)}, the
-    ProjectIndex) of tree: the rows of the viewer's table (whole), each row the report shows checked to have the
-    same keys; report_rows, a dict: {block name: the keys a jump finds the report's rows by} put in it."""
+    """({block name: (the keys a jump finds its rows by, the keys a click on their names asks (None: no click), its
+    BlockXref)}, the ProjectIndex) of tree: the rows of the viewer's table (whole), each row the report shows checked to
+    have the same keys; report_rows, a dict: {block name: the keys a jump finds the report's rows by} put in it."""
     out = {}
     with tempfile.TemporaryDirectory() as d:
         _write_tree(d, tree)
@@ -334,7 +375,8 @@ def _element_pages(case, tree=ELEMENTS, report_rows=None):
                 rows = re.findall(r'<tr[^>]*data-row-xr="([^"]*)"[^>]*>(.*?)</tr>',
                                   ''.join(re.findall(r'<table class="itf".*?</table>', html, re.S)), re.S)
                 got.append(([unescape(k) for k, _ in rows],
-                            [unescape(re.search(r'data-xr="([^"]*)"', row)[1]) for _, row in rows]))
+                            [unescape(m[1]) if (m := re.search(r'data-xr="([^"]*)"', row)) else None
+                             for _, row in rows]))
             bx = next(b for p, b in idx.blocks.items() if p.replace('\\', '/').endswith(rel))
             viewer, report = (dict(zip(*g)) for g in got)          # the viewer opens a UDT's members, the report not
             case.assertLessEqual(report.items(), viewer.items(), blk.name)
