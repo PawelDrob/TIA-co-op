@@ -1625,7 +1625,7 @@ class ProjectIndex:
         self.fb_instances = {}           # fb_path -> [(device, db_name, db_bx, prefix_segs, display_prefix)]
         self._passed = {}                # name_lower of a PLC tag or DB -> [(caller_bx, CallSite)] it is passed on at
         self._resolved = {}              # what _resolve_block was asked -> its answer, until a block is added
-        self._elements = {}              # path -> (BlockXref, its _firsts, its _started), read once a block
+        self._elements = {}              # path -> (BlockXref, its _firsts, its _shown), read once a block
 
     @classmethod
     def from_snapshot(cls, snap):
@@ -1916,7 +1916,8 @@ class ProjectIndex:
         """The key of the row bx's interface table shows a member in, by an operand's segs and slice (row_of)."""
         held = self._elements.get(bx.path)
         if held is None or held[0] is not bx:                           # a block read again
-            held = self._elements[bx.path] = (bx, _firsts(bx), _started(bx))
+            firsts = _firsts(bx)
+            held = self._elements[bx.path] = (bx, firsts, _shown(firsts, _started(bx)))
         return _key_of(bx, row_of(*held[1:], segs), sl)
 
     def _lookup_member_path(self, bx, segs):
@@ -2607,32 +2608,43 @@ def _started(bx):
 def _element_segs(bx, members):
     """The segs of the array elements a block's interface table shows, each with the members under it (iface._tree):
     the first element of an array of struct the block declares, nested ones in it too, and each element a start value
-    names (_started), also for every element, as a click on its row asks (iface.html). members: the segs of every
-    member collect_block_keys finds, which hold no element."""
-    firsts = _firsts(bx)
+    names (_started), as its row has it (row_of) and for every element, as a click on its row asks (iface.html).
+    members: the segs of every member collect_block_keys finds, which hold no element."""
+    firsts, started = _firsts(bx), _started(bx)
+    shown = _shown(firsts, started)
     out = {_with_firsts(firsts, segs) for segs in members}
     out |= {_with_firsts(firsts, segs) + (_every(seg),) for segs, seg in firsts.items() if segs in members}
-    for element, struct in _started(bx).items():
+    for element, has_members in started.items():
         fields = tuple(seg for seg in element if seg[0] == 'f')          # its array's
         every = tuple(_every(seg) if seg[0] == 'i' else seg for seg in element)
-        for at in (element, every) if struct else (element,):
+        for at in {element, row_of(firsts, shown, element)} | ({every} if has_members else set()):
             out.add(at)
             out.update(at + segs[len(fields):] for segs in members
                        if len(segs) > len(fields) and segs[:len(fields)] == fields)
     return out
 
 
-def row_of(firsts, started, segs):
+def _shown(firsts, started):
+    """{segs of an array as its row has them (row_of): [the index segment of each element of it a start value names,
+    with members under it, in the order of the start values]} of a block (firsts: its _firsts, started: its _started)."""
+    out = {}
+    for element in sorted((e for e, has_members in started.items() if has_members), key=len):   # its own arrays first
+        out.setdefault(row_of(firsts, out, element[:-1]), []).append(element[-1])
+    return out
+
+
+def row_of(firsts, shown, segs):
     """The segs of the row a block's interface table shows a member in, by the segs of an operand (a DB's from its
     root, a block's from its own member), where a jump to it goes: for each element of an array of struct or of a UDT
-    its own row where a start value names it (started, _started), else the first element's (firsts, _firsts), which
-    stands for every element, else the first a start value names; else as the operand has it, a row the table may not
-    show."""
+    its own row where a start value names it (shown, _shown), else the first element's (firsts, _firsts), which stands
+    for every element, else the first a start value names; else as the operand has it, a row the table may not show.
+    An element a start value names shows no first element of an array inside it."""
     out = ()
     for seg in segs:
         if seg[0] == 'i':
-            first = firsts.get(tuple(s for s in out if s[0] == 'f'))
-            own = [e[-1] for e, struct in started.items() if struct and e[:-1] == out]
+            in_firsts = all(s == _every(s) for s in out if s[0] == 'i')
+            first = firsts.get(tuple(s for s in out if s[0] == 'f')) if in_firsts else None
+            own = shown.get(out, ())
             if first is not None and (seg == first or seg not in own):
                 seg = _every(first)
             elif own and seg not in own:

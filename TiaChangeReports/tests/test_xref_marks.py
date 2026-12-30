@@ -236,12 +236,27 @@ BEGIN
     levels[2] := 5;
 END_DATA_BLOCK
 ''',
+    'plc/blocks/GridDb.s7dcl': '''{ S7_BlockNumber := "10" }
+DATA_BLOCK "GridDb"
+    VAR
+        grid : Array[1..2] of STRUCT
+            row : Array[1..3] of STRUCT
+                on : Bool;
+            END_STRUCT;
+        END_STRUCT;
+    END_VAR
+BEGIN
+    grid[1].row[2].on := TRUE;
+    grid[2].row[3].on := TRUE;
+END_DATA_BLOCK
+''',
     'plc/blocks/Uses.s7dcl': '''{ S7_BlockNumber := "9" }
 FUNCTION "Uses" : Void
     { S7_Language := "SCL" }
     NETWORK
         "LaneDb".cells[2].on := "LaneDb".cells[3].on AND "LaneDb".lanes[2].q AND "BayInst".statService[1].Jog
-            AND "OneLane".slot[0].full AND "LaneDb".grid[2].row[2].on AND "LaneDb".levels[3] > 0;
+            AND "OneLane".slot[0].full AND "LaneDb".grid[2].row[2].on AND "LaneDb".levels[3] > 0
+            AND "GridDb".grid[1].row[2].on AND "GridDb".grid[2].row[1].on AND "GridDb".grid[1].row[3].on;
     END_NETWORK
 END_FUNCTION
 ''',
@@ -274,7 +289,7 @@ class Rows(unittest.TestCase):
         found by, and every element under its name, the viewer's table (whole) and the report's alike."""
         pages, idx = _element_pages(self)
         for name, (rows, clicks, bx) in pages.items():
-            if bx.kind == 'TYPE':               # a UDT's own page asks the index for none of its rows (459)
+            if bx.kind == 'TYPE':               # a UDT's own page asks the index for none of its rows
                 continue
             with self.subTest(name):
                 self.assertEqual([k for k in rows + clicks if k not in xref.collect_block_keys(bx, idx)], [])
@@ -363,17 +378,20 @@ class EveryElement(unittest.TestCase):
                 self.assertEqual(_ops(self.query(key, block)), want)
 
     def test_no_use_an_element_has_is_hidden_from_its_rows_list(self):
-        """Every key the page holds for an element of an array (each a use names, the variable index's): each of its
-        uses is in the list of the row the table shows the member in."""
+        """Every key a page holds for an element of an array (each a use names, the variable index's), a DB's from any
+        page: each of its uses is in the list of the row the table shows the member in."""
+        held = {(name, key) for name, (_, _, bx) in self.pages.items() if bx.kind != 'TYPE'
+                for key in xref.collect_block_keys(bx, self.idx)}
+        checked = 0
         for block, (_, clicks, bx) in self.pages.items():
-            if bx.kind == 'TYPE':
-                continue
-            for key in xref.collect_block_keys(bx, self.idx):
+            for name, key in held:
                 every = re.sub(r'\[[^\]]*\]', lambda m: '[%s]' % ','.join('*' * (m[0].count(',') + 1)), key)
-                if every == key or every not in clicks:
+                if every == key or every not in clicks or key.startswith('#') and name != block:
                     continue
+                checked += 1
                 with self.subTest(key):
                     self.assertLessEqual(set(_ops(self.query(key, block))), set(_ops(self.query(every, block))))
+        self.assertGreater(checked, 20)
 
     def test_a_jump_from_a_use_of_any_element_opens_the_row_the_table_shows(self):
         for block, op, want in (
@@ -386,7 +404,10 @@ class EveryElement(unittest.TestCase):
                 ('Uses', '"LaneDb".grid[2].row[2].on', '"lanedb".grid[*].row[*].on'),
                 ('Uses', '"LaneDb".lanes[2].q', '"lanedb".lanes[1].q'),            # the one element the table shows
                 ('Uses', '"BayInst".statService[1].Jog', '"bayinst".statservice[2].jog'),
-                ('Uses', '"OneLane".slot[0].full', '"onelane".slot[2].full')):
+                ('Uses', '"OneLane".slot[0].full', '"onelane".slot[2].full'),
+                ('Uses', '"GridDb".grid[1].row[2].on', '"griddb".grid[*].row[2].on'),   # inside the first element
+                ('Uses', '"GridDb".grid[1].row[3].on', '"griddb".grid[*].row[*].on'),
+                ('Uses', '"GridDb".grid[2].row[1].on', '"griddb".grid[2].row[3].on')):  # no first element in [2]
             with self.subTest(op):
                 d = self.query(xref.operand_key(op), block).definition
                 self.assertEqual(d.member_key, want)

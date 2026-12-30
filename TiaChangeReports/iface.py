@@ -71,14 +71,14 @@ class Inner(Member):
     value (inherited, shown gray) and attributes from the UDT when the input holds it; up: the accessible,
     writable and visible of its parent, which limit its own; decl: the member as the UDT declares it, whose
     children are the members of a struct (or of an array element's struct) in the UDT; under_in_out: opened under an
-    in-out (the viewer's _unfold), every box empty, as the in-out's own; first: the first element of an array of
+    in-out (the viewer's _unfold), every box empty, as the in-out's own; is_first: the first element of an array of
     struct (_elements), which stands for every element of its array."""
     inherited: Optional[str] = None
     dflt: Optional[str] = None
     up: tuple = (True, True, True)
     decl: Optional[Member] = None
     under_in_out: bool = False
-    first: bool = False
+    is_first: bool = False
 
 
 def tia_type(t):
@@ -207,7 +207,7 @@ def _elements(node, types):
             m.decl = Member(m.name, m.type, children=copy.deepcopy(m.children))
             el = _new_inner(m, key, types, None)
             el.section, el.children, m.children = m.section, m.children, {key: el}   # also a UDT's or Temp
-            el.first = True
+            el.is_first = True
         _elements(m, types)
 
 
@@ -938,7 +938,7 @@ def _keys(rs, parents, db):
     a block's own (None). A member under an element of an array of struct or of a UDT asks the uses of every element:
     of the first element, the row a jump from an element without a row of its own finds, and of one a start value names,
     whose row is found by its own index (xref.row_of)."""
-    firsts = {r.path for r in rs if getattr(r.m, 'first', False)}
+    firsts = {r.path for r in rs if getattr(r.m, 'is_first', False)}
     elements = {p for p in parents if len(p) > 1 and p[-1].startswith(p[-2] + '[')}       # with members under
     return {r.path: (xref_marks.member_key(r.path, db, elements), xref_marks.member_key(r.path, db, firsts))
             for r in rs}
