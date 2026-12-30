@@ -16,8 +16,10 @@ A mark is (start, end, key, title) in the text it stands in; title None: no tool
                           the side has no colours (toks None)
   in_lines(texts)         a ladder operand drawn in lines (render_lad): where its marks fall in each, [] for each where
                           the operand has no more than one part, as its group (class xr, key) is the mark then
-  member_key(path, db)    an interface row's: path its names as the table shows them, an array element after its
-                          array ('arr', 'arr[0]', 'v': #arr[0].v); db the DB's name or None (#)
+  member_key(path, db, every)
+                          an interface row's: path its names as the table shows them, an array element after its
+                          array ('arr', 'arr[0]', 'v': #arr[0].v); db the DB's name or None (#); every, the paths of
+                          the elements that stand for every element of their array, their index '*' (#arr[*].v)
   tag_key(name)           a PLC tag's or user constant's"""
 import re
 
@@ -34,6 +36,7 @@ _OPERAND = re.compile(r'#%s%s|"(?:[^"]|"")*"%s|%%[IQMEA](?:[XBWDL]\d+(?:\.\d+)?|
                       r'%%DB\d+\.DB[XBWD]\d+(?:\.\d+)?' % (_NAME, _MORE, _MORE), re.I)
 _STARTS = ('operand', 'local constant', 'block call')       # the kinds of a token an operand starts with in SCL
 _QUOTE_HEAD = re.compile(r'^[^\[].*?(?=(?:\[[^\]]*\])*$)')    # a member's name before the indexes of an element
+_INDEX = re.compile(r'\[[^\]]*\]$')                           # an element's index, after its array's name
 
 
 def _names(op):
@@ -143,9 +146,11 @@ def in_lines(texts):
     return out
 
 
-def member_key(path, db=None):
+def member_key(path, db=None, every=()):
     names = []
     for k, part in enumerate(path):
+        if tuple(path[:k + 1]) in every:                    # its index '*' in each place
+            part = _INDEX.sub(lambda m: '[%s]' % ','.join('*' * (m.group().count(',') + 1)), part)
         name = _QUOTE_HEAD.sub(lambda m: quoted(m.group()), part, count=1)
         if k and part.startswith(path[k - 1] + '['):        # an element stands for its array: ('arr', 'arr[0]')
             names[-1] = name

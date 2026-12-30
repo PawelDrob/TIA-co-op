@@ -250,8 +250,8 @@ class SearchAnArrayElement(Browsed):
         """The key of the row the interface table shows it in: under the first element (xref.row_keys)."""
         self.put(MARKS, ELEMENTS)
         self.assertEqual([(h['label'], h['member']) for h in self.find('jog') + self.find('full') + self.find('cells on')],
-                         [('statService.Jog', '#statservice[1].jog'), ('slot.full', '#slot[0].full'),
-                          ('cells.on', '"lanedb".cells[1].on')])
+                         [('statService.Jog', '#statservice[*].jog'), ('slot.full', '#slot[*].full'),
+                          ('cells.on', '"lanedb".cells[*].on')])
 
     def test_a_member_of_its_type_in_an_array_of_struct_opens_its_row(self):
         self.put(MARKS, ELEMENTS, {'plc/blocks/Rack.s7dcl': '{ S7_BlockNumber := "9" }\nFUNCTION_BLOCK "Rack"\n'
@@ -261,7 +261,8 @@ class SearchAnArrayElement(Browsed):
             pass
         got = self.ask('project_uses', path='plc/types/typeLane.s7dcl')['usedIn']
         self.assertEqual(sorted((h['label'], h['member']) for h in got), [
-            ('Bay.lane', '#lane'), ('LaneDb.lanes', '"lanedb".lanes'), ('Rack.bays.lane', '#bays[1].lane')])
+            ('Bay.lane', '#lane'), ('Bay.motors', '#motors'), ('LaneDb.lanes', '"lanedb".lanes'),
+            ('Rack.bays.lane', '#bays[*].lane')])
 
 
 class SearchAQuotedName(Browsed):

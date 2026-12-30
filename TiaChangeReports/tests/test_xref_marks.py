@@ -6,7 +6,7 @@ import unittest
 from html import unescape
 from unittest import mock
 
-from TiaChangeReports import packed, page, scl_colours, xref, xref_marks
+from TiaChangeReports import iface, packed, page, scl_colours, xref, xref_marks
 from TiaChangeReports.compare import Callees
 from TiaChangeReports.s7dcl import Network, parse_block
 from TiaChangeReports.source import FolderSnapshot
@@ -204,10 +204,15 @@ FUNCTION_BLOCK "Bay"
             END_STRUCT;
         END_STRUCT;
         lane : _.typeLane;
+        cb : Array[_.FIRST..3] of STRUCT
+            x : Bool;
+        END_STRUCT;
+        motors : Array[1..2] of _.typeLane;
     END_VAR
     { S7_Language := "SCL" }
     NETWORK
         #statService[2].Jog := #statService[#i].Sub[0, 1].b;
+        #cb[2].x := #motors[2].q;
     END_NETWORK
 END_FUNCTION_BLOCK
 ''',
@@ -218,11 +223,27 @@ DATA_BLOCK "LaneDb"
         cells : Array[1..3] of STRUCT
             on : Bool;
         END_STRUCT;
+        grid : Array[_.FIRST..2] of STRUCT
+            row : Array[1..2] of STRUCT
+                on : Bool;
+            END_STRUCT;
+        END_STRUCT;
+        levels : Array[1..3] of Int;
     END_VAR
 BEGIN
     lanes[1].q := TRUE;
     cells[3].on := TRUE;
+    levels[2] := 5;
 END_DATA_BLOCK
+''',
+    'plc/blocks/Uses.s7dcl': '''{ S7_BlockNumber := "9" }
+FUNCTION "Uses" : Void
+    { S7_Language := "SCL" }
+    NETWORK
+        "LaneDb".cells[2].on := "LaneDb".cells[3].on AND "LaneDb".lanes[2].q AND "BayInst".statService[1].Jog
+            AND "OneLane".slot[0].full AND "LaneDb".grid[2].row[2].on AND "LaneDb".levels[3] > 0;
+    END_NETWORK
+END_FUNCTION
 ''',
     'plc/blocks/OneLane.s7dcl': '{ S7_BlockNumber := "7" }\nDATA_BLOCK "OneLane" : _.typeLane\nBEGIN\n'
                                 '    slot[2].full := TRUE;\nEND_DATA_BLOCK\n',
@@ -242,37 +263,150 @@ class Rows(unittest.TestCase):
             with self.subTest(path):
                 self.assertEqual(xref_marks.member_key(path, db), want)
 
-    def test_the_index_holds_each_key_a_row_gives(self):
-        """The rows of array elements: the first of an array of struct, one a start value names, with the members
-        under each. A click asks the page's data for the key of its row, and a jump finds the row by it."""
-        with tempfile.TemporaryDirectory() as d:
-            _write_tree(d, ELEMENTS)
-            snap, written = FolderSnapshot(d), {}
-            idx, callees = xref.ProjectIndex.from_snapshot(snap), Callees(snap)
-            for rel in snap.paths():
-                blk = parse_block(snap.load(rel))
-                blk.callees = callees.at(rel)
-                tables = re.findall(r'<table class="itf".*?</table>',
-                                    view.block_html(blk, snap.load(rel), rel, d, xref=True), re.S)
-                written[blk.name] = [unescape(k) for k in re.findall(r'data-row-xr="([^"]*)"', ''.join(tables))]
-                bx = next(b for p, b in idx.blocks.items() if p.replace('\\', '/').endswith(rel))
-                if blk.kind == 'TYPE':          # a UDT's own page asks the index for none of its rows
-                    continue
-                with self.subTest(blk.name):
-                    self.assertEqual([k for k in written[blk.name] if k not in xref.collect_block_keys(bx, idx)], [])
-        self.assertEqual(written['Bay'], ['#statservice', '#statservice[1]', '#statservice[1].jog',
-                                          '#statservice[1].sub', '#statservice[1].sub[-1,0]',
-                                          '#statservice[1].sub[-1,0].b', '#lane', '#lane.q', '#lane.slot'])
-        self.assertEqual(written['LaneDb'], ['"lanedb".lanes', '"lanedb".lanes[1]', '"lanedb".lanes[1].q',
-                                             '"lanedb".lanes[1].slot', '"lanedb".cells', '"lanedb".cells[1]',
-                                             '"lanedb".cells[1].on', '"lanedb".cells[3]', '"lanedb".cells[3].on'])
-        self.assertEqual(written['BayInst'], ['"bayinst".statservice', '"bayinst".statservice[2]',
-                                              '"bayinst".statservice[2].jog'])
-        self.assertEqual(written['OneLane'], ['"onelane".slot', '"onelane".slot[2]', '"onelane".slot[2].full'])
-
     def test_a_tag_row(self):
         self.assertEqual([xref_marks.tag_key(n) for n in ('Drive1_Run', ' Tag 1 ', '', 'a"b')],
                          ['"drive1_run"', '"tag 1"', None, '"a""b"'])
+
+    def test_the_index_holds_each_key_a_row_gives(self):
+        """The rows of array elements: the first of an array of struct, one a start value names, with the members
+        under each. A click asks the page's data for the key on its name, and a jump finds the row by its own: the
+        first element's both [*], as it stands for every element, an element a start value names its own index to be
+        found by, and every element under its name, the viewer's table (whole) and the report's alike."""
+        pages, idx = _element_pages(self)
+        for name, (rows, clicks, bx) in pages.items():
+            if bx.kind == 'TYPE':               # a UDT's own page asks the index for none of its rows (459)
+                continue
+            with self.subTest(name):
+                self.assertEqual([k for k in rows + clicks if k not in xref.collect_block_keys(bx, idx)], [])
+        self.assertEqual(pages['Bay'][0], ['#statservice', '#statservice[*]', '#statservice[*].jog',
+                                           '#statservice[*].sub', '#statservice[*].sub[*,*]',
+                                           '#statservice[*].sub[*,*].b', '#lane', '#lane.q', '#lane.slot', '#cb',
+                                           '#cb[*]', '#cb[*].x', '#motors'])
+        self.assertEqual(pages['LaneDb'][0], ['"lanedb".lanes', '"lanedb".lanes[1]', '"lanedb".lanes[1].q',
+                                              '"lanedb".lanes[1].slot', '"lanedb".cells', '"lanedb".cells[*]',
+                                              '"lanedb".cells[*].on', '"lanedb".cells[3]', '"lanedb".cells[3].on',
+                                              '"lanedb".grid', '"lanedb".grid[*]', '"lanedb".grid[*].row',
+                                              '"lanedb".grid[*].row[*]', '"lanedb".grid[*].row[*].on',
+                                              '"lanedb".levels', '"lanedb".levels[2]'])
+        self.assertEqual(pages['LaneDb'][1], ['"lanedb".lanes', '"lanedb".lanes[*]', '"lanedb".lanes[*].q',
+                                              '"lanedb".lanes[*].slot', '"lanedb".cells', '"lanedb".cells[*]',
+                                              '"lanedb".cells[*].on', '"lanedb".cells[*]', '"lanedb".cells[*].on',
+                                              '"lanedb".grid', '"lanedb".grid[*]', '"lanedb".grid[*].row',
+                                              '"lanedb".grid[*].row[*]', '"lanedb".grid[*].row[*].on',
+                                              '"lanedb".levels', '"lanedb".levels[2]'])     # no member: its own
+        self.assertEqual(pages['BayInst'][0], ['"bayinst".statservice', '"bayinst".statservice[2]',
+                                               '"bayinst".statservice[2].jog'])
+        self.assertEqual(pages['BayInst'][1], ['"bayinst".statservice', '"bayinst".statservice[*]',
+                                               '"bayinst".statservice[*].jog'])
+        self.assertEqual(pages['OneLane'][0], ['"onelane".slot', '"onelane".slot[2]', '"onelane".slot[2].full'])
+        self.assertEqual(pages['OneLane'][1], ['"onelane".slot', '"onelane".slot[*]', '"onelane".slot[*].full'])
+
+
+def _element_pages(case):
+    """({block name: (the keys a jump finds its rows by, the keys a click on their names asks, its BlockXref)}, the
+    ProjectIndex) of ELEMENTS: the rows of the viewer's table (whole), each row the report shows checked to have the
+    same keys."""
+    out = {}
+    with tempfile.TemporaryDirectory() as d:
+        _write_tree(d, ELEMENTS)
+        snap = FolderSnapshot(d)
+        idx, callees = xref.ProjectIndex.from_snapshot(snap), Callees(snap)
+        for rel in snap.paths():
+            blk = parse_block(snap.load(rel))
+            blk.callees = callees.at(rel)
+            got = []
+            for html in (view.block_html(blk, snap.load(rel), rel, d, xref=True), iface.html(None, blk, xref=True)):
+                rows = re.findall(r'<tr[^>]*data-row-xr="([^"]*)"[^>]*>(.*?)</tr>',
+                                  ''.join(re.findall(r'<table class="itf".*?</table>', html, re.S)), re.S)
+                got.append(([unescape(k) for k, _ in rows],
+                            [unescape(re.search(r'data-xr="([^"]*)"', row)[1]) for _, row in rows]))
+            bx = next(b for p, b in idx.blocks.items() if p.replace('\\', '/').endswith(rel))
+            viewer, report = (dict(zip(*g)) for g in got)          # the viewer opens a UDT's members, the report not
+            case.assertLessEqual(report.items(), viewer.items(), blk.name)
+            out[blk.name] = got[0] + (bx,)
+    return out, idx
+
+
+def _ops(res):
+    return sorted((h.block_name, h.network, h.operand) for h in res.hits)
+
+
+class EveryElement(unittest.TestCase):
+    """A member of an array of struct or of a UDT, in a block's interface and a global DB, an instance DB and a DB of a
+    UDT, in arrays inside arrays, with a numeric and a constant lower bound: a click on its row lists the uses of every
+    element, each by the operand that names its element, and a jump from a use of any element opens the row the table
+    shows for it. A click on an operand in the code lists that element's uses, and a variable index's, as before."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pages, cls.idx = _element_pages(cls())
+        cls.path = {bx.name: bx.path for _, _, bx in cls.pages.values()}
+
+    def query(self, key, block):
+        return self.idx.query(key, block_path=self.path[block] if key.startswith('#') else None,
+                              device=self.idx.blocks[self.path[block]].device)
+
+    def test_a_click_on_a_member_lists_the_uses_of_every_element(self):
+        JOG = [('Bay', 1, '#statService[2].Jog'), ('Uses', 1, '"BayInst".statService[1].Jog')]
+        for block, key, want in (
+                ('Bay', '#statservice[*].jog', JOG),                    # and through its instance DB
+                ('Bay', '#statservice[*].sub[*,*].b', [('Bay', 1, '#statService[#i].Sub[0,1].b')]),
+                ('Bay', '#cb[*].x', [('Bay', 1, '#cb[2].x')]),
+                ('LaneDb', '"lanedb".cells[*].on', [('Uses', 1, '"LaneDb".cells[2].on'),
+                                                    ('Uses', 1, '"LaneDb".cells[3].on')]),
+                ('LaneDb', '"lanedb".lanes[*].q', [('Uses', 1, '"LaneDb".lanes[2].q')]),
+                ('LaneDb', '"lanedb".grid[*].row[*].on', [('Uses', 1, '"LaneDb".grid[2].row[2].on')]),
+                ('BayInst', '"bayinst".statservice[*].jog', JOG),
+                ('OneLane', '"onelane".slot[*].full', [('Uses', 1, '"OneLane".slot[0].full')])):
+            with self.subTest(key):
+                self.assertIn(key, self.pages[block][1])
+                self.assertEqual(_ops(self.query(key, block)), want)
+
+    def test_no_use_an_element_has_is_hidden_from_its_rows_list(self):
+        """Every key the page holds for an element of an array (each a use names, the variable index's): each of its
+        uses is in the list of the row the table shows the member in."""
+        for block, (_, clicks, bx) in self.pages.items():
+            if bx.kind == 'TYPE':
+                continue
+            for key in xref.collect_block_keys(bx, self.idx):
+                every = re.sub(r'\[[^\]]*\]', lambda m: '[%s]' % ','.join('*' * (m[0].count(',') + 1)), key)
+                if every == key or every not in clicks:
+                    continue
+                with self.subTest(key):
+                    self.assertLessEqual(set(_ops(self.query(key, block))), set(_ops(self.query(every, block))))
+
+    def test_a_jump_from_a_use_of_any_element_opens_the_row_the_table_shows(self):
+        for block, op, want in (
+                ('Bay', '#statService[2].Jog', '#statservice[*].jog'),
+                ('Bay', '#statService[#i].Sub[0, 1].b', '#statservice[*].sub[*,*].b'),
+                ('Bay', '#cb[2].x', '#cb[*].x'),
+                ('Uses', '"LaneDb".cells[2].on', '"lanedb".cells[*].on'),
+                ('Uses', '"LaneDb".cells[1].on', '"lanedb".cells[*].on'),
+                ('Uses', '"LaneDb".cells[3].on', '"lanedb".cells[3].on'),          # its own row, a start value's
+                ('Uses', '"LaneDb".grid[2].row[2].on', '"lanedb".grid[*].row[*].on'),
+                ('Uses', '"LaneDb".lanes[2].q', '"lanedb".lanes[1].q'),            # the one element the table shows
+                ('Uses', '"BayInst".statService[1].Jog', '"bayinst".statservice[2].jog'),
+                ('Uses', '"OneLane".slot[0].full', '"onelane".slot[2].full')):
+            with self.subTest(op):
+                d = self.query(xref.operand_key(op), block).definition
+                self.assertEqual(d.member_key, want)
+                self.assertIn(want, self.pages[d.object_name][0])
+
+    def test_an_element_no_row_shows_jumps_to_none(self):
+        """An array of a UDT in an FB shows no element, and an array of Int only the one a start value names: no row
+        to open, as before."""
+        for block, op, want in (('Bay', '#motors[2].q', '#motors[2].q'),
+                                ('Uses', '"LaneDb".levels[3]', '"lanedb".levels[3]')):
+            with self.subTest(op):
+                d = self.query(xref.operand_key(op), block).definition
+                self.assertEqual(d.member_key, want)
+                self.assertNotIn(want, self.pages[d.object_name][0])
+
+    def test_a_click_on_an_operand_in_the_code_lists_its_element(self):
+        self.assertEqual(_ops(self.query('#statservice[2].jog', 'Bay')), [('Bay', 1, '#statService[2].Jog')])
+        self.assertEqual(_ops(self.query('"lanedb".cells[3].on', 'Uses')), [('Uses', 1, '"LaneDb".cells[3].on')])
+        self.assertEqual(_ops(self.query('#statservice[*].sub[0,1].b', 'Bay')),
+                         [('Bay', 1, '#statService[#i].Sub[0,1].b')])
 
 
 MARK = re.compile(r'data-xr=|class="[^"]*\bxr\b')

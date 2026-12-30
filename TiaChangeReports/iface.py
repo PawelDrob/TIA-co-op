@@ -71,12 +71,14 @@ class Inner(Member):
     value (inherited, shown gray) and attributes from the UDT when the input holds it; up: the accessible,
     writable and visible of its parent, which limit its own; decl: the member as the UDT declares it, whose
     children are the members of a struct (or of an array element's struct) in the UDT; under_in_out: opened under an
-    in-out (the viewer's _unfold), every box empty, as the in-out's own."""
+    in-out (the viewer's _unfold), every box empty, as the in-out's own; first: the first element of an array of
+    struct (_elements), which stands for every element of its array."""
     inherited: Optional[str] = None
     dflt: Optional[str] = None
     up: tuple = (True, True, True)
     decl: Optional[Member] = None
     under_in_out: bool = False
+    first: bool = False
 
 
 def tia_type(t):
@@ -205,6 +207,7 @@ def _elements(node, types):
             m.decl = Member(m.name, m.type, children=copy.deepcopy(m.children))
             el = _new_inner(m, key, types, None)
             el.section, el.children, m.children = m.section, m.children, {key: el}   # also a UDT's or Temp
+            el.first = True
         _elements(m, types)
 
 
@@ -859,11 +862,10 @@ def html(bblock, ablock, whole=False, db=None, xref=False):
     whole, every member open, every member of a UDT type opened onto the UDT's members, from its file, and a DB of an
     FB or UDT (db not None: the retain the DB sets itself) with every member of it; an arrow only where something
     opens (the viewer's one block, compared with itself). xref: each member's name marked for its cross-references,
-    and its row given its key (data-row-xr), where a jump to the member finds it (xref_marks.member_key)."""
+    and its row given its key (data-row-xr), where a jump to the member finds it (xref_marks.member_key, _keys)."""
     rs = block_rows(bblock, ablock, unfold=whole, db=db)
     blk = ablock or bblock
     kind = blk.kind if blk else ''
-    owner = (blk.name if kind == 'DATA_BLOCK' else None) if xref and blk else False
     vhead, has_retain, has_attrs = _columns(kind)
     safety = kind != 'TYPE' and f_block(blk.props)      # an F-DB or F-FB
     ncols = 4 + has_retain + 4 * has_attrs
@@ -872,6 +874,7 @@ def html(bblock, ablock, whole=False, db=None, xref=False):
         if r.state != 'same':
             keep.update(r.path[:k] for k in range(1, len(r.path) + 1))    # the row and its parents
     parents = {r.path[:-1] for r in rs}
+    keys = _keys(rs, parents, blk.name if kind == 'DATA_BLOCK' else None) if xref and blk else {}
     parts, folds = [], False
     if keep:
         body = ['<tr class="hd"><td>Name</td><td>Data type</td><td>%s</td>%s%s<td>Comment</td></tr>'
@@ -894,11 +897,11 @@ def html(bblock, ablock, whole=False, db=None, xref=False):
                         j += 1
                     body.append(_skip(j - k, ncols, top + len(r.path) - 1,
                                       top + min(len(x.path) for x in srows[k:j]) - 1))
-                    body += [_row(x, 'ctx', top, parents, kind, has_retain, has_attrs, safety, owner=owner)
+                    body += [_row(x, 'ctx', top, parents, kind, has_retain, has_attrs, safety, keys=keys.get(x.path))
                              for x in srows[k:j]]
                     k = j
                     continue
-                body.append(_row(r, '', top, parents, kind, has_retain, has_attrs, safety, whole, owner))
+                body.append(_row(r, '', top, parents, kind, has_retain, has_attrs, safety, whole, keys.get(r.path)))
                 k += 1
         parts.append('<table class="itf"%s>%s</table>' % (' data-folds' if folds else '', ''.join(body)))
     return ''.join(parts)
@@ -930,12 +933,23 @@ def _opened(r):
     return isinstance(r.m, Inner) and len(r.path) > 1
 
 
-def _row(r, ctx, top, parents, kind, has_retain, has_attrs, safety=False, whole=False, owner=False):
-    """owner: the name of the DB the member is of, None for a block's own (#), False: no marks."""
+def _keys(rs, parents, db):
+    """{path: (the key a click on its name asks, the key of its row)} of each row (_row), of a member of the DB db or of
+    a block's own (None). A member under an element of an array of struct or of a UDT asks the uses of every element:
+    of the first element, the row a jump from an element without a row of its own finds, and of one a start value names,
+    whose row is found by its own index (xref.row_of)."""
+    firsts = {r.path for r in rs if getattr(r.m, 'first', False)}
+    elements = {p for p in parents if len(p) > 1 and p[-1].startswith(p[-2] + '[')}       # with members under
+    return {r.path: (xref_marks.member_key(r.path, db, elements), xref_marks.member_key(r.path, db, firsts))
+            for r in rs}
+
+
+def _row(r, ctx, top, parents, kind, has_retain, has_attrs, safety=False, whole=False, keys=None):
+    """keys: (the key a click on its name asks, the key of its row) (_keys), None: no marks."""
     cls = ' '.join(x for x in ({'added': 'ins', 'removed': 'del', 'changed': 'chg', 'moved': 'mov',
                                 'same': ''}[r.state], ctx) if x)
     depth = len(r.path)
-    key = xref_marks.member_key(r.path, owner) if owner is not False else None
+    key, row_key = keys or (None, None)
     name = escape(r.path[-1])
     if 'name' in r.changes:
         name = _both(escape(r.bpath[-1]), name, key=key)
@@ -968,5 +982,5 @@ def _row(r, ctx, top, parents, kind, has_retain, has_attrs, safety=False, whole=
         cells += [_td(_cell(r, lambda m, i=i: _boxes(m, safety)[i], bool({'attrs', 'section', 'type'} & r.changes)),
                       False, 'c') for i in range(4)]
     cells.append('<td>%s</td>' % _cell(r, _comment_html, 'comment' in r.changes))
-    return '<tr%s%s>%s</tr>' % (' class="%s"' % cls if cls else '', ' data-row-xr="%s"' % escape(key) if key else '',
-                                ''.join(cells))
+    return '<tr%s%s>%s</tr>' % (' class="%s"' % cls if cls else '',
+                                ' data-row-xr="%s"' % escape(row_key) if row_key else '', ''.join(cells))

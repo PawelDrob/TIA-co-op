@@ -115,40 +115,56 @@ class AnArrayElement(unittest.TestCase):
             _write_tree(d, ELEMENTS)
             got = held(view.program_page(d)[0])
         self.assertEqual([m[::3] for m in got['Bay']['m'][:5]], [
-            ['statService', '#statservice'], ['statService.Jog', '#statservice[1].jog'],
-            ['statService.Sub', '#statservice[1].sub'], ['statService.Sub.b', '#statservice[1].sub[-1,0].b'],
+            ['statService', '#statservice'], ['statService.Jog', '#statservice[*].jog'],
+            ['statService.Sub', '#statservice[*].sub'], ['statService.Sub.b', '#statservice[*].sub[*,*].b'],
             ['lane', '#lane']])
         self.assertEqual([m[::3] for m in got['LaneDb']['m']], [
-            ['lanes', '"lanedb".lanes'], ['cells', '"lanedb".cells'], ['cells.on', '"lanedb".cells[1].on']])
+            ['lanes', '"lanedb".lanes'], ['cells', '"lanedb".cells'], ['cells.on', '"lanedb".cells[*].on'],
+            ['grid', '"lanedb".grid'],
+            ['grid.row', '"lanedb".grid[*].row'], ['grid.row.on', '"lanedb".grid[*].row[*].on'],
+            ['levels', '"lanedb".levels']])
         self.assertEqual([m[::3] for m in got['typeLane']['m']], [
-            ['q', '#q'], ['slot', '#slot'], ['slot.full', '#slot[0].full']])
+            ['q', '#q'], ['slot', '#slot'], ['slot.full', '#slot[*].full']])
 
 
 class AnArrayElementOnThePage(OnThePage):
     def test_its_row_and_its_member_found_open_their_list_and_jump_to_the_row(self):
-        """A click on the row of an element and of a member under it, and on the member found: the list of what the
-        index holds (no "no entry"), and Declared in opens the row."""
+        """A click on the row of an element and of a member under it, and on the member found: the list of every
+        element's uses (no "no entry"), and Declared in opens the row. A click on a use of an element in the code: the
+        list of that element's, and Declared in opens the row the table shows it in, on the DB's page too."""
         with tempfile.TemporaryDirectory() as d:
             _write_tree(d, ELEMENTS)
             html = view.program_page(d)[0]
         got = self.do(ThePage.LOOK + """async function ask(act){act();
               await wait(function(){return !document.querySelector('.xrfs').hidden});
-              var out=[document.querySelector('.xrtit').textContent,document.querySelector('.xrlim').textContent];
+              var out=[document.querySelector('.xrtit').textContent,document.querySelector('.xrlim').textContent,
+                [].map.call(document.querySelectorAll('.xrfs tr.xrhit td:first-child'),
+                  function(td){return td.textContent})];
               document.querySelector('.xrdef').click();await wait(function(){return document.querySelector('.xr-flash')});
               var at=document.querySelector('.xr-flash');at.classList.remove('xr-flash');key('Escape');
               return out.concat(at.getAttribute('data-row-xr'))}
-            function row(k){var x=document.querySelector('section.blk.on table.itf .xr[data-xr="'+CSS.escape(k)+'"]');
+            function mark(sel,k){
+              var x=document.querySelector('section.blk.on '+sel+' .xr[data-xr="'+CSS.escape(k)+'"]');
               return function(){x.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))}}
+            function row(k){return mark('table.itf',k)}
             var out=[];await open('Bay');
-            for(var k of ['#statservice[1]','#statservice[1].jog','#statservice[1].sub[-1,0].b'])out.push(await ask(row(k)));
+            for(var k of ['#statservice[*]','#statservice[*].jog','#statservice[*].sub[*,*].b'])
+              out.push(await ask(row(k)));
             out.push(await ask(function(){look('statservice.jog');document.querySelectorAll('.lch li')[0].click()}));
-            await open('LaneDb');out.push(await ask(row('"lanedb".cells[3].on')));
+            await open('Bay');out.push(await ask(mark('table.scl','#statservice[2].jog')));
+            await open('LaneDb');out.push(await ask(mark('tr[data-row-xr="'+CSS.escape('"lanedb".cells[3].on')+'"]',
+              '"lanedb".cells[*].on')));
+            for(var k of ['"lanedb".cells[2].on','"lanedb".lanes[2].q']){
+              await open('Uses');out.push(await ask(mark('table.scl',k)))}
             return out""", html)
-        self.assertEqual([[t, 'No cross-reference entry' in lim, at] for t, lim, at in got], [
-            ['#statService[1]', False, '#statservice[1]'], ['#statService[1].Jog', False, '#statservice[1].jog'],
-            ['#statService[1].Sub[-1, 0].b', False, '#statservice[1].sub[-1,0].b'],
-            ['#statService[1].Jog', False, '#statservice[1].jog'],
-            ['"LaneDb".cells[3].on', False, '"lanedb".cells[3].on']])
+        self.assertEqual([[t, 'No cross-reference entry' in lim, len(hits), at] for t, lim, hits, at in got], [
+            ['#statService[*]', False, 3, '#statservice[*]'], ['#statService[*].Jog', False, 2, '#statservice[*].jog'],
+            ['#statService[*].Sub[*, *].b', False, 1, '#statservice[*].sub[*,*].b'],
+            ['#statService[*].Jog', False, 2, '#statservice[*].jog'],
+            ['#statService[2].Jog', False, 1, '#statservice[*].jog'],
+            ['"LaneDb".cells[*].on', False, 2, '"lanedb".cells[*].on'],
+            ['"LaneDb".cells[2].on', False, 1, '"lanedb".cells[*].on'],
+            ['"LaneDb".lanes[2].q', False, 1, '"lanedb".lanes[1].q']])
 
 
 QUOTED = {'plc/blocks/Lad.s7dcl': QUOTED_LAD, 'plc/tags/T.xml': table('T', tag('A"b', '%M0.0'), tag('a', '%M0.1'))}

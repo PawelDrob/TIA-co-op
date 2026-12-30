@@ -1625,6 +1625,7 @@ class ProjectIndex:
         self.fb_instances = {}           # fb_path -> [(device, db_name, db_bx, prefix_segs, display_prefix)]
         self._passed = {}                # name_lower of a PLC tag or DB -> [(caller_bx, CallSite)] it is passed on at
         self._resolved = {}              # what _resolve_block was asked -> its answer, until a block is added
+        self._elements = {}              # path -> (BlockXref, its _firsts, its _started), read once a block
 
     @classmethod
     def from_snapshot(cls, snap):
@@ -1844,7 +1845,7 @@ class ProjectIndex:
             if md is not None:
                 return DefinitionInfo(
                     kind='local', path=bx.path, object_name=bx.name, object_kind=bx.kind,
-                    object_number=bx.number, device=bx.device, member_key=tag.key(),
+                    object_number=bx.number, device=bx.device, member_key=self._row_key(bx, segs, tag.slice),
                     data_type=md.data_type, where=md.value, comment=md.comment, section=md.section,
                 )
             return None
@@ -1894,12 +1895,12 @@ class ProjectIndex:
                 return DefinitionInfo(
                     kind='db_member', path=db.path, object_name=db.name,
                     object_kind='IDB' if db.decl_type else 'DB', object_number=db.number,
-                    device=db.device, member_key=tag.key(),
+                    device=db.device, member_key=self._row_key(db, tag.segs, tag.slice),
                     data_type=md.data_type, where=md.value, comment=md.comment, section=md.section,
                 )
             return DefinitionInfo(
                 kind='db', path=db.path, object_name=db.name, object_kind='DB',
-                object_number=db.number, device=db.device, member_key=tag.key(),
+                object_number=db.number, device=db.device, member_key=self._row_key(db, tag.segs, tag.slice),
             )
         if td is not None:
             # UDT-typed PLC tag with member path ("MyPlcUdtTag".field)
@@ -1910,6 +1911,13 @@ class ProjectIndex:
                 where=td.where, comment=td.comment,
             )
         return None
+
+    def _row_key(self, bx, segs, sl):
+        """The key of the row bx's interface table shows a member in, by an operand's segs and slice (row_of)."""
+        held = self._elements.get(bx.path)
+        if held is None or held[0] is not bx:                           # a block read again
+            held = self._elements[bx.path] = (bx, _firsts(bx), _started(bx))
+        return _key_of(bx, row_of(*held[1:], segs), sl)
 
     def _lookup_member_path(self, bx, segs):
         """Resolve (MemberDef, cased_field_names) along segs, following DB decl_type and nested UDTs."""
@@ -2543,27 +2551,33 @@ def _first_index(data_type):
 
 def _firsts(bx):
     """{segs: index segment} of each array of struct bx declares: of the first element, which its interface table
-    shows the struct's members under (iface.first_element)."""
+    shows the struct's members under (iface.first_element), as its lower bounds read (_first_index)."""
     parents = {segs[:-1] for segs in bx.defs}
     out = {segs: _first_index(md.data_type) for segs, md in bx.defs.items() if segs in parents}
     return {segs: seg for segs, seg in out.items() if seg}
 
 
+def _every(seg):
+    """An index segment for every element of its array: '*' in each place, as a variable index reads."""
+    return ('i', ('*',) * len(seg[1]))
+
+
 def _with_firsts(firsts, segs):
-    """segs with the index of the first element after each array of struct of firsts (_firsts) they pass through."""
+    """segs through the first element of each array of struct of firsts (_firsts) they pass, which stands for every
+    element of its array (_every)."""
     out = []
     for k, seg in enumerate(segs):
         out.append(seg)
         if k + 1 < len(segs) and segs[:k + 1] in firsts:
-            out.append(firsts[segs[:k + 1]])
+            out.append(_every(firsts[segs[:k + 1]]))
     return tuple(out)
 
 
-def _key_of(bx, segs):
-    """The key of a member of bx by its segs: a DB's from its root, a block's from its own member."""
+def _key_of(bx, segs, sl=None):
+    """The key of a member of bx by its segs: a DB's from its root, a block's from its own member; sl: its slice."""
     if bx.kind == 'DATA_BLOCK':
-        return TagPath('global', bx.name.casefold(), segs).key()
-    return TagPath('local', segs[0][1], segs[1:]).key()
+        return TagPath('global', bx.name.casefold(), segs, sl).key()
+    return TagPath('local', segs[0][1], segs[1:], sl).key()
 
 
 def row_keys(bx):
@@ -2573,25 +2587,57 @@ def row_keys(bx):
     return lambda segs: _key_of(bx, _with_firsts(firsts, segs))
 
 
-def _element_segs(bx, members):
-    """The segs of the array elements a block's interface table shows, each with the members under it (iface._tree):
-    the first element of an array of struct the block declares, nested ones in it too, and each element a start value
-    names. members: the segs of every member collect_block_keys finds, which hold no element."""
-    firsts = _firsts(bx)
-    out = {_with_firsts(firsts, segs) for segs in members}
-    out |= {_with_firsts(firsts, segs) + (seg,) for segs, seg in firsts.items() if segs in members}
+def _started(bx):
+    """{segs: True for an element of an array of struct or of a UDT (members after it)} of each element a start value
+    of bx names, in the order of the start values: its interface table shows each, with the members under it
+    (iface._tree)."""
     head = quoted(bx.name) + '.' if bx.kind == 'DATA_BLOCK' else '#'
+    out = {}
     for path, _ in bx.starts:
         tag = parse_operand(head + path)[0]
         if tag is None or tag.scope == 'address':
             continue
         full = tag.segs if bx.kind == 'DATA_BLOCK' else (('f', tag.root),) + tag.segs
-        for k, (kind, _) in enumerate(full):
-            if kind == 'i':
-                element, fields = full[:k + 1], tuple(seg for seg in full[:k] if seg[0] == 'f')   # fields: its array's
-                out.add(element)
-                out.update(element + segs[len(fields):] for segs in members
-                           if len(segs) > len(fields) and segs[:len(fields)] == fields)
+        for k, seg in enumerate(full):
+            if seg[0] == 'i':
+                out[full[:k + 1]] = out.get(full[:k + 1], False) or k + 1 < len(full)
+    return out
+
+
+def _element_segs(bx, members):
+    """The segs of the array elements a block's interface table shows, each with the members under it (iface._tree):
+    the first element of an array of struct the block declares, nested ones in it too, and each element a start value
+    names (_started), also for every element, as a click on its row asks (iface.html). members: the segs of every
+    member collect_block_keys finds, which hold no element."""
+    firsts = _firsts(bx)
+    out = {_with_firsts(firsts, segs) for segs in members}
+    out |= {_with_firsts(firsts, segs) + (_every(seg),) for segs, seg in firsts.items() if segs in members}
+    for element, struct in _started(bx).items():
+        fields = tuple(seg for seg in element if seg[0] == 'f')          # its array's
+        every = tuple(_every(seg) if seg[0] == 'i' else seg for seg in element)
+        for at in (element, every) if struct else (element,):
+            out.add(at)
+            out.update(at + segs[len(fields):] for segs in members
+                       if len(segs) > len(fields) and segs[:len(fields)] == fields)
+    return out
+
+
+def row_of(firsts, started, segs):
+    """The segs of the row a block's interface table shows a member in, by the segs of an operand (a DB's from its
+    root, a block's from its own member), where a jump to it goes: for each element of an array of struct or of a UDT
+    its own row where a start value names it (started, _started), else the first element's (firsts, _firsts), which
+    stands for every element, else the first a start value names; else as the operand has it, a row the table may not
+    show."""
+    out = ()
+    for seg in segs:
+        if seg[0] == 'i':
+            first = firsts.get(tuple(s for s in out if s[0] == 'f'))
+            own = [e[-1] for e, struct in started.items() if struct and e[:-1] == out]
+            if first is not None and (seg == first or seg not in own):
+                seg = _every(first)
+            elif own and seg not in own:
+                seg = own[0]
+        out += (seg,)
     return out
 
 
