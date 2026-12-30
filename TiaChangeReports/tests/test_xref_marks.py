@@ -317,13 +317,13 @@ class Rows(unittest.TestCase):
         self.assertEqual(pages['OneLane'][1], ['"onelane".slot', '"onelane".slot[*]', '"onelane".slot[*].full'])
 
 
-def _element_pages(case):
+def _element_pages(case, tree=ELEMENTS, report_rows=None):
     """({block name: (the keys a jump finds its rows by, the keys a click on their names asks, its BlockXref)}, the
-    ProjectIndex) of ELEMENTS: the rows of the viewer's table (whole), each row the report shows checked to have the
-    same keys."""
+    ProjectIndex) of tree: the rows of the viewer's table (whole), each row the report shows checked to have the
+    same keys; report_rows, a dict: {block name: the keys a jump finds the report's rows by} put in it."""
     out = {}
     with tempfile.TemporaryDirectory() as d:
-        _write_tree(d, ELEMENTS)
+        _write_tree(d, tree)
         snap = FolderSnapshot(d)
         idx, callees = xref.ProjectIndex.from_snapshot(snap), Callees(snap)
         for rel in snap.paths():
@@ -339,6 +339,8 @@ def _element_pages(case):
             viewer, report = (dict(zip(*g)) for g in got)          # the viewer opens a UDT's members, the report not
             case.assertLessEqual(report.items(), viewer.items(), blk.name)
             out[blk.name] = got[0] + (bx,)
+            if report_rows is not None:
+                report_rows[blk.name] = got[1][0]
     return out, idx
 
 
@@ -428,6 +430,186 @@ class EveryElement(unittest.TestCase):
         self.assertEqual(_ops(self.query('"lanedb".cells[3].on', 'Uses')), [('Uses', 1, '"LaneDb".cells[3].on')])
         self.assertEqual(_ops(self.query('#statservice[*].sub[0,1].b', 'Bay')),
                          [('Bay', 1, '#statService[#i].Sub[0,1].b')])
+
+
+# Arrays in arrays two and three deep, of STRUCT and of a UDT, numeric and constant bounds, in an FB, global DBs, instance
+# DBs and DBs of a UDT, with start values on no element, on one and on several at each level
+_NESTED_DECL = '''
+        a : Array[1..2] of STRUCT
+            b : Array[0..1] of STRUCT
+                c : Array[1..2, 0..1] of STRUCT
+                    x : Bool;
+                END_STRUCT;
+                y : Bool;
+            END_STRUCT;
+            z : Bool;
+        END_STRUCT;
+        k : Array[_.LOW..3] of STRUCT
+            m : Array[1.._.HIGH] of STRUCT
+                x : Bool;
+            END_STRUCT;
+        END_STRUCT;
+        w : Array[1..2] of STRUCT
+            r : Array[0..2] of STRUCT
+                z : Bool;
+            END_STRUCT;
+            v : Bool;
+        END_STRUCT;
+        rack : Array[1..2] of _.typeRack;
+'''
+_NESTED_STARTS = {
+    'One': ('w[2].v', 'a[2].b[1].c[2,1].x', 'k[2].m[1].x', 'rack[2].tiers[1].shelf[2].full'),
+    'Several': ('a[1].z', 'a[2].z', 'a[1].b[1].y', 'a[2].b[0].y', 'a[2].b[1].c[1,1].x', 'a[1].b[0].c[2,0].x',
+                'a[2].b[0].c[1,0].x', 'k[3].m[2].x', 'k[2].m[1].x', 'w[1].r[2].z', 'w[2].v', 'rack[1].q',
+                'rack[2].bins[1].full', 'rack[2].bins[2].cells[1].on', 'rack[1].tiers[2].shelf[1].full'),
+    'CellInst': ('a[2].b[1].c[1,0].x', 'a[2].z', 'w[2].v', 'rack[1].tiers[2].shelf[1].full'),
+    'OneRack': ('bins[1].cells[2].on', 'tiers[2].shelf[1].full'),
+}
+NESTED = {
+    'plc/types/typeBin.s7dcl': '''TYPE
+    typeBin : STRUCT
+        full : Bool;
+        cells : Array[1..2] of STRUCT
+            on : Bool;
+        END_STRUCT;
+    END_STRUCT;
+END_TYPE
+''',
+    'plc/types/typeRack.s7dcl': '''TYPE
+    typeRack : STRUCT
+        q : Bool;
+        bins : Array[0..2] of _.typeBin;
+        tiers : Array[1..2] of STRUCT
+            shelf : Array[1..2] of STRUCT
+                full : Bool;
+            END_STRUCT;
+        END_STRUCT;
+    END_STRUCT;
+END_TYPE
+''',
+    'plc/blocks/Cell.s7dcl': '''{ S7_BlockNumber := "20" }
+FUNCTION_BLOCK "Cell"
+    VAR%s    END_VAR
+    { S7_Language := "SCL" }
+    NETWORK
+        #a[1].z := #w[2].v;
+    END_NETWORK
+END_FUNCTION_BLOCK
+''' % _NESTED_DECL,
+    **{'plc/blocks/%s.s7dcl' % name: '{ S7_BlockNumber := "%d" }\nDATA_BLOCK "%s"\n    VAR%s    END_VAR\nBEGIN\n%sEND_DATA_BLOCK\n'
+       % (number, name, _NESTED_DECL, ''.join('    %s := TRUE;\n' % s for s in _NESTED_STARTS.get(name, ())))
+       for number, name in ((21, 'Plain'), (22, 'One'), (23, 'Several'))},
+    **{'plc/blocks/%s.s7dcl' % name: '{ S7_BlockNumber := "%d" }\nDATA_BLOCK "%s" : _.%s\nBEGIN\n%sEND_DATA_BLOCK\n'
+       % (number, name, of, ''.join('    %s := TRUE;\n' % s for s in _NESTED_STARTS.get(name, ())))
+       for number, name, of in ((24, 'CellInst', 'Cell'), (25, 'CellBare', 'Cell'), (26, 'OneRack', 'typeRack'),
+                                (27, 'BareRack', 'typeRack'))},
+}
+# Every member under an element of NESTED's arrays, each index *: of the FB and the DBs that declare them, of the DBs of the UDT
+_NESTED_MEMBERS = ('a[*]', 'a[*].z', 'a[*].b', 'a[*].b[*]', 'a[*].b[*].y', 'a[*].b[*].c', 'a[*].b[*].c[*,*]',
+                   'a[*].b[*].c[*,*].x', 'k[*]', 'k[*].m', 'k[*].m[*]', 'k[*].m[*].x', 'w[*]', 'w[*].v', 'w[*].r',
+                   'w[*].r[*]', 'w[*].r[*].z', 'rack[*]', 'rack[*].q', 'rack[*].bins[*].full',
+                   'rack[*].bins[*].cells[*].on', 'rack[*].tiers[*].shelf[*].full')
+_RACK_MEMBERS = ('q', 'bins[*]', 'bins[*].full', 'bins[*].cells[*].on', 'tiers[*]', 'tiers[*].shelf',
+                 'tiers[*].shelf[*]', 'tiers[*].shelf[*].full')
+_INDEX = re.compile(r'\[([^\]]*)\]')
+
+
+def _every(key):
+    """key with each index * in each place: the member under any element."""
+    return _INDEX.sub(lambda m: '[%s]' % ','.join('*' * (m[1].count(',') + 1)), key)
+
+
+def _expected_row(rows, key):
+    """The row a jump from the operand key should open, among rows (a drawn table's keys, in its order): one of the
+    same member under any element; at each array from the outside in, the operand's own element, else the first
+    element's (its index *), else the element with members under it the table shows first. None where the table
+    shows the member under no such element."""
+    own = _INDEX.findall(key)
+
+    def rank(row):
+        out = []
+        for mine, m in zip(own, _INDEX.finditer(row)):
+            theirs, element = m[1], row[:m.end()]
+            if theirs == mine:
+                out.append(0)
+            elif set(theirs.split(',')) == {'*'}:
+                out.append(1)
+            elif any(r.startswith(element + '.') for r in rows):       # another element's row stands for a member
+                out.append(2 + rows.index(element))
+            else:
+                return None
+        return out
+    found = [(rank(row), row) for row in rows if _every(row) == _every(key)]
+    return min((r for r in found if r[0] is not None), default=(None, None))[1]
+
+
+def _operands(member):
+    """The keys of member (each index *) under each element: every index from 0 to 3 (0 to 2 by 0 to 1 for two
+    places), and a variable index's *."""
+    groups = _INDEX.findall(member)
+    values = [[g] + (['0', '1', '2', '3'] if g == '*' else ['%d,%d' % (i, j) for i in range(3) for j in range(2)])
+              for g in groups]
+    out = ['']
+    for values_of, part in zip(values + [None], _INDEX.split(member)[::2]):
+        out = [o + part + ('[%s]' % v if values_of else '') for o in out for v in (values_of or [''])]
+    return out
+
+
+class JumpsInNestedArrays(unittest.TestCase):
+    """A jump from a use of any element of arrays inside arrays opens a row the table draws, the viewer's and the
+    report's: of the member under the operand's own element at each array, outer first, else under the first element,
+    else under the element the table shows first; none only where the table shows the member under no element
+    (xref.row_of)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.reports = [{}, {}]
+        cls.trees = [_element_pages(cls(), tree, report) for tree, report in zip((ELEMENTS, NESTED), cls.reports)]
+
+    def jump(self, idx, key, bx):
+        tag = xref.parse_operand(key)[0]
+        d = idx._find_definition(tag, bx.path if tag.scope == 'local' else None, bx.device)
+        return d.member_key if d else None
+
+    def test_each_jump_opens_a_row_the_table_draws(self):
+        counts, wrong = {'row': 0, 'none': 0}, []
+        for (pages, idx), reports in zip(self.trees, self.reports):
+            for (name, (viewer, _, bx)), rows in ((x, t) for x in pages.items() for t in (x[1][0], reports[x[0]])):
+                if bx.kind == 'TYPE':
+                    continue
+                head = '"%s".' % name.casefold() if bx.kind == 'DATA_BLOCK' else '#'
+                members = {_every(r) for r in rows if '[' in r}
+                if name in ('Cell', 'Plain', 'One', 'Several', 'CellInst', 'CellBare'):
+                    members.update(head + m for m in _NESTED_MEMBERS)
+                elif name in ('OneRack', 'BareRack'):
+                    members.update(head + m for m in _RACK_MEMBERS)
+                for member in sorted(members):
+                    for key in _operands(member):
+                        want = _expected_row(rows, key)
+                        counts['row' if want else 'none'] += 1
+                        got = self.jump(idx, key, bx)
+                        if got != want if want else got in rows:
+                            wrong.append((key, got, want, 'viewer' if rows is viewer else 'report'))
+        self.assertEqual(wrong[:60], [], len(wrong))
+        self.assertGreater(counts['row'], 2000)
+        self.assertGreater(counts['none'], 2000)
+
+    def test_the_cases_the_reviews_named(self):
+        """An inner array no element of the outer one shows an element of, where the first outer element does; an
+        array of a UDT whose shown element shows no element of the array inside it."""
+        pages, idx = self.trees[1]
+        for name, key, want in (('One', '"one".w[2].r[1].z', '"one".w[*].r[*].z'),
+                                ('Several', '"several".w[2].r[1].z', '"several".w[*].r[*].z'),
+                                ('Several', '"several".w[1].r[2].z', '"several".w[*].r[2].z'),
+                                ('One', '"one".rack[2].tiers[2].shelf[1].full', '"one".rack[2].tiers[1].shelf[2].full'),
+                                ('One', '"one".rack[1].bins[0].full', None)):        # rack[2].bins shows none
+            with self.subTest(key):
+                got = self.jump(idx, key, pages[name][2])
+                self.assertIn(got, pages[name][0]) if want else self.assertNotIn(got, pages[name][0])
+                self.assertEqual(got if want else None, want)
+        pages, idx = self.trees[0]
+        got = self.jump(idx, '"lanedb".lanes[2].slot[1].full', pages['LaneDb'][2])     # only lanes[1].slot shown
+        self.assertNotIn(got, pages['LaneDb'][0])
 
 
 MARK = re.compile(r'data-xr=|class="[^"]*\bxr\b')
