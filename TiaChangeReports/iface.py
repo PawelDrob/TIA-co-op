@@ -937,7 +937,7 @@ def _keys(rs, parents, db):
     """{path: (the key a click on its name asks, the key of its row)} of each row (_row), of a member of the DB db or of
     a block's own (None). A member under an element of an array of struct or of a UDT asks the uses of every element:
     of the first element, the row a jump from an element without a row of its own finds, and of one a start value names,
-    whose row is found by its own index (xref.row_of)."""
+    whose row is found by its own index (xref.row_finder)."""
     firsts = {r.path for r in rs if getattr(r.m, 'is_first', False)}
     elements = {p for p in parents if len(p) > 1 and p[-1].startswith(p[-2] + '[')}       # with members under
     return {r.path: (xref_marks.member_key(r.path, db, elements), xref_marks.member_key(r.path, db, firsts))

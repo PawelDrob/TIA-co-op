@@ -348,6 +348,12 @@ def _ops(res):
     return sorted((h.block_name, h.network, h.operand) for h in res.hits)
 
 
+def _query(idx, pages, key, block):
+    """The list a click on key asks for on the page of block, of pages (_element_pages)."""
+    bx = pages[block][2]
+    return idx.query(key, block_path=bx.path if key.startswith('#') else None, device=bx.device)
+
+
 class EveryElement(unittest.TestCase):
     """A member of an array of struct or of a UDT, in a block's interface and a global DB, an instance DB and a DB of a
     UDT, in arrays inside arrays, with a numeric and a constant lower bound: a click on its row lists the uses of every
@@ -357,11 +363,10 @@ class EveryElement(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.pages, cls.idx = _element_pages(cls())
-        cls.path = {bx.name: bx.path for _, _, bx in cls.pages.values()}
+        cls.nested = _element_pages(cls(), NESTED)
 
     def query(self, key, block):
-        return self.idx.query(key, block_path=self.path[block] if key.startswith('#') else None,
-                              device=self.idx.blocks[self.path[block]].device)
+        return _query(self.idx, self.pages, key, block)
 
     def test_a_click_on_a_member_lists_the_uses_of_every_element(self):
         JOG = [('Bay', 1, '#statService[2].Jog'), ('Uses', 1, '"BayInst".statService[1].Jog')]
@@ -381,19 +386,21 @@ class EveryElement(unittest.TestCase):
 
     def test_no_use_an_element_has_is_hidden_from_its_rows_list(self):
         """Every key a page holds for an element of an array (each a use names, the variable index's), a DB's from any
-        page: each of its uses is in the list of the row the table shows the member in."""
-        held = {(name, key) for name, (_, _, bx) in self.pages.items() if bx.kind != 'TYPE'
-                for key in xref.collect_block_keys(bx, self.idx)}
-        checked = 0
-        for block, (_, clicks, bx) in self.pages.items():
-            for name, key in held:
-                every = re.sub(r'\[[^\]]*\]', lambda m: '[%s]' % ','.join('*' * (m[0].count(',') + 1)), key)
-                if every == key or every not in clicks or key.startswith('#') and name != block:
-                    continue
-                checked += 1
-                with self.subTest(key):
-                    self.assertLessEqual(set(_ops(self.query(key, block))), set(_ops(self.query(every, block))))
-        self.assertGreater(checked, 20)
+        page: each of its uses is in the list of the row the table shows the member in. On ELEMENTS and NESTED."""
+        for tree, (pages, idx), least in (('ELEMENTS', (self.pages, self.idx), 20), ('NESTED', self.nested, 100)):
+            held = {(name, key) for name, (_, _, bx) in pages.items() if bx.kind != 'TYPE'
+                    for key in xref.collect_block_keys(bx, idx)}
+            checked = 0
+            for block, (_, clicks, bx) in pages.items():
+                for name, key in held:
+                    every = _every(key)
+                    if every == key or every not in clicks or key.startswith('#') and name != block:
+                        continue
+                    checked += 1
+                    with self.subTest(tree=tree, key=key):
+                        self.assertLessEqual(set(_ops(_query(idx, pages, key, block))),
+                                             set(_ops(_query(idx, pages, every, block))))
+            self.assertGreater(checked, least, tree)
 
     def test_a_jump_from_a_use_of_any_element_opens_the_row_the_table_shows(self):
         for block, op, want in (
@@ -503,6 +510,23 @@ END_FUNCTION_BLOCK
        % (number, name, of, ''.join('    %s := TRUE;\n' % s for s in _NESTED_STARTS.get(name, ())))
        for number, name, of in ((24, 'CellInst', 'Cell'), (25, 'CellBare', 'Cell'), (26, 'OneRack', 'typeRack'),
                                 (27, 'BareRack', 'typeRack'))},
+    'plc/blocks/UsesNested.s7dcl': '''{ S7_BlockNumber := "28" }
+FUNCTION "UsesNested" : Void
+    VAR_TEMP
+        i : Int;
+    END_VAR
+    { S7_Language := "SCL" }
+    NETWORK
+        "Plain".a[2].b[1].c[1, 0].x := "Plain".a[#i].b[0].y AND "Plain".k[3].m[2].x AND "Plain".w[2].r[1].z
+            AND "One".w[1].r[2].z AND "One".w[2].v AND "One".a[2].b[1].c[2, 1].x AND "One".a[1].b[1].c[2, 1].x
+            AND "One".rack[2].tiers[1].shelf[2].full AND "One".rack[1].bins[2].cells[1].on
+            AND "Several".a[2].b[0].c[1, 0].x AND "Several".a[1].z AND "Several".k[#i].m[1].x
+            AND "Several".rack[2].bins[1].full AND "Several".w[1].r[#i].z AND "CellInst".a[2].b[1].c[1, 0].x
+            AND "CellInst".w[1].v AND "CellInst".rack[1].tiers[2].shelf[2].full AND "OneRack".bins[1].cells[2].on
+            AND "OneRack".tiers[1].shelf[1].full AND "BareRack".bins[0].full;
+    END_NETWORK
+END_FUNCTION
+''',
 }
 # Every member under an element of NESTED's arrays, each index *: of the FB and the DBs that declare them, of the DBs of the UDT
 _NESTED_MEMBERS = ('a[*]', 'a[*].z', 'a[*].b', 'a[*].b[*]', 'a[*].b[*].y', 'a[*].b[*].c', 'a[*].b[*].c[*,*]',
@@ -559,7 +583,7 @@ class JumpsInNestedArrays(unittest.TestCase):
     """A jump from a use of any element of arrays inside arrays opens a row the table draws, the viewer's and the
     report's: of the member under the operand's own element at each array, outer first, else under the first element,
     else under the element the table shows first; none only where the table shows the member under no element
-    (xref.row_of)."""
+    (xref.row_finder)."""
 
     @classmethod
     def setUpClass(cls):

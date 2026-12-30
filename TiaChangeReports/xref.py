@@ -1625,7 +1625,7 @@ class ProjectIndex:
         self.fb_instances = {}           # fb_path -> [(device, db_name, db_bx, prefix_segs, display_prefix)]
         self._passed = {}                # name_lower of a PLC tag or DB -> [(caller_bx, CallSite)] it is passed on at
         self._resolved = {}              # what _resolve_block was asked -> its answer, until a block is added
-        self._elements = {}              # path -> (BlockXref, its _drawn), read once a block
+        self._row_finders = {}           # path -> (BlockXref, its row_finder), made once a block
 
     @classmethod
     def from_snapshot(cls, snap):
@@ -1913,11 +1913,11 @@ class ProjectIndex:
         return None
 
     def _row_key(self, bx, segs, sl):
-        """The key of the row bx's interface table shows a member in, by an operand's segs and slice (row_of)."""
-        held = self._elements.get(bx.path)
+        """The key of the row bx's interface table shows a member in, by an operand's segs and slice (row_finder)."""
+        held = self._row_finders.get(bx.path)
         if held is None or held[0] is not bx:                           # a block read again
-            held = self._elements[bx.path] = (bx, _drawn(_firsts(bx), _started(bx)))
-        return _key_of(bx, row_of(held[1], segs), sl)
+            held = self._row_finders[bx.path] = (bx, row_finder(_drawn(_firsts(bx), _started(bx))))
+        return _key_of(bx, held[1](segs), sl)
 
     def _lookup_member_path(self, bx, segs):
         """Resolve (MemberDef, cased_field_names) along segs, following DB decl_type and nested UDTs."""
@@ -2608,17 +2608,24 @@ def _element_segs(bx, members):
     """The segs of the array elements a block's interface table shows, each with the members under it (iface._tree):
     the first element of an array of struct the block declares, nested ones in it too, and each element a start value
     names (_started), as its row has it (_as_drawn) and for every element, as a click on its row asks (iface.html).
-    members: the segs of every member collect_block_keys finds, which hold no element."""
+    members: the segs of every member collect_block_keys finds, which hold no element. Each element once, the members
+    under an array found by its fields, so the work grows with the keys and not with elements times members."""
     firsts, started = _firsts(bx), _started(bx)
     out = {_with_firsts(firsts, segs) for segs in members}
     out |= {_with_firsts(firsts, segs) + (_every(seg),) for segs, seg in firsts.items() if segs in members}
+    below = {}                                                          # an array's fields -> the rest of each member
+    for segs in members:
+        for k in range(1, len(segs)):
+            below.setdefault(segs[:k], []).append(segs[k:])
+    ats = {}                                                            # an element as a key has it -> its array's fields
     for element, has_members in started.items():
-        fields = tuple(seg for seg in element if seg[0] == 'f')          # its array's
+        fields = tuple(seg for seg in element if seg[0] == 'f')
         every = tuple(_every(seg) if seg[0] == 'i' else seg for seg in element)
         for at in {element, _as_drawn(firsts, element)} | ({every} if has_members else set()):
-            out.add(at)
-            out.update(at + segs[len(fields):] for segs in members
-                       if len(segs) > len(fields) and segs[:len(fields)] == fields)
+            ats[at] = fields
+    for at, fields in ats.items():
+        out.add(at)
+        out.update(at + rest for rest in below.get(fields, ()))
     return out
 
 
@@ -2636,7 +2643,7 @@ def _as_drawn(firsts, segs):
 
 
 def _drawn(firsts, started):
-    """{segs of an array element a block's interface table shows a row for, as row_of finds it: True for one with
+    """{segs of an array element a block's interface table shows a row for, as row_finder finds it: True for one with
     members under it} (firsts: the block's _firsts, started: its _started), in the table's order: the first element of
     each array of struct, and each element a start value names."""
     out = {_with_firsts(firsts, segs) + (_every(seg),): True for segs, seg in firsts.items()}
@@ -2646,26 +2653,39 @@ def _drawn(firsts, started):
     return out
 
 
-def row_of(drawn, segs):
-    """The segs of the row a block's interface table shows a member in, by the segs of an operand (a DB's from its
-    root, a block's from its own member), where a jump to it goes; drawn: the elements the table shows (_drawn). Of the
-    rows of the member under any element the table shows, at each array from the outside in: the operand's own
-    element, else the first element, which stands for every element, else the first element with members under it.
-    Where the table shows the member under no element, segs as they are, a row the table does not show."""
+def row_finder(drawn):
+    """A function: the segs of an operand (a DB's from its root, a block's from its own member) -> the segs of the row
+    a block's interface table shows the member in, where a jump to it goes; drawn: the elements the table shows
+    (_drawn). Of the rows of the member under any element the table shows, at each array from the outside in: the
+    operand's own element, else the first element, which stands for every element, else the first element with members
+    under it. Where the table shows the member under no element, segs as they are, a row the table does not show.
+    The elements with members are grouped by their array once, and the last choice is kept for each array and the
+    rest of the operand, as it does not depend on the operand's index: a jump costs no more with more elements."""
+    by_array, kept = {}, {}
+    for element, has_members in drawn.items():
+        if has_members:
+            by_array.setdefault(element[:-1], []).append(element[-1])
+
     def under(out, rest):
         if not rest:
             return out
         seg = rest[0]
         if seg[0] != 'i':
             return under(out + (seg,), rest[1:])
-        others = [e[-1] for e, has_members in drawn.items() if has_members and e[:-1] == out]
-        for at in dict.fromkeys([seg, _every(seg)] + others):
+        for at in dict.fromkeys((seg, _every(seg))):
             if out + (at,) in drawn:
                 found = under(out + (at,), rest[1:])
                 if found is not None:
                     return found
-        return None
-    return under((), tuple(segs)) or segs
+        return first_with_members(out, rest[1:])
+
+    def first_with_members(out, rest):      # tries the two above again, which find nothing again
+        if (out, rest) not in kept:
+            kept[out, rest] = next((found for found in (under(out + (at,), rest) for at in by_array.get(out, ()))
+                                    if found is not None), None)
+        return kept[out, rest]
+
+    return lambda segs: under((), tuple(segs)) or segs
 
 
 def collect_block_keys(bx, idx=None):
