@@ -25,10 +25,10 @@ Opens one PLC block export — or exports an entire PLC program folder — into 
 - **Whole-program HTML export:** Give an exported project or PLC folder instead of a single file to export every PLC
   block, UDT, and PLC tag table into one self-contained HTML page with a collapsible TIA project tree sidebar, fuzzy
   search (`Ctrl+K` or `/`), and clickable project-wide cross-references that jump directly across blocks and tag tables.
-- Shows PLC tag cross-references in a full-window overlay when you click any operand label (or individual dotted segment
-  such as `#ioDrive` vs. `Fault`), interface member, or PLC tag: layered directional bands (Upstream / Direct & inside
-  calls / Bit & AT overlaps), resolved operand + local alias columns, absolute addresses (`%M10.4`, `%DB10`, ...), and
-  browser Back support. Pass `--no-xref` to omit cross-reference data.
+- Shows PLC tag cross-references in a full-window overlay when you click any operand label (or individual dotted
+  segment such as `#ioDrive` vs. `Fault`), interface member of a block or DB, or PLC tag: layered directional bands
+  (Upstream / Direct & inside calls / Bit & AT overlaps), resolved operand + local alias columns, absolute addresses
+  (`%M10.4`, `%DB10`, ...), and browser Back support. Pass `--no-xref` to omit cross-reference data.
 - Shows the file's text, and its `.s7res`, on the Source switch (or the keys D and S).
 - Opens the SimaticML `.xml` of a block when you name it, or from "Open with" once listed there (below), as the report
   reads it: experimental.

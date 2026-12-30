@@ -4,7 +4,7 @@ title: Block viewer internals
 description: How the block viewer draws one .s7dcl or exports a whole PLC program folder into a self-contained HTML with the change report's code, opens it in the default browser with no console, registers for a double-click and, on its own, for Open with on .xml, and what its tests cover.
 tags: [dev, change-reports, plc]
 status: draft
-generated: { by: claude/claude-opus-5-5, at: 2026-12-29T14:12:04-05:00 }
+generated: { by: claude/claude-opus-5-5, at: 2026-12-30T12:27:35-05:00 }
 ---
 
 # Block viewer internals
@@ -45,7 +45,7 @@ When the CLI receives a directory (`os.path.isdir`), it calls `view.program_page
 - Renders each block in single-column layout (`block_html(..., key=key, xctx=...)`) and each PLC tag table via `_program_tag_section`, ordered in TIA's project tree (`page._folders` + `hmipreview/rail.py` + `RAIL_CSS`/`RAIL_JS`/`WAIT_JS`).
 - Packs what is below each object's header (`packed.py`: raw deflate in base64, unpacked by its own script, as a page about to print cannot wait for the browser's). An object is drawn when it is first shown, all of them for print and with `?all`. `page.JS` sets up what is put in later through `ldiffSetUp`; what does not unpack is said in its place.
 - Folds the interface of a block with networks (`block_html(..., networks_first=True)`, class `itff`), so that the block opens at its logic. Its header, Expand all and a jump to a member open it; print and `?all` show it.
-- Embeds the project-wide cross-references unless `--no-xref` is given, so clicking any operand, dotted segment, interface member, or PLC tag jumps directly across blocks and tag tables: the entries of one `xref.ProjectIndex` in the order of their keys (`xref.program_entries`), in packed parts (`xref_ui.parts_html`, `script.xrefpart`), of which a click unpacks the one that holds its tag. The marks clicked are written in Python with their keys ([TiaChangeReports internals](tia-change-reports.md#the-page)); with `--no-xref` a page holds none. A block's `.xctx` holds the keys of the FBs and FCs it calls (`data-xcalls`, from `ProjectIndex.called`): their names in a call open them.
+- Embeds the project-wide cross-references unless `--no-xref` is given, so clicking any operand, dotted segment, interface member of a block or DB, or PLC tag jumps directly across blocks and tag tables: the entries of one `xref.ProjectIndex` in the order of their keys (`xref.program_entries`), in packed parts (`xref_ui.parts_html`, `script.xrefpart`), of which a click unpacks the one that holds its tag. The marks clicked are written in Python with their keys ([TiaChangeReports internals](tia-change-reports.md#the-page)); with `--no-xref` a page holds none. A block's `.xctx` holds the keys of the FBs and FCs it calls (`data-xcalls`, from `ProjectIndex.called`): their names in a call open them.
 - Adds what the search finds beside the objects' names (`find.py`): one packed list of tags, constants, members and network titles, read on the first letter. `find.JS` sets `r.ldiffFind`, which `rail.js` asks for the tree's box and for the lookup window; an address is read as `xref.parse_address` reads it.
 
 ## Opening the page

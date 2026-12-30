@@ -342,19 +342,22 @@ class UdtsOwnPage(unittest.TestCase):
                 self.assertNotRegex(html, r'class="[^"]*\bxr\b')
 
     def test_the_viewer_and_the_program_page(self):
-        real = packed.pack
+        """And the VS Code worker's search and uses of the type (xref.row_keys) find each member's row."""
+        real, rel = packed.pack, 'plc/types/typeLane.s7dcl'
         with tempfile.TemporaryDirectory() as d, mock.patch.object(
                 packed, 'pack', lambda text, kind=packed.CLASS, **a: text if kind == packed.CLASS
                 else real(text, kind, **a)):                               # its objects as they are drawn, unpacked
             _write_tree(d, ELEMENTS)
-            rel = 'plc/types/typeLane.s7dcl'
-            blk = parse_block(FolderSnapshot(d).load(rel))
-            blk.callees = Callees(FolderSnapshot(d)).at(rel)
-            for name, html in (('viewer', view.block_html(blk, FolderSnapshot(d).load(rel), rel, d, xref=True)),
+            snap = FolderSnapshot(d)
+            blk = parse_block(snap.load(rel))
+            blk.callees = Callees(snap).at(rel)
+            bx = next(b for b in xref.ProjectIndex.from_snapshot(snap).blocks.values() if b.name == 'typeLane')
+            worker = {xref.row_keys(bx)(md.segs) for md in bx.defs.values()}
+            for name, html in (('viewer', view.block_html(blk, snap.load(rel), rel, d, xref=True)),
                                ('program page', view.program_page(d)[0])):
                 with self.subTest(name):
-                    rows = re.findall(r'data-row-xr="([^"]*)"', html)
-                    self.assertLessEqual(set(UDT_ROWS), set(rows))
+                    rows = set(re.findall(r'data-row-xr="([^"]*)"', html))
+                    self.assertLessEqual(set(UDT_ROWS) | worker, rows)
                     self.assertEqual([k for k in re.findall(r'data-xr="([^"]*)"', html) if k in UDT_ROWS], [])
 
 
