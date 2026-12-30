@@ -2660,10 +2660,12 @@ def row_finder(drawn):
     a block's interface table shows the member in, where a jump to it goes; drawn: the elements the table shows
     (_drawn). Of the rows of the member under any element the table shows, at each array from the outside in: the
     operand's own element, else the first element, which stands for every element, else the first element with members
-    under it. Where the table shows the member under no element, the row of the innermost array on the way to it, by
-    the same choice of elements (array_row), shorter than segs. The elements with members are grouped by their array
-    once, and the last choice is kept for each array and the rest of the operand, as it does not depend on the
-    operand's index: a jump costs no more with more elements."""
+    under it. Where the table shows the member under no element, the row of the innermost array on the way to it,
+    shorter than segs (array_row): at each array the element of that order with members under it is taken, and the
+    way stops at the first array where there is none, without trying the next element as the search for the member's
+    row does. The elements with members are grouped by their array once, and the last choice is kept for each array
+    and the rest of the operand, as it does not depend on the operand's index: a jump costs no more with more
+    elements."""
     by_array, kept = {}, {}
     for element, has_members in drawn.items():
         if has_members:

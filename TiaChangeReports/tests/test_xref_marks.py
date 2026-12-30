@@ -491,8 +491,8 @@ class EveryElement(unittest.TestCase):
 
 
 # Arrays in arrays two and three deep, of STRUCT and of a UDT, numeric and constant bounds, in an FB, global DBs, instance
-# DBs and DBs of a UDT (the type named as an export names it, which the page finds), with start values on no element,
-# on one and on several at each level
+# DBs and DBs of a UDT (the type named without _. as an export names it, docs\agent\s7dcl-data.md, which the page
+# finds), with start values on no element, on one and on several at each level
 _NESTED_DECL = '''
         a : Array[1..2] of STRUCT
             b : Array[0..1] of STRUCT
@@ -621,7 +621,9 @@ def _expected_row(rows, key):
     member = min((r for r in found if r[0] is not None), default=(None, None))[1]
     if member is not None:
         return member
-    arrays = [(r + [math.inf], row) for row in rows if every.startswith(_every(row) + '[')  # an element, then stopping
+    # An array's row ranks by the elements on the way to it, then by stopping, after any element: of two rows under
+    # the same elements, the inner one
+    arrays = [(r + [math.inf], row) for row in rows if every.startswith(_every(row) + '[')
               if (r := rank(row)) is not None]
     return min(arrays, default=(None, None))[1]
 
